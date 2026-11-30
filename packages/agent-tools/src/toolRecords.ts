@@ -2806,6 +2806,14 @@ export function createOGrafToolRecords(
             },
             fps: { type: 'number', default: 12, exclusiveMinimum: 0 },
             loop: { type: 'boolean', default: true },
+            startFrame: {
+              type: 'integer',
+              default: 0,
+              minimum: 0,
+              description: 'Composition frame at which automatic playback begins.',
+            },
+            sourceFrameAnimation:
+              'Author sourceFrame on the main timeline with set_property_track. Values are 1-based image numbers. A keyed track controls frame selection until its keys are removed.',
           },
           lottie: {
             fill: {

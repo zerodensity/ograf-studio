@@ -100,14 +100,17 @@ describe('shader fill content lifecycle', () => {
     mountShaderPaintContent(container, element, {}, native);
     await waitForShaderPaintContentReady(container);
 
-    renderShaderPaintAtTime(container, 4000, 0);
+    const frame = { imageSequenceFrameRate: 50, imageSequenceSourceFrame: 2 };
+    renderShaderPaintAtTime(container, 4000, 0, frame);
     await waitForShaderPaintContentReady(container);
     expect(native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(native.renderAtTime.mock.lastCall?.[3]).toEqual(frame);
     expect(mocks.draw.mock.lastCall?.[1]).toBe(4000);
 
     updateShaderPaintContent(container, { ...element, fill: { ...fill, speed: 2 } }, {});
     await waitForShaderPaintContentReady(container);
     expect(native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(native.renderAtTime.mock.lastCall?.[3]).toEqual(frame);
     expect(mocks.draw.mock.lastCall?.[1]).toBe(4000);
     disposeShaderPaintContent(container);
   });

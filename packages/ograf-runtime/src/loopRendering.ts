@@ -177,13 +177,22 @@ export function interpolateCompiledLayerVisualState(
   for (const property of paintProperties) {
     const shader = shaderAnimationPropertySpec(boundElement, property);
     const reveal = isRevealAnimationProperty(property);
-    if (!isGradientStopOffsetProperty(property) && property !== 'strokeWidth' && !shader && !reveal)
+    const sequenceFrame = property === 'sourceFrame' && boundElement.type === 'image-sequence';
+    if (
+      !isGradientStopOffsetProperty(property) &&
+      property !== 'strokeWidth' &&
+      !shader &&
+      !reveal &&
+      !sequenceFrame
+    )
       continue;
     const fallback = shader
       ? getShaderAnimationValue(boundElement, property)
       : reveal
         ? revealPropertyDefault(property)
-        : 0;
+        : sequenceFrame
+          ? 1
+          : 0;
     const from = source.paintTracks[property]?.[0]?.value ?? fallback;
     const to = target.paintTracks[property]?.[0]?.value ?? (shader ? fallback : from);
     const eased = incomingProgress(layer, property, targetFrame, clampedProgress);
@@ -316,12 +325,19 @@ export function sampleCompiledLayerVisualState(
       !isGradientStopOffsetProperty(property) &&
       property !== 'strokeWidth' &&
       property !== 'motionPathProgress' &&
+      !(property === 'sourceFrame' && boundElement.type === 'image-sequence') &&
       !isRevealAnimationProperty(property) &&
       !shader
     )
       continue;
     const timelineKeys = layer.animationTracks[property] ?? [];
     const loopKeys = loop?.tracks[property] ?? [];
+    if (
+      property === 'sourceFrame' &&
+      !timelineKeys.length &&
+      (localFrame === undefined || !loopKeys.length)
+    )
+      continue;
     if (shader) {
       if (!timelineKeys.length && (localFrame === undefined || !loopKeys.length)) continue;
       const baseValue = getShaderTrackValueAtFrame(boundElement, property, timelineKeys, baseFrame);
@@ -341,7 +357,9 @@ export function sampleCompiledLayerVisualState(
           ? (layer.motionPath?.progress ?? 0)
           : isRevealAnimationProperty(property)
             ? revealPropertyDefault(property)
-            : 0;
+            : property === 'sourceFrame'
+              ? 1
+              : 0;
     const baseValue = getTrackValueAtFrame(
       layer.animationTracks[property] ?? [],
       baseFrame,

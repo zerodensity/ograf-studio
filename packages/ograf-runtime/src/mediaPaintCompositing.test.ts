@@ -199,9 +199,16 @@ describe('Media paint masks on repeated frames', () => {
     const mounted = fixture('clip', [shapeMask()], undefined, element);
     await waitForMediaPaintContentReady(mounted.host);
 
-    renderMediaPaintAtTime(mounted.host, 2000, false, 0);
+    const frame = { imageSequenceFrameRate: 50, imageSequenceSourceFrame: 2 };
+    renderMediaPaintAtTime(mounted.host, 2000, false, 0, frame);
     await waitForMediaPaintContentReady(mounted.host);
     expect(mounted.native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(mounted.native.renderAtTime.mock.lastCall?.[3]).toEqual(frame);
+    expect(mounted.canvas.dataset.ografMediaFrame).toBe('2');
+
+    updateMediaPaintContent(mounted.host, { ...element, fill: { ...fill, fit: 'contain' } }, {});
+    await waitForMediaPaintContentReady(mounted.host);
+    expect(mounted.native.renderAtTime.mock.lastCall?.[3]).toEqual(frame);
     expect(mounted.canvas.dataset.ografMediaFrame).toBe('2');
     disposeMediaPaintContent(mounted.host);
   });

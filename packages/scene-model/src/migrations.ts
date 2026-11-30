@@ -408,11 +408,11 @@ function normalizeComposition(composition: LegacyComposition): Composition {
           ...getLayerAnimatableProperties(normalizedLayer),
           ...Object.keys(legacyLayer.animationTracks ?? {}).filter(isAnimatableLayerProperty),
         ]),
-      ].filter(
-        (property) =>
-          !parseShaderAnimationProperty(property) ||
-          (legacyLayer.animationTracks?.[property]?.length ?? 0) > 0,
-      );
+      ].filter((property) => {
+        if (property === 'sourceFrame' || parseShaderAnimationProperty(property))
+          return (legacyLayer.animationTracks?.[property]?.length ?? 0) > 0;
+        return true;
+      });
       const hasAnimationTracks = trackProperties.some(
         (property) => (legacyLayer.animationTracks?.[property]?.length ?? 0) > 0,
       );
@@ -558,7 +558,8 @@ function normalizeComposition(composition: LegacyComposition): Composition {
           animationTracks: Object.fromEntries(
             Object.entries(layer.animationTracks ?? {}).filter(
               ([property, keys]) =>
-                !parseShaderAnimationProperty(property) || (keys?.length ?? 0) > 0,
+                (property !== 'sourceFrame' && !parseShaderAnimationProperty(property)) ||
+                (keys?.length ?? 0) > 0,
             ),
           ),
           bindings: layer.bindings.map((binding) => ({

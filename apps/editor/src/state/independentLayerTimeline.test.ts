@@ -161,6 +161,41 @@ describe('project store independent layer timelines', () => {
     expect(second.keyframes.map((keyframe) => keyframe.frame)).toEqual(secondFramesBefore);
   });
 
+  it('captures the displayed source frame and restores automatic playback when the key is removed', () => {
+    const store = useProjectStore.getState();
+    const layerId = store.addLayer('image-sequence');
+    const composition = () => useProjectStore.getState().project.compositions[0]!;
+    const layer = () => composition().layers.find((candidate) => candidate.id === layerId)!;
+    store.updateLayerElement(layerId, {
+      frames: ['one.png', 'two.png', 'three.png', 'four.png', 'five.png'],
+      fps: composition().frameRate / 2,
+      loop: false,
+    });
+    store.setImageSequenceStartFrame(layerId, 4.2);
+    store.addLayerKeyframe(layerId, 0);
+    expect(layer().animationTracks.sourceFrame).toBeUndefined();
+
+    const keyId = store.addLayerPropertyKeyframe(layerId, 'sourceFrame', 8);
+    expect(layer().animationTracks.sourceFrame).toMatchObject([{ id: keyId, frame: 8, value: 3 }]);
+    store.updateLayerPropertyKeyframeValue(layerId, 'sourceFrame', keyId, 4.6);
+    expect(layer().animationTracks.sourceFrame?.[0]?.value).toBe(5);
+    store.setImageSequenceStartFrame(layerId, 10);
+    expect(layer().element).toMatchObject({ startFrame: 4 });
+
+    store.setLayerLoop(layerId, { durationFrames: 10 });
+    store.setLayerLoopPropertyTrack(layerId, 'sourceFrame', [
+      { id: 'seq-loop', frame: 0, easing: 'linear', value: 2 },
+    ]);
+    expect(layer().loop?.tracks.sourceFrame).toBeUndefined();
+
+    store.removeLayerPropertyKeyframe(layerId, 'sourceFrame', keyId);
+    expect(layer().animationTracks.sourceFrame).toBeUndefined();
+    store.setImageSequenceStartFrame(layerId, 10);
+    expect(layer().element).toMatchObject({ startFrame: 10 });
+    store.setImageSequenceStartFrame(layerId, -1);
+    expect(layer().element).not.toHaveProperty('startFrame');
+  });
+
   it('keeps easing isolated to one key on one layer', () => {
     const firstId = useProjectStore.getState().addLayer('rectangle');
     const secondId = useProjectStore.getState().addLayer('rectangle');

@@ -85,6 +85,20 @@ export function sampleTransitionLogicLifecycle(
   return { ...common, frame: hold };
 }
 
+/** Find when a marker was crossed even if the next render lands after that frame. */
+export function transitionLogicMarkerFrame(
+  marker: number,
+  timing: TransitionLogicLifecycleSample,
+  endFrame: number,
+  lifecycle?: TransitionLogicLifecyclePose,
+): number | undefined {
+  if (!lifecycle || lifecycle.phase === 'hold' || lifecycle.contentAtHold) return undefined;
+  const from = lifecycle.phase === 'in' ? timing.startFrame : timing.exit?.fromFrame;
+  const to = lifecycle.phase === 'in' ? timing.holdFrame : endFrame;
+  if (from === undefined || marker < from || marker > to || to <= from) return undefined;
+  return lifecycle.startFrame + (lifecycle.durationFrames * (marker - from)) / (to - from);
+}
+
 export type TransitionLogicLoopSampler = (
   layer: CompiledLayer,
   elapsedFrames: number | undefined,
@@ -171,7 +185,9 @@ export function sampleTransitionLogicLayerVisualState(
         ? revealPropertyDefault(property)
         : property === 'motionPathProgress'
           ? (layer.motionPath?.progress ?? 0)
-          : 0;
+          : property === 'sourceFrame'
+            ? 1
+            : 0;
     const value = state.paintTracks[property]?.[0]?.value ?? fallback;
     const from = source.paintTracks[property]?.[0]?.value ?? fallback;
     const base = authored.paintTracks[property]?.[0]?.value ?? fallback;

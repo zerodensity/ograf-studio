@@ -509,6 +509,16 @@ function assertPropertyApplicable(
   property: AnimatableLayerProperty,
   value?: number,
 ): void {
+  if (property === 'sourceFrame') {
+    if (layer.element.type !== 'image-sequence') {
+      throw new Error('Source Frame is supported only by image sequence layers.');
+    }
+    const lastFrame = Math.max(1, layer.element.frames.length);
+    if (value !== undefined && (!Number.isSafeInteger(value) || value < 1 || value > lastFrame)) {
+      throw new Error(`Source Frame must be a whole image number from 1 to ${lastFrame}.`);
+    }
+    return;
+  }
   if (parseModifierProperty(property)) {
     const spec = modifierParameterSpec(layer, property);
     if (!spec) throw new Error(`Missing numeric modifier parameter: ${property}`);
@@ -633,6 +643,9 @@ function applyLoopPropertyTrack(
   keys: Extract<AuthoringOperation, { type: 'set_loop_property_track' }>['keys'],
   replace = true,
 ): LayerPropertyKeyframe[] {
+  if (property === 'sourceFrame') {
+    throw new Error('Source Frame keys belong on the main timeline.');
+  }
   const loop = layer.loop;
   if (!loop) throw new Error(`Layer "${layer.name}" has no loop clip.`);
   if (keys.some((key) => !Number.isFinite(key.value))) {
@@ -743,6 +756,7 @@ function addLayer(
     )
       throw new Error('Text strokePaint must be a shader paint or omitted.');
     normalizeElementTextDirectionPatch(layer, elementPatch);
+    assertImageSequenceStartFrame(layer, elementPatch);
     normalizeElementClockPatch(layer, elementPatch, true);
     if (layer.element.type === 'text' && elementPatch.textAnimation !== undefined) {
       if (
@@ -786,6 +800,17 @@ function addLayer(
   composition.layers.splice(index, 0, layer);
   syncShaderParameterFields(composition, layer);
   return layer.id;
+}
+
+function assertImageSequenceStartFrame(layer: Layer, patch: Record<string, unknown>): void {
+  const startFrame = patch.startFrame;
+  if (startFrame === undefined) return;
+  if (layer.element.type !== 'image-sequence') {
+    throw new Error('Playback Start is supported only by image sequence layers.');
+  }
+  if (typeof startFrame !== 'number' || !Number.isSafeInteger(startFrame) || startFrame < 0) {
+    throw new Error('Playback Start must be a non-negative whole composition frame.');
+  }
 }
 
 function normalizeElementTextDirectionPatch(layer: Layer, patch: Record<string, unknown>): void {
@@ -2906,6 +2931,7 @@ export function applyAuthoringOperations(
         }
         const elementPatch = { ...operation.patch };
         normalizeElementTextDirectionPatch(layer, elementPatch);
+        assertImageSequenceStartFrame(layer, elementPatch);
         if (layer.element.type === 'chart' && elementPatch.animation != null) {
           const errors = chartAnimationErrors(elementPatch.animation);
           if (errors.length) throw new Error(errors.join('\n'));

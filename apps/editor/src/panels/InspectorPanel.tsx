@@ -86,6 +86,9 @@ import {
   createLayerPropertyKeyframe,
   findLayerKeyframeAtFrame,
   getLayerPropertyValueAtFrame,
+  getTotalFrames,
+  imageSequenceFrameIndex,
+  sampleImageSequenceSourceFrame,
   getElementFill,
   getElementShaderPaint,
   sampleShaderAnimationTracks,
@@ -939,7 +942,14 @@ export function InspectorPanel() {
   const hasAnimatedTransform = [...TRANSFORM_FIELDS.map(({ key }) => key), 'opacity'].some(
     (property) => isLayerPropertyAnimated(layer, property as AnimatableLayerProperty),
   );
-  const propertyKeyControl = (property: keyof LayerTransform, label: string) => {
+  const pauseAtPropertyFrame = () => {
+    const timeline = useTimelineStore.getState();
+    timeline.controller?.pause();
+    timeline.setPlaying(false);
+    timeline.controller?.seek(roundedFrame);
+    timeline.setCurrentFrame(roundedFrame);
+  };
+  const propertyKeyControl = (property: AnimatableLayerProperty, label: string) => {
     const animated = isLayerPropertyAnimated(layer, property);
     const keyed =
       animated && Boolean(propertyTracks[property]?.some((key) => key.frame === roundedFrame));
@@ -952,6 +962,11 @@ export function InspectorPanel() {
         keyed={keyed}
         disabled={layer.isLocked || viewMode !== 'animate'}
         canReset={animated || Boolean(layer.loop?.tracks[property]?.length)}
+        resetHelp={
+          property === 'sourceFrame'
+            ? 'Remove Source Frame keys and restore automatic playback.'
+            : undefined
+        }
         onReset={() => {
           try {
             resetTimelineChannelAnimation(layer.id, property);
@@ -964,11 +979,7 @@ export function InspectorPanel() {
         }}
         onToggle={() => {
           try {
-            const timeline = useTimelineStore.getState();
-            timeline.controller?.pause();
-            timeline.setPlaying(false);
-            timeline.controller?.seek(roundedFrame);
-            timeline.setCurrentFrame(roundedFrame);
+            pauseAtPropertyFrame();
             runDiscreteHistoryStep(
               () => {
                 const keyId = toggleLayerPropertyKeyframe(layer.id, property, roundedFrame);
@@ -1113,7 +1124,27 @@ export function InspectorPanel() {
 
   // Narrowed to a local so it survives into the `.find()` closure below — TS discards narrowing
   // from `layer.element.type === 'image'` once `layer.element` is re-read inside a nested function.
-  const sequenceFrames = layer.element.type === 'image-sequence' ? layer.element.frames : [];
+  const sequence = layer.element.type === 'image-sequence' ? layer.element : null;
+  const sequenceFrames = sequence?.frames ?? [];
+  const sourceFrameKeys = layer.animationTracks.sourceFrame;
+  const sequenceSourceFrame = sequence
+    ? imageSequenceFrameIndex(
+        sequence,
+        (currentFrame * 1000) / composition.frameRate,
+        composition.frameRate,
+        sampleImageSequenceSourceFrame(sourceFrameKeys, currentFrame),
+      ) + 1
+    : 1;
+  const setSequenceSourceFrame = (value: number) => {
+    if (!Number.isFinite(value)) return;
+    pauseAtPropertyFrame();
+    runDiscreteHistoryStep(() => {
+      const state = useProjectStore.getState();
+      const id = state.addLayerPropertyKeyframe(layer.id, 'sourceFrame', roundedFrame);
+      state.updateLayerPropertyKeyframeValue(layer.id, 'sourceFrame', id, value);
+      useSelectionStore.getState().selectLayerKeyframe(layer.id, id, 'sourceFrame');
+    }, 'Set source frame keyframe');
+  };
   const sequencePreview = sequenceFrames[0]?.startsWith('asset:')
     ? composition.assets.find((asset) => asset.id === sequenceFrames[0]!.slice('asset:'.length))
         ?.dataUri
@@ -2422,6 +2453,49 @@ export function InspectorPanel() {
 
           {layer.element.type === 'image-sequence' && (
             <>
+              <PropertyRow
+                help={
+                  sourceFrameKeys?.length
+                    ? 'Source Frame keys control this sequence. Reset their animation to use the automatic start again.'
+                    : 'The timeline frame where the sequence starts advancing automatically. It displays its first source image before this frame.'
+                }
+                className="inspector-row"
+              >
+                <span>Auto start frame</span>
+                <input
+                  type="number"
+                  min={0}
+                  max={getTotalFrames(composition)}
+                  step={1}
+                  value={layer.element.startFrame ?? 0}
+                  disabled={layer.isLocked || Boolean(sourceFrameKeys?.length)}
+                  onChange={(event) =>
+                    useProjectStore
+                      .getState()
+                      .setImageSequenceStartFrame(layer.id, event.currentTarget.valueAsNumber)
+                  }
+                />
+              </PropertyRow>
+              <PropertyRow
+                as="div"
+                help="Image shown at the playhead, numbered from 1. In Animate, editing this value creates or updates a Source Frame key. Keys take over automatic playback."
+                className="inspector-row"
+              >
+                <span>Source Frame</span>
+                <div className="inspector-animated-value">
+                  <input
+                    aria-label="Source Frame"
+                    type="number"
+                    min={1}
+                    max={Math.max(1, sequenceFrames.length)}
+                    step={1}
+                    value={sequenceFrames.length ? sequenceSourceFrame : ''}
+                    disabled={layer.isLocked || viewMode !== 'animate' || !sequenceFrames.length}
+                    onChange={(event) => setSequenceSourceFrame(event.currentTarget.valueAsNumber)}
+                  />
+                  {propertyKeyControl('sourceFrame', 'Source Frame')}
+                </div>
+              </PropertyRow>
               <SourceCropEditor
                 layerId={layer.id}
                 value={layer.element.crop}
