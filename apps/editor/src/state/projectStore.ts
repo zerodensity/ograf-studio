@@ -161,6 +161,9 @@ import {
   getLayerEffectsAtFrame,
   getPaintAtFrame,
   getLayerPropertyValueAtFrame,
+  imageSequenceFrameIndex,
+  clampImageSequenceSourceFrame,
+  sampleImageSequenceSourceFrame,
   isLayerPropertyAnimated,
   resetLayerPropertyAnimation as resetPropertyAnimation,
   syncResetShaderParameterDefault,
@@ -482,6 +485,7 @@ interface ProjectActions {
     property: AnimatableLayerProperty,
     frame: number,
   ) => string;
+  setImageSequenceStartFrame: (layerId: string, frame: number) => void;
   enableLayerPropertyAnimation: (
     layerId: string,
     property: AnimatableLayerProperty,
@@ -1190,6 +1194,8 @@ function normalizeOffsetProperty(
   property: AnimatableLayerProperty,
   value: number,
 ): number {
+  if (property === 'sourceFrame' && layer.element.type === 'image-sequence')
+    return clampImageSequenceSourceFrame(layer.element, value);
   if (parseShaderAnimationProperty(property))
     return clampShaderAnimationValue(layer.element, property, value);
   if (['x', 'y', 'width', 'height'].includes(property))
@@ -2950,14 +2956,13 @@ export const useProjectStore = create<ProjectStore>()(
           materializeAnimationTracks(layer);
           for (const property of Object.keys(layer.animationTracks) as AnimatableLayerProperty[]) {
             const track = layer.animationTracks[property] ?? [];
-            if (track.length > 1 || parseShaderAnimationProperty(property)) {
+            const trackOnly =
+              property === 'sourceFrame' || Boolean(parseShaderAnimationProperty(property));
+            if (track.length > 1 || trackOnly) {
               layer.animationTracks[property] = track.filter(
                 (keyframe) => keyframe.frame !== removed.frame,
               );
-              if (
-                parseShaderAnimationProperty(property) &&
-                layer.animationTracks[property]?.length === 0
-              )
+              if (trackOnly && layer.animationTracks[property]?.length === 0)
                 delete layer.animationTracks[property];
             }
           }
@@ -2988,6 +2993,8 @@ export const useProjectStore = create<ProjectStore>()(
           const composition = getActiveComposition(state.project, state.activeCompositionId);
           const layer = composition.layers.find((candidate) => candidate.id === layerId);
           if (!layer || layer.isLocked) throw new Error(`Layer is missing or locked: ${layerId}`);
+          if (property === 'sourceFrame' && layer.element.type !== 'image-sequence')
+            throw new Error('Source Frame can be keyed only on an image sequence.');
           if (
             parseShaderAnimationProperty(property) &&
             !shaderAnimationPropertySpec(layer.element, property)
@@ -3004,13 +3011,34 @@ export const useProjectStore = create<ProjectStore>()(
               layer,
               property,
               roundedFrame,
-              getLayerPropertyValueAtFrame(layer, property, roundedFrame),
+              property === 'sourceFrame' && layer.element.type === 'image-sequence'
+                ? imageSequenceFrameIndex(
+                    layer.element,
+                    (roundedFrame * 1000) / composition.frameRate,
+                    composition.frameRate,
+                    sampleImageSequenceSourceFrame(layer.animationTracks.sourceFrame, roundedFrame),
+                  ) + 1
+                : getLayerPropertyValueAtFrame(layer, property, roundedFrame),
             );
           syncAggregateKeyframe(layer, roundedFrame, created.easing);
           createdId = created.id;
         });
         return createdId;
       },
+
+      setImageSequenceStartFrame: (layerId, frame) =>
+        designerEdit(layerId, ['startFrame'], (_state, composition, [layer]) => {
+          if (
+            layer?.element.type !== 'image-sequence' ||
+            layer.animationTracks.sourceFrame?.length ||
+            !Number.isFinite(frame)
+          )
+            return false;
+          const startFrame = Math.max(0, Math.min(getTotalFrames(composition), Math.round(frame)));
+          if (startFrame === (layer.element.startFrame ?? 0)) return false;
+          if (startFrame === 0) delete layer.element.startFrame;
+          else layer.element.startFrame = startFrame;
+        }),
 
       enableLayerPropertyAnimation: (layerId, property, frame) =>
         get().addLayerPropertyKeyframe(layerId, property, frame),
@@ -3283,7 +3311,7 @@ export const useProjectStore = create<ProjectStore>()(
         set((state) => {
           const composition = getActiveComposition(state.project, state.activeCompositionId);
           const layer = composition.layers.find((candidate) => candidate.id === layerId);
-          if (!layer || layer.isLocked || !layer.loop) return;
+          if (!layer || layer.isLocked || !layer.loop || property === 'sourceFrame') return;
           const shaderSpec = shaderAnimationPropertySpec(layer.element, property);
           if (parseShaderAnimationProperty(property) && !shaderSpec) return;
           const normalized = sortLayerPropertyKeyframes(

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompiledGraphicDescriptor } from '@ograf-editor/ograf-types';
 import {
   createDefaultTransform,
+  createImageSequenceElement,
   createLayerEffects,
   createLayerLoopClip,
   createRectangleLayer,
@@ -183,7 +184,10 @@ function staticDescriptor(): CompiledGraphicDescriptor {
   };
 }
 
-async function loaded(compiled: CompiledGraphicDescriptor) {
+async function loaded(
+  compiled: CompiledGraphicDescriptor,
+  renderType: 'realtime' | 'non-realtime' = 'realtime',
+) {
   class Graphic extends GraphicElement {
     static descriptor = compiled;
   }
@@ -191,7 +195,7 @@ async function loaded(compiled: CompiledGraphicDescriptor) {
   graphic.connectedCallback();
   expect(
     await graphic.load({
-      renderType: 'realtime',
+      renderType,
       renderCharacteristics: { resolution: { width: 640, height: 360 }, frameRate: 10 },
       data: { gain: 0.5 },
     }),
@@ -229,6 +233,150 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+function imageSequenceDescriptor(startFrame?: number): CompiledGraphicDescriptor {
+  const descriptor = staticDescriptor();
+  descriptor.layers[0]!.element = createImageSequenceElement({
+    frames: ['first.png', 'second.png', 'third.png'],
+    fps: 2,
+    loop: false,
+    ...(startFrame === undefined ? {} : { startFrame }),
+  });
+  return descriptor;
+}
+
+function imageSequenceSample() {
+  const sample = mock.content.mock.calls
+    .slice()
+    .reverse()
+    .find(([, element]) => element.type === 'image-sequence');
+  if (!sample) throw new Error('Expected an image sequence sample');
+  return sample;
+}
+
+function imageSequenceElapsedMs(): number {
+  const sample = imageSequenceSample();
+  return sample[3]?.imageSequenceElapsedMs ?? sample[2];
+}
+
+describe('image sequence playback', () => {
+  it('holds before Play, advances across Steps, and restarts on the next Take in', async () => {
+    const graphic = await loaded(imageSequenceDescriptor());
+    now += 3000;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+
+    expect(await graphic.playAction({ delta: 1 })).toMatchObject({
+      statusCode: 200,
+      currentStep: 0,
+    });
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+    now += 600;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(600);
+
+    expect(await graphic.playAction({ delta: 1 })).toMatchObject({
+      statusCode: 200,
+      currentStep: 1,
+    });
+    now += 500;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(1100);
+
+    expect(await graphic.stopAction({ skipAnimation: true })).toMatchObject({ statusCode: 200 });
+    now += 3000;
+    runFrames(now);
+    expect(await graphic.playAction({ delta: 1 })).toMatchObject({
+      statusCode: 200,
+      currentStep: 0,
+    });
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+    now += 600;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(600);
+    await graphic.dispose();
+  });
+
+  it('holds while other realtime content runs during load', async () => {
+    const descriptor = imageSequenceDescriptor();
+    descriptor.layers.push(shaderDescriptor().layers[0]!);
+    const graphic = await loaded(descriptor);
+    now += 3000;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+    expect(
+      mock.content.mock.calls
+        .slice()
+        .reverse()
+        .find(([, element]) => element.type === 'rectangle')?.[2],
+    ).toBe(3000);
+    await graphic.dispose();
+  });
+
+  it('samples explicit non-realtime seeks at the requested time', async () => {
+    const graphic = await loaded(imageSequenceDescriptor(), 'non-realtime');
+    for (const timestamp of [1100, 500, 1100]) {
+      expect(await graphic.goToTime({ timestamp })).toMatchObject({ statusCode: 200 });
+      expect(imageSequenceElapsedMs()).toBe(timestamp);
+    }
+    await graphic.dispose();
+  });
+
+  it('waits at an earlier Step and starts a delayed sequence when the next Step crosses its marker', async () => {
+    const graphic = await loaded(imageSequenceDescriptor(15));
+    await graphic.playAction({ skipAnimation: true });
+    runFrames(now);
+    now += 5000;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+
+    await graphic.playAction({ skipAnimation: true });
+    now += 600;
+    runFrames(now);
+    // The renderer deducts the configured 1500 ms delay before converting to source FPS.
+    expect(imageSequenceElapsedMs()).toBe(2100);
+    now += 600;
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(2700);
+
+    await graphic.stopAction({ skipAnimation: true });
+    await graphic.playAction({ skipAnimation: true });
+    runFrames(now);
+    expect(imageSequenceElapsedMs()).toBe(0);
+    await graphic.dispose();
+  });
+
+  it('samples Source Frame keys on Play, holds, and out-of-order deterministic seeks', async () => {
+    const descriptor = imageSequenceDescriptor(25);
+    descriptor.layers[0]!.animationTracks.sourceFrame = [
+      { id: 'source-start', frame: 0, value: 1, easing: 'linear' },
+      { id: 'source-end', frame: 20, value: 3, easing: 'linear' },
+    ];
+    const graphic = await loaded(descriptor);
+    expect(imageSequenceSample()[3]?.imageSequenceSourceFrame).toBe(1);
+    await graphic.playAction({ skipAnimation: true });
+    expect(imageSequenceSample()[3]?.imageSequenceSourceFrame).toBe(2);
+    now += 5000;
+    runFrames(now);
+    expect(imageSequenceSample()[3]?.imageSequenceSourceFrame).toBe(2);
+    await graphic.playAction({ skipAnimation: true });
+    expect(imageSequenceSample()[3]?.imageSequenceSourceFrame).toBe(3);
+    await graphic.dispose();
+
+    const exact = await loaded(descriptor, 'non-realtime');
+    for (const [timestamp, sourceFrame] of [
+      [2000, 3],
+      [1000, 2],
+      [2000, 3],
+    ] as const) {
+      expect(await exact.goToTime({ timestamp })).toMatchObject({ statusCode: 200 });
+      expect(imageSequenceSample()[3]?.imageSequenceSourceFrame).toBe(sourceFrame);
+    }
+    await exact.dispose();
+  });
 });
 
 describe('suspended graphic presentation', () => {

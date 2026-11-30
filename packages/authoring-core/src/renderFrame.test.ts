@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   createFieldDefinition,
   createCornerRadii,
+  createDefaultTransform,
   createLayerKeyframe,
   createLayerOfKind,
   createLayerPropertyKeyframe,
@@ -124,6 +125,29 @@ describe('renderCompositionFrameSvg', () => {
 
     expect(renderCompositionFrameSvg(project, composition.id, 1).svg).toContain('/second.png');
     expect(renderCompositionFrameSvg(project, composition.id, 999).frame).toBe(24);
+  });
+
+  it('renders a delayed sequence and samples Source Frame keys on the timeline', () => {
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    const layer = createLayerOfKind('image-sequence');
+    if (layer.element.type !== 'image-sequence') throw new Error('Expected an image sequence.');
+    layer.element.frames = ['/first.png', '/second.png', '/third.png'];
+    layer.element.fps = composition.frameRate;
+    layer.element.startFrame = 4;
+    layer.keyframes = [createLayerKeyframe(0, createDefaultTransform())];
+    composition.layers.push(layer);
+
+    expect(renderCompositionFrameSvg(project, composition.id, 3).svg).toContain('/first.png');
+    expect(renderCompositionFrameSvg(project, composition.id, 5).svg).toContain('/second.png');
+
+    layer.animationTracks.sourceFrame = [
+      createLayerPropertyKeyframe(0, 3, { easing: 'linear' }),
+      createLayerPropertyKeyframe(8, 1, { easing: 'linear' }),
+    ];
+    expect(renderCompositionFrameSvg(project, composition.id, 0).svg).toContain('/third.png');
+    expect(renderCompositionFrameSvg(project, composition.id, 4).svg).toContain('/second.png');
+    expect(renderCompositionFrameSvg(project, composition.id, 8).svg).toContain('/first.png');
   });
 
   it('renders gradient fills and rounded clip-parent masks', () => {

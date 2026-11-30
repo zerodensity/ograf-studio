@@ -1076,6 +1076,97 @@ describe('coordinated composition rendering', () => {
     rendered.dispose();
   });
 
+  it('starts a retained shared image sequence at each off-air to on-air edge', async () => {
+    const rendered = mount([layer(createImageSequenceElement())], {
+      sharedKeys: new Map([['text', sharedLayerKey('panel', 'source')]]),
+    });
+    await rendered.ready;
+
+    const expectFrame = (frame: number, sequenceMs: number, playing = true) => {
+      rendered.render(frame, [], playing);
+      expect(mock.animated).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ type: 'image-sequence' }),
+        frame * 20,
+        expect.objectContaining({ imageSequenceElapsedMs: sequenceMs }),
+      );
+    };
+
+    expectFrame(47, 0, false);
+    rendered.setOnAir(true, 50);
+    expectFrame(50, 0);
+    expectFrame(53, 60, false);
+    rendered.setOnAir(true, 57);
+    expectFrame(59, 180);
+    rendered.setOnAir(false, 65);
+    expectFrame(68, 0, false);
+    rendered.setOnAir(true, 70);
+    expectFrame(70, 0);
+    expectFrame(73, 60);
+    rendered.dispose();
+  });
+
+  it.each([false, true])(
+    'starts a delayed sequence at its authored marker across sparse renders (deterministic: %s)',
+    async (deterministic) => {
+      const rendered = mount(
+        [layer(createImageSequenceElement({ startFrame: 15, frames: ['1.png', '2.png'] }))],
+        { hiddenLayers: new Set(), deterministic },
+      );
+      await rendered.ready;
+      rendered.setOnAir(true, 50);
+      // A transition whose wall time and local frame counts differ leaves the early portion held.
+      const incoming = { phase: 'in', startFrame: 50, durationFrames: 200 } as const;
+      rendered.render(150, [], !deterministic, incoming);
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 0 });
+      rendered.render(180, [], !deterministic, incoming);
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 500 });
+
+      // Re-take and skip directly from before the marker to a held pose.
+      rendered.setOnAir(false, 350);
+      rendered.setOnAir(true, 400);
+      rendered.render(500, [], !deterministic, { ...incoming, startFrame: 400 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 0 });
+      rendered.render(601, [], false, { phase: 'hold', startFrame: 600, durationFrames: 0 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 1920 });
+      rendered.dispose();
+    },
+  );
+
+  it('holds keyed source frames on the authored coordinator pose even when the slot clock advances', async () => {
+    const sequence = layer(createImageSequenceElement({ startFrame: 30 }));
+    sequence.animationTracks.sourceFrame = [
+      { id: 'source-start', frame: 0, value: 1, easing: 'linear' },
+      { id: 'source-hold', frame: 25, value: 11, easing: 'linear' },
+    ];
+    const rendered = mount([sequence]);
+    await rendered.ready;
+    rendered.setOnAir(true, 20);
+    rendered.render(70, [], true, { phase: 'in', startFrame: 20, durationFrames: 100 });
+    expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceSourceFrame: 6 });
+    for (const frame of [120, 350]) {
+      rendered.render(frame, [], false, { phase: 'hold', startFrame: 120, durationFrames: 0 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceSourceFrame: 11 });
+    }
+    rendered.dispose();
+  });
+
+  it.each([{ deterministic: true }, { hiddenLayers: new Set<string>() }])(
+    'uses the original image-sequence clock with mount options %o',
+    async (options) => {
+      const rendered = mount([layer(createImageSequenceElement())], {
+        sharedKeys: new Map([['text', sharedLayerKey('panel', 'source')]]),
+        ...options,
+      });
+      await rendered.ready;
+      rendered.setOnAir(true, 50);
+      rendered.render(50, [], false);
+      expect(mock.animated.mock.lastCall?.[2]).toBe(1000);
+      expect(mock.animated.mock.lastCall?.[3]).not.toHaveProperty('imageSequenceElapsedMs');
+      rendered.dispose();
+    },
+  );
+
   it('preserves authored entry/exit travel and mask sizes relative to shared layout pins', async () => {
     const mask = { ...layer(createRectangleLayer().element), id: 'mask', isMaskOnly: true };
     mask.animationTracks.width = [

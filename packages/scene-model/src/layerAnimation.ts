@@ -82,6 +82,7 @@ export const ANIMATABLE_LAYER_PROPERTIES: readonly AnimatableLayerProperty[] = [
   'strokeWidth',
   ...EFFECT_ANIMATION_PROPERTIES,
   'motionPathProgress',
+  'sourceFrame',
   ...REVEAL_ANIMATION_PROPERTIES,
 ];
 
@@ -101,6 +102,7 @@ export const ANIMATABLE_PROPERTY_LABELS: Record<string, string> = {
   dropShadowOffsetY: 'Shadow Y',
   dropShadowBlur: 'Shadow Softness',
   motionPathProgress: 'Motion Path Progress',
+  sourceFrame: 'Source Frame',
   scale: 'Scale',
   clipLeft: 'Wipe Left',
   clipRight: 'Wipe Right',
@@ -143,6 +145,7 @@ export function isAnimatableLayerPropertyApplicable(
   property: AnimatableLayerProperty,
 ): boolean {
   if (property === 'motionPathProgress') return Boolean(layer.motionPath);
+  if (property === 'sourceFrame') return layer.element.type === 'image-sequence';
   if (parseModifierProperty(property)) return modifierParameterSpec(layer, property) !== undefined;
   if (parseShaderAnimationProperty(property))
     return shaderAnimationPropertySpec(layer.element, property) !== undefined;
@@ -381,12 +384,13 @@ const comparePropertyKeyframes = (a: LayerPropertyKeyframe, b: LayerPropertyKeyf
   a.frame - b.frame || a.id.localeCompare(b.id);
 
 export function sortLayerPropertyKeyframes(
-  keyframes: LayerPropertyKeyframe[],
+  keyframes: readonly LayerPropertyKeyframe[],
 ): LayerPropertyKeyframe[] {
   return [...keyframes].sort(comparePropertyKeyframes);
 }
 
 function staticPropertyValue(layer: Layer, property: AnimatableLayerProperty): number {
+  if (property === 'sourceFrame') return 1;
   if (property === 'motionPathProgress') return layer.motionPath?.progress ?? 0;
   if (parseModifierProperty(property)) {
     const value = modifierParameterValue(layer, property);
@@ -457,7 +461,7 @@ export function getResolvedLayerAnimationTracks(layer: Layer): LayerAnimationTra
       tracks[property] = sortLayerPropertyKeyframes(existing);
       continue;
     }
-    if (parseShaderAnimationProperty(property)) continue;
+    if (property === 'sourceFrame' || parseShaderAnimationProperty(property)) continue;
     if (
       layer.animationTrackMode !== 'independent' &&
       TRANSFORM_ANIMATION_PROPERTIES.includes(property as keyof LayerTransform)
@@ -514,7 +518,7 @@ export function getLayerPropertyValueAtFrame(
 }
 
 export function getTrackValueAtFrame(
-  keyframes: LayerPropertyKeyframe[],
+  keyframes: readonly LayerPropertyKeyframe[],
   frame: number,
   fallback: number,
 ): number {

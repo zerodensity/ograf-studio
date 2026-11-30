@@ -599,19 +599,14 @@ export interface PatternElement {
   strokeWidth: number;
 }
 
-/**
- * A self-playing looped flipbook — unlike every other element type, this one animates on its own
- * independent of the Keyframe/Transition system (the invariant that "element content is not
- * keyframe-varying" still holds; the frame-advance is a self-contained loop, analogous to an
- * embedded looping video, not a keyframe-driven property change). `frames` stores resolved
- * `data:` URIs directly (same "no asset-id indirection" pattern as `ImageElement.src`), so the
- * runtime never needs to know assets exist.
- */
+/** A flipbook with automatic playback or an authored Source Frame track on its layer. */
 export interface ImageSequenceElement {
   type: 'image-sequence';
   frames: string[];
   fps: number;
   loop: boolean;
+  /** Delay automatic playback by this many composition frames. */
+  startFrame?: number;
   fit?: MediaPaintFit;
   crop?: SourceCrop;
   fill?: ShaderPaint | MediaPaint;
@@ -1368,6 +1363,7 @@ export type AnimatableLayerProperty =
   | 'dropShadowOffsetY'
   | 'dropShadowBlur'
   | 'motionPathProgress'
+  | 'sourceFrame'
   | LayerRevealProperty
   | GradientStopOffsetProperty
   | ShaderAnimationProperty;

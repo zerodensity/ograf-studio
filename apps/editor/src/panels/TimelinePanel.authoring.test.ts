@@ -69,6 +69,31 @@ beforeEach(() => {
 });
 
 describe('Timeline authoring controls', () => {
+  it('uses an automatic sequence start marker and the main Source Frame channel', () => {
+    const store = useProjectStore.getState();
+    const id = store.addLayer('image-sequence');
+    store.updateLayerElement(id, { frames: ['one.png', 'two.png'] });
+    store.setImageSequenceStartFrame(id, 12);
+    useSelectionStore.getState().selectLayerProperty(id, 'sourceFrame');
+    const marker = () =>
+      markup().match(/<button\b[^>]*class="timeline-image-sequence-start-marker"[^>]*>/)?.[0];
+    expect(marker()).toContain('aria-label="Image Sequence automatic start at frame 12"');
+    expect(marker()).toContain('aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"');
+    expect(marker()).not.toContain('disabled');
+    expect(markup()).toContain('Add Source Frame key');
+    expect(markup()).not.toContain('Local property loop');
+
+    const keyId = store.addLayerPropertyKeyframe(id, 'sourceFrame', 10);
+    useSelectionStore.getState().selectLayerKeyframe(id, keyId, 'sourceFrame');
+    expect(markup()).toContain('aria-label="Animation graph editor"');
+    expect(markup()).toMatch(
+      /aria-label="Selected key value" type="number" step="1" min="1" max="2"/,
+    );
+    useSelectionStore.getState().select(id);
+    expect(marker()).toContain('disabled');
+    expect(marker()).toContain('Source Frame keys are active');
+  });
+
   it('offers explicit Step and transform keys with Auto-keyframe off', () => {
     const id = useProjectStore.getState().addLayer('rectangle');
     useSelectionStore.getState().select(id);

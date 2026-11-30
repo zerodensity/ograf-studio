@@ -1,6 +1,8 @@
 import { createServer } from 'node:http';
-import { localhostHostValidation } from '@modelcontextprotocol/sdk/server/middleware/hostHeaderValidation.js';
-import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { localhostHostValidation, localhostOriginValidation } from '@modelcontextprotocol/express';
+import { toNodeHandler } from '@modelcontextprotocol/node';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
 import express, { type Request, type Response } from 'express';
 import { agentToolUsageFromEnvironment } from './agentToolUsage';
 import { EditorBridge } from './editorBridge';
@@ -18,6 +20,7 @@ export interface OGrafAuthoringHostOptions {
   editorRoot?: string;
   embeddedEditorAssets?: Readonly<Record<string, string>>;
   bundledAuthoringSkill?: boolean;
+  authoringSkills?: SkillsExtension;
   sharedPlayout?: SharedPlayoutHost;
 }
 
@@ -31,7 +34,7 @@ export function createOGrafAuthoringHost(options: OGrafAuthoringHostOptions = {}
   const httpServer = createServer(app);
   const workspace = new AuthoringWorkspace(options.workspaceRoot);
   const bridge = new EditorBridge(httpServer, workspace);
-  const { bundledAuthoringSkill } = options;
+  const { bundledAuthoringSkill, authoringSkills } = options;
   const usage = agentToolUsageFromEnvironment();
   const chat = new ChatAgentController(
     createOGrafToolRecords(workspace, bridge, { inApp: true, bundledAuthoringSkill }),
@@ -48,30 +51,34 @@ export function createOGrafAuthoringHost(options: OGrafAuthoringHostOptions = {}
   const nodosPresets = new NodosPresetHost(httpServer);
   nodosPresets.install(app);
   bridge.setNodosPresetHost(nodosPresets);
-  httpServer.on('close', () => nodosPresets.close());
+  const mcp = createMcpHandler(() =>
+    createOGrafMcpServer(workspace, bridge, { bundledAuthoringSkill, authoringSkills, usage }),
+  );
+  const serveMcp = toNodeHandler(mcp);
+  const closeMcp = () => mcp.close();
+  httpServer.on('close', () => {
+    nodosPresets.close();
+    void closeMcp();
+  });
 
-  app.post('/mcp', async (request: Request, response: Response) => {
-    const releaseExternal = chat.beginExternalRequest();
-    if (!releaseExternal) {
-      return response.status(423).json({
-        jsonrpc: '2.0',
-        error: {
-          code: -32004,
-          message: 'The in-app agent currently holds the exclusive authoring lock.',
-        },
-        id: request.body?.id ?? null,
-      });
+  app.post('/mcp', localhostOriginValidation(), async (request: Request, response: Response) => {
+    // Modern clients can keep a passive change-notification stream open while idle.
+    if (request.body?.method !== 'subscriptions/listen') {
+      const releaseExternal = chat.beginExternalRequest();
+      if (!releaseExternal) {
+        return response.status(423).json({
+          jsonrpc: '2.0',
+          error: {
+            code: -32004,
+            message: 'The in-app agent currently holds the exclusive authoring lock.',
+          },
+          id: request.body?.id ?? null,
+        });
+      }
+      response.once('close', releaseExternal);
     }
-    response.once('close', releaseExternal);
-    const mcp = createOGrafMcpServer(workspace, bridge, { bundledAuthoringSkill, usage });
-    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-    response.on('close', () => {
-      void transport.close();
-      void mcp.close();
-    });
     try {
-      await mcp.connect(transport);
-      await transport.handleRequest(request, response, request.body);
+      await serveMcp(request, response, request.body);
     } catch (error) {
       console.error('MCP request failed:', error);
       if (!response.headersSent) {
@@ -109,5 +116,5 @@ export function createOGrafAuthoringHost(options: OGrafAuthoringHostOptions = {}
   if (options.embeddedEditorAssets || options.editorRoot) installStudioWorkspacePreferences(app);
   if (options.embeddedEditorAssets) installEmbeddedEditor(app, options.embeddedEditorAssets);
   else if (options.editorRoot) installStaticEditor(app, options.editorRoot);
-  return { app, httpServer, workspace, bridge, chat };
+  return { app, httpServer, workspace, bridge, chat, closeMcp };
 }

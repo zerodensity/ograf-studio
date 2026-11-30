@@ -23,6 +23,7 @@ export * from './layerAnimation';
 export * from './propertyAnimationReset';
 export * from './loopAnimation';
 export * from './lottie';
+export * from './imageSequence';
 export * from './shader';
 export * from './shaderAnimation';
 export * from './shaderParameters';

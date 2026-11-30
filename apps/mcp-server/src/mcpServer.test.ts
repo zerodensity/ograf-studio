@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import type { AddressInfo } from 'node:net';
@@ -27,6 +27,72 @@ import {
   filterInAppToolRecords,
   providerToolWireBytes,
 } from '@ograf-editor/agent-tools';
+
+it('keeps passive MCP subscriptions outside the authoring lock and closes them on shutdown', async () => {
+  const { httpServer, chat, closeMcp } = createOGrafAuthoringHost();
+  const claim = vi.spyOn(chat, 'beginExternalRequest').mockReturnValue(null);
+  const controller = new AbortController();
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+  try {
+    const { port } = httpServer.address() as AddressInfo;
+    const endpoint = `http://127.0.0.1:${port}/mcp`;
+    const headers = {
+      Accept: 'application/json, text/event-stream',
+      'Content-Type': 'application/json',
+    };
+    const subscription = await fetch(endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        ...headers,
+        'MCP-Protocol-Version': '2026-07-28',
+        'Mcp-Method': 'subscriptions/listen',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'subscriptions/listen',
+        params: {
+          notifications: { toolsListChanged: true },
+          _meta: {
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientInfo': { name: 'subscription-test', version: '1.0.0' },
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+        },
+      }),
+    });
+    expect(subscription.status).toBe(200);
+    expect(subscription.headers.get('content-type')).toContain('text/event-stream');
+    expect(claim).not.toHaveBeenCalled();
+
+    const blocked = await fetch(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'ograf_get_capabilities' },
+      }),
+    });
+    expect(blocked.status).toBe(423);
+    await expect(blocked.json()).resolves.toMatchObject({ error: { code: -32004 } });
+    expect(claim).toHaveBeenCalledOnce();
+
+    await closeMcp();
+    const notifications = await subscription.text();
+    expect(notifications).toContain('notifications/subscriptions/acknowledged');
+    expect(notifications).toContain('"resultType":"complete"');
+  } finally {
+    controller.abort();
+    claim.mockRestore();
+    await closeMcp();
+    await new Promise<void>((resolve, reject) =>
+      httpServer.close((error) => (error ? reject(error) : resolve())),
+    );
+  }
+});
 
 describe('OGraf MCP authoring host', () => {
   const host = createOGrafAuthoringHost();
@@ -3856,6 +3922,18 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     });
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('Project path must end in .ogs');
+  });
+
+  it('keeps hidden aliases callable through the legacy Streamable HTTP client', async () => {
+    const { tools } = await client.listTools();
+    expect(tools.some(({ name }) => name === 'ograf_list_sessions')).toBe(false);
+    const alias = await client.callTool({ name: 'ograf_list_sessions' });
+    const canonical = await client.callTool({
+      name: 'ograf_get_capabilities',
+      arguments: { view: 'sessions' },
+    });
+    expect(alias.isError).not.toBe(true);
+    expect(alias.structuredContent).toEqual(canonical.structuredContent);
   });
 
   it('exposes revision-checked compact and compatible set saves over MCP', async () => {

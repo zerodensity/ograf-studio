@@ -12,6 +12,7 @@ export function PropertyKeyframeButton({
   onToggle,
   onReset,
   canReset = animated,
+  resetHelp = 'Remove this channel’s animation and keep its value at the playhead. Other channels are unchanged.',
 }: {
   label: string;
   timeLabel: string;
@@ -21,6 +22,7 @@ export function PropertyKeyframeButton({
   onToggle: () => void;
   onReset?: () => void;
   canReset?: boolean;
+  resetHelp?: string;
 }) {
   const button = useRef<HTMLButtonElement>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -74,7 +76,7 @@ export function PropertyKeyframeButton({
               id: 'reset-channel-animation',
               label: `Reset ${label} animation`,
               disabled: disabled || !canReset,
-              title: `Remove this channel’s animation and keep its value at the playhead. Other channels are unchanged.`,
+              title: resetHelp,
               onSelect: onReset,
             },
           ]}

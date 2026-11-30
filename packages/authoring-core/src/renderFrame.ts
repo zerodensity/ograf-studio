@@ -41,6 +41,8 @@ import {
   getTickerLayout,
   isShaderPaint,
   isMediaPaint,
+  imageSequenceFrameIndex,
+  sampleImageSequenceSourceFrame,
 } from '@ograf-editor/scene-model';
 
 const escapeXml = (value: unknown) =>
@@ -78,6 +80,7 @@ function elementSvg(
   frame: number,
   compositionFrameRate: number,
   svgId = 'diagnostic-path',
+  sourceFrame?: number,
 ): string {
   if (hasElementShaderPaint(element))
     return `<rect width="${width}" height="${height}" fill="transparent"/>`;
@@ -189,11 +192,12 @@ function elementSvg(
     case 'path':
       return svgMaskSourceContent(element, width, height, svgId);
     case 'image-sequence': {
-      const elapsedSeconds = frame / compositionFrameRate;
-      const rawIndex = Math.floor(elapsedSeconds * element.fps);
-      const index = element.loop
-        ? rawIndex % Math.max(1, element.frames.length)
-        : Math.min(rawIndex, Math.max(0, element.frames.length - 1));
+      const index = imageSequenceFrameIndex(
+        element,
+        (frame / compositionFrameRate) * 1000,
+        compositionFrameRate,
+        sourceFrame,
+      );
       const src = element.frames[index];
       return src
         ? croppedImageSvg(src, width, height, element.crop, element.fit ?? 'contain', svgId)
@@ -342,6 +346,9 @@ function layerSvg(
     frame,
     compositionFrameRate,
     `path-${escapeXml(layer.id)}${escapeXml(options.idSuffix ?? '')}`,
+    element.type === 'image-sequence'
+      ? sampleImageSequenceSourceFrame(layer.animationTracks.sourceFrame, frame)
+      : undefined,
   );
   const content = reveal
     ? `<g clip-path="url(#${revealId})">${elementContent}</g>`

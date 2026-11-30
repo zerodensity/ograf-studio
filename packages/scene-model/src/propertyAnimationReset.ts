@@ -14,6 +14,7 @@ import {
 import { createLayerKeyframe } from './factory';
 import { computeKeyframeFrames } from './keyframeTiming';
 import { timedLoopElapsedFrames } from './loopAnimation';
+import { imageSequenceFrameIndex } from './imageSequence';
 import { getLayerPropertyWithLighting } from './patternLighting';
 import { getEffectStack, parseEffectProperty, withEffectParameter } from './effectStack';
 import { normalizeLayerEffects } from './layerEffects';
@@ -124,7 +125,7 @@ function freezeProperty(layer: Layer, property: AnimatableLayerProperty, value: 
 
 /** Remove one channel's main and local-loop animation, retaining its sampled authored value.
  * Data bindings, visual rules, shared light links, other channels and loop settings are untouched.
- * Reveal-only channels have no static field and return to their neutral value instead.
+ * Reveal channels return to their neutral value and Source Frame returns to automatic playback.
  */
 export function resetLayerPropertyAnimation(
   layer: Layer,
@@ -147,15 +148,25 @@ export function resetLayerPropertyAnimation(
   if (layer.lighting && layer.loop?.tracks[property]?.length && !options.composition)
     throw new Error('Resetting a shared-light loop requires its composition context.');
 
-  const sampled = isRevealAnimationProperty(property)
-    ? revealPropertyDefault(property)
-    : getLayerPropertyWithLighting(
-        layer,
-        options.composition?.patterns ?? [],
-        property,
-        frame,
-        activeLoopElapsed(layer, frame, options),
-      );
+  const sequence =
+    property === 'sourceFrame' && layer.element.type === 'image-sequence' ? layer.element : null;
+  const frameRate = options.composition?.frameRate;
+  let sampled: number;
+  if (sequence) {
+    sampled = frameRate
+      ? imageSequenceFrameIndex(sequence, (frame * 1000) / frameRate, frameRate) + 1
+      : 1;
+  } else {
+    sampled = isRevealAnimationProperty(property)
+      ? revealPropertyDefault(property)
+      : getLayerPropertyWithLighting(
+          layer,
+          options.composition?.patterns ?? [],
+          property,
+          frame,
+          activeLoopElapsed(layer, frame, options),
+        );
+  }
   if (!Number.isFinite(sampled)) throw new Error('This animation has no finite value to freeze.');
   // CSS clamps alpha after easing, so retain the displayed value rather than an overshoot.
   const value = property === 'opacity' ? Math.max(0, Math.min(1, sampled)) : sampled;
@@ -180,12 +191,14 @@ export function resetLayerPropertyAnimation(
   if (!candidate.keyframes.some((key) => key.frame === 0))
     candidate.keyframes.push(createLayerKeyframe(0, getLayerTransformAtFrame(layer, 0)));
   if (candidate.loop) delete candidate.loop.tracks[property];
-  freezeProperty(candidate, property, value);
-  if (
-    !isRevealAnimationProperty(property) &&
-    Math.abs(getLayerPropertyValueAtFrame(candidate, property, frame) - value) > 1e-9
-  )
-    throw new Error('The sampled value cannot be stored in this property without changing it.');
+  if (!sequence) {
+    freezeProperty(candidate, property, value);
+    if (
+      !isRevealAnimationProperty(property) &&
+      Math.abs(getLayerPropertyValueAtFrame(candidate, property, frame) - value) > 1e-9
+    )
+      throw new Error('The sampled value cannot be stored in this property without changing it.');
+  }
   const keyedFrames = new Set(
     Object.values(candidate.animationTracks).flatMap((keys) => keys?.map((key) => key.frame) ?? []),
   );

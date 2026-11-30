@@ -505,6 +505,17 @@ Presentation controls select a solid color, checkerboard, local image/video or w
 and toggle EBU R95 action-safe and title-safe guides. Backgrounds and guides affect this preview
 only; they do not change the exported graphic. **Fullscreen** and **Escape** enter and leave fullscreen.
 The normal OGraf manifest, graphic module and packaged assets remain available for playout.
+With automatic playback, image sequence layers hold their first image while the graphic loads.
+By default they start on **Take In** and keep playing across Steps.
+
+- To start a sequence later, drag its start marker on the image sequence's layer row in the Timeline,
+  or enter an exact **Auto start frame** in Properties. The first image holds until that frame.
+- To control which image is shown, open the sequence's **Source Frame** channel in the Timeline and
+  add keys. Each value is the image number in the sequence, starting at 1. Use equal values to hold,
+  space the keys farther apart to slow down, or use descending values to reverse. Keyed playback
+  follows the playhead. Deleting all Source Frame keys restores the automatic start, FPS, and Loop
+  settings.
+
 **Show FPS overlay** is on by default in **View settings** and is visible while the controls are
 open. **Preview FPS** measures the browser's
 animation-frame cadence, not the authored frame rate or GPU throughput. A non-real-time preview
@@ -868,6 +879,11 @@ preceding stack entry; the Shader output is blended by that entry's Blend and Ef
 passed to later effects. Exposed controls stay in Properties; **Edit shader** opens its source
 editor in Resources. The effect cannot attach a separate `inputImage`, because `iChannel0` is reserved for the
 incoming stack image.
+
+The incoming image is drawn from the layer's own markup, with the fonts its text uses, in Studio
+and in an exported graphic alike. A layer whose picture is not in its markup cannot take a Shader
+effect, for example one whose mask is combined with a backdrop crop. Such a layer shows without the
+effect, and loading or certifying the graphic reports the reason.
 
 For **Normal** effects on pictures, transparent generative shaders such as **Light Leaks** blend
 over the incoming artwork, so the picture stays visible at 100%. Shaders that read `iChannel0` or
