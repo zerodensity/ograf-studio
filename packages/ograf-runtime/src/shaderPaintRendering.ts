@@ -53,6 +53,7 @@ interface MountedPaint {
   options: RenderOptions;
   native: NativeContent;
   time: number;
+  baseTime: number;
   requested: number;
   completed: number;
   busy: boolean;
@@ -188,10 +189,11 @@ function drawRequestedFrame(mounted: MountedPaint): void {
     return;
   const revision = mounted.requested;
   const elapsedMs = mounted.time;
+  const baseElapsedMs = mounted.baseTime;
   const configuration = mounted.configuration;
   mounted.busy = true;
   void (async () => {
-    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, elapsedMs);
+    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, baseElapsedMs);
     if (
       mounted.baseElement.type === 'chart' &&
       mounted.container.dataset.ografChartAnimationFrame !== undefined
@@ -240,9 +242,10 @@ function drawRequestedFrame(mounted: MountedPaint): void {
     });
 }
 
-function requestFrame(mounted: MountedPaint, elapsedMs: number): void {
+function requestFrame(mounted: MountedPaint, elapsedMs: number, baseElapsedMs = elapsedMs): void {
   if (mounted.error) throw mounted.error;
   mounted.time = elapsedMs;
+  mounted.baseTime = baseElapsedMs;
   mounted.requested += 1;
   drawRequestedFrame(mounted);
 }
@@ -383,6 +386,7 @@ export function mountShaderPaintContent(
     options,
     native,
     time: 0,
+    baseTime: 0,
     requested: 0,
     completed: -1,
     busy: false,
@@ -424,14 +428,18 @@ export function updateShaderPaintContent(
       throw error;
     }
   }
-  requestFrame(mounted, mounted.time);
+  requestFrame(mounted, mounted.time, mounted.baseTime);
   return true;
 }
 
-export function renderShaderPaintAtTime(container: HTMLElement, elapsedMs: number): boolean {
+export function renderShaderPaintAtTime(
+  container: HTMLElement,
+  elapsedMs: number,
+  baseElapsedMs = elapsedMs,
+): boolean {
   const mounted = mountedPaints.get(container);
   if (!mounted) return false;
-  requestFrame(mounted, elapsedMs);
+  requestFrame(mounted, elapsedMs, baseElapsedMs);
   return true;
 }
 

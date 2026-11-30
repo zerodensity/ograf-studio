@@ -1367,7 +1367,7 @@ export function renderAnimatedElementAtTime(
   container: HTMLElement,
   element: Element,
   elapsedMs: number,
-  options: { playing?: boolean; chartMarkFrame?: number } = {},
+  options: { playing?: boolean; chartMarkFrame?: number; imageSequenceElapsedMs?: number } = {},
 ): void {
   if (element.type === 'ticker') {
     renderTickerAtTime(container, element, elapsedMs, options);
@@ -1397,8 +1397,10 @@ export function renderAnimatedElementAtTime(
     renderShaderPaintAtTime(container, elapsedMs);
     return;
   }
-  if (renderMediaPaintAtTime(container, elapsedMs, options.playing)) return;
-  if (renderShaderPaintAtTime(container, elapsedMs)) return;
+  const baseElapsedMs =
+    element.type === 'image-sequence' ? (options.imageSequenceElapsedMs ?? elapsedMs) : elapsedMs;
+  if (renderMediaPaintAtTime(container, elapsedMs, options.playing, baseElapsedMs)) return;
+  if (renderShaderPaintAtTime(container, elapsedMs, baseElapsedMs)) return;
   if (element.type === 'chart') {
     const frameRate = Math.max(1, Number(container.dataset.ografFrameRate) || 25);
     renderChartAnimationAtFrame(container, element, (elapsedMs / 1000) * frameRate);
@@ -1423,7 +1425,7 @@ export function renderAnimatedElementAtTime(
   }
   if (element.type === 'image-sequence') {
     if (element.frames.length === 0) return;
-    const rawFrame = Math.max(0, Math.floor((elapsedMs / 1000) * Math.max(1, element.fps)));
+    const rawFrame = Math.max(0, Math.floor((baseElapsedMs / 1000) * Math.max(1, element.fps)));
     const frameIndex = element.loop
       ? rawFrame % element.frames.length
       : Math.min(rawFrame, element.frames.length - 1);

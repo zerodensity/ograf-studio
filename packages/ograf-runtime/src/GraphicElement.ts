@@ -427,7 +427,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #scheduleBaseData: Record<string, unknown> = {};
   /** Realtime self-animated-content redraw requests. Phase is derived from absolute elapsed time. */
   #contentAnimationFrame: number | null = null;
+  #contentAnimationEpoch = 0;
   #contentElapsedMs = 0;
+  /** Elapsed time on the content clock when the current Take In began. */
+  #imageSequenceStartMs: number | null = null;
   #textAnimationFrame: number | null = null;
   #textAnimationEpochs = new Map<string, number>();
   #textAnimationPrevious = new Map<string, TextElement>();
@@ -1873,7 +1876,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   #startRealtimeContentAnimations(): void {
-    this.#clearContentAnimationFrames();
+    if (this.#contentAnimationFrame !== null) return;
     const layers = this.activeDescriptor.layers.filter(
       (layer) =>
         layer.element.type === 'ticker' ||
@@ -1891,10 +1894,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       typeof requestAnimationFrame === 'undefined'
     )
       return;
-    const epoch = performance.now();
     const render = (now: number) => {
       this.#contentAnimationFrame = null;
-      const elapsedMs = Math.max(0, now - epoch);
+      const elapsedMs = Math.max(0, now - this.#contentAnimationEpoch);
       try {
         this.#renderAnimatedContentAt(elapsedMs, true);
       } catch (error) {
@@ -1920,9 +1922,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
             )
           )
             return true;
-          if (element.type !== 'image-sequence') return false;
+          if (element.type !== 'image-sequence' || this.#imageSequenceStartMs === null)
+            return false;
           return (
-            element.loop || elapsedMs / 1000 < element.frames.length / Math.max(1, element.fps)
+            element.loop ||
+            (elapsedMs - this.#imageSequenceStartMs) / 1000 <
+              element.frames.length / Math.max(1, element.fps)
           );
         });
       if (shouldContinue) this.#contentAnimationFrame = this.#requestFrame(render);
@@ -1936,6 +1941,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     chartMarkFrame = this.#chartMarkFrame(),
   ): void {
     this.#contentElapsedMs = timestampMs;
+    const imageSequenceElapsedMs = playing
+      ? Math.max(0, timestampMs - (this.#imageSequenceStartMs ?? timestampMs))
+      : timestampMs;
     this.#mediaCueRuntime?.renderAtTime(timestampMs, { includeAudio: false });
     for (const layer of this.activeDescriptor.layers) {
       const shaderEffect = getEffectStack(layer.effects).some(
@@ -1976,7 +1984,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           el,
           this.#clockText.get(layer.id) ?? layer.element,
           timestampMs,
-          { playing, chartMarkFrame },
+          { playing, chartMarkFrame, imageSequenceElapsedMs },
         );
       if (shaderEffect) {
         const state = sampleCompiledLayerVisualState(
@@ -2420,6 +2428,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.#clearTextAnimationFrames();
       this.#clearChartAnimationFrames();
       this.#contentPlaybackError = null;
+      this.#imageSequenceStartMs = null;
       this.#mediaCueRuntime?.reset();
       this.#renderType = params.renderType;
       this.#loopPlayback.clear();
@@ -2445,6 +2454,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.#initializeClocks();
       await this.#awaitContentReady();
       if (this.#renderType === 'realtime') {
+        this.#contentAnimationEpoch = performance.now();
         this.#startRealtimeContentAnimations();
         for (const clock of this.#clocks.values()) clock.startRealtime();
         this.#disposeKeyboard = bindRuntimeKeyboard(
@@ -2675,8 +2685,16 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       const directOut =
         exitsToEnd &&
         !shouldPlayAuthoredOut(this.descriptor, previousStep, this.#timeline?.frame() ?? 0);
-      if (previousStep === undefined && target.currentStep !== undefined)
+      if (previousStep === undefined && arrives) {
         this.#startChartAnimations(Boolean(params.skipAnimation));
+        if (
+          this.#renderType === 'realtime' &&
+          this.activeDescriptor.layers.some((layer) => layer.element.type === 'image-sequence')
+        ) {
+          this.#imageSequenceStartMs = Math.max(0, now - this.#contentAnimationEpoch);
+          this.#startRealtimeContentAnimations();
+        }
+      }
       if (directOut) this.#beginDirectLifecycleTransition(targetFrame, now);
       else {
         this.#beginLoopExit(
@@ -2704,6 +2722,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (animating.cutShort) return cutShort();
       await this.#awaitContentReady();
       this.#currentStep = target.currentStep;
+      if (!arrives) this.#imageSequenceStartMs = null;
       if (this.#currentStep !== undefined) {
         this.#activateLoopsAtStep(
           this.#currentStep,
@@ -2763,6 +2782,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       );
       await this.#awaitContentReady();
       this.#currentStep = undefined;
+      this.#imageSequenceStartMs = null;
       return { statusCode: 200 };
     } catch (err) {
       return errorPayload(err);

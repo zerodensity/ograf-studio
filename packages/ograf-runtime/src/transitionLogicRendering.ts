@@ -319,6 +319,9 @@ export function mountTransitionLogicComposition(options: {
   ): void;
 }): TransitionLogicMount {
   const { parent, sharedKeys, hiddenLayers } = options;
+  // Canonical shared mounts have shared keys without local proxies and survive each Take.
+  const useOnAirSequenceClock =
+    !options.deterministic && sharedKeys !== undefined && hiddenLayers === undefined;
   let data = options.data;
   let dataSignature = JSON.stringify(data);
   const document = parent.ownerDocument;
@@ -422,6 +425,7 @@ export function mountTransitionLogicComposition(options: {
   const unbindTimerAlarms: Array<() => void> = [];
   const canonicalClocks = new Map<string, { mount: TransitionLogicMount; sourceLayerId: string }>();
   let onAir = false;
+  let imageSequenceStartFrame: number | undefined;
   let everActivated = false;
   let dataActivated = false;
   let playedIn = false;
@@ -1431,6 +1435,7 @@ export function mountTransitionLogicComposition(options: {
     setOnAir(next, frame) {
       if (next === onAir || disposed) return;
       onAir = next;
+      if (useOnAirSequenceClock) imageSequenceStartFrame = next ? frame : undefined;
       if (next) everActivated = true;
       for (const clock of clocks.values()) {
         if (clock.onAir === next) continue;
@@ -1666,6 +1671,9 @@ export function mountTransitionLogicComposition(options: {
       for (const layer of descriptor.layers) refreshContent(layer, layerEls.get(layer.id)!);
       const elapsedFrames = Math.max(0, frame - mount.startFrame);
       const elapsedMs = (elapsedFrames * 1000) / descriptor.frameRate;
+      const imageSequenceElapsedMs = useOnAirSequenceClock
+        ? (Math.max(0, frame - (imageSequenceStartFrame ?? frame)) * 1000) / descriptor.frameRate
+        : undefined;
       const timing = sampleTransitionLogicLifecycle(descriptor, frame, startFrame, lifecycle);
       const dormant = skipHiddenSimpleVisuals
         ? new Set(
@@ -1824,6 +1832,8 @@ export function mountTransitionLogicComposition(options: {
             {
               playing,
               chartMarkFrame: timing.frame,
+              ...(resolved.type === 'image-sequence' &&
+                imageSequenceElapsedMs !== undefined && { imageSequenceElapsedMs }),
             },
           );
           if (resolved.type === 'chart') {

@@ -4,6 +4,7 @@ import {
   createTextLayer,
   createShaderElement,
   createChartElement,
+  createImageSequenceElement,
   type Element,
 } from '@ograf-editor/scene-model';
 const mocks = vi.hoisted(() => ({
@@ -90,6 +91,27 @@ beforeEach(() => {
 });
 
 describe('shader fill content lifecycle', () => {
+  it('retains the image sequence clock separately from shader time across paint edits', async () => {
+    const mask = { ready: Promise.resolve(), update: vi.fn(async () => null), dispose: vi.fn() };
+    mocks.mask.mockReturnValue(mask);
+    const { container, native } = fixture();
+    const fill = createShaderElement();
+    const element = createImageSequenceElement({ frames: ['frame-1.png', 'frame-2.png'], fill });
+    mountShaderPaintContent(container, element, {}, native);
+    await waitForShaderPaintContentReady(container);
+
+    renderShaderPaintAtTime(container, 4000, 0);
+    await waitForShaderPaintContentReady(container);
+    expect(native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(mocks.draw.mock.lastCall?.[1]).toBe(4000);
+
+    updateShaderPaintContent(container, { ...element, fill: { ...fill, speed: 2 } }, {});
+    await waitForShaderPaintContentReady(container);
+    expect(native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(mocks.draw.mock.lastCall?.[1]).toBe(4000);
+    disposeShaderPaintContent(container);
+  });
+
   it('keeps chart grid below native shader marks and foreground labels above them', async () => {
     const mask = {
       ready: Promise.resolve(),

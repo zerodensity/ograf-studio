@@ -50,6 +50,7 @@ interface MountedMediaPaint {
   options: RenderOptions;
   ready: Promise<void>;
   time: number;
+  baseTime: number;
   playing: boolean;
   playPending: boolean;
   requested: number;
@@ -295,10 +296,11 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
   if (mounted.busy || mounted.disposed || mounted.error) return;
   const revision = mounted.requested;
   const elapsedMs = mounted.time;
+  const baseElapsedMs = mounted.baseTime;
   const playing = mounted.playing;
   mounted.busy = true;
   void (async () => {
-    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, elapsedMs);
+    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, baseElapsedMs);
     if (
       mounted.baseElement.type === 'chart' &&
       mounted.container.dataset.ografChartAnimationFrame !== undefined
@@ -389,11 +391,17 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
     });
 }
 
-function requestFrame(mounted: MountedMediaPaint, elapsedMs: number, playing = false): void {
+function requestFrame(
+  mounted: MountedMediaPaint,
+  elapsedMs: number,
+  playing = false,
+  baseElapsedMs = elapsedMs,
+): void {
   // Readiness reports the error to the caller/editor. Do not throw it through an animation frame,
   // which would unmount the surrounding React canvas instead of keeping the fault layer-local.
   if (mounted.error) return;
   mounted.time = elapsedMs;
+  mounted.baseTime = baseElapsedMs;
   mounted.playing = playing;
   if (!playing && mounted.paint.source.kind === 'clip')
     (mounted.source as HTMLVideoElement).pause();
@@ -529,6 +537,7 @@ export function mountMediaPaintContent(
     options,
     ready,
     time: 0,
+    baseTime: 0,
     playing: false,
     playPending: false,
     requested: 0,
@@ -569,7 +578,7 @@ export function updateMediaPaintContent(
     });
     mounted.coverage = null;
   }
-  requestFrame(mounted, mounted.time, mounted.playing);
+  requestFrame(mounted, mounted.time, mounted.playing, mounted.baseTime);
   return true;
 }
 
@@ -577,10 +586,11 @@ export function renderMediaPaintAtTime(
   container: HTMLElement,
   elapsedMs: number,
   playing = false,
+  baseElapsedMs = elapsedMs,
 ): boolean {
   const mounted = mountedMediaPaints.get(container);
   if (!mounted) return false;
-  requestFrame(mounted, elapsedMs, playing);
+  requestFrame(mounted, elapsedMs, playing, baseElapsedMs);
   return true;
 }
 
