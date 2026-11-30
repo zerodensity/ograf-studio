@@ -1,67 +1,81 @@
-import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
+  McpServer,
   type CallToolRequest,
   type CallToolResult,
   type ListToolsResult,
-} from '@modelcontextprotocol/sdk/types.js';
+} from '@modelcontextprotocol/server';
+import type { SkillsExtension } from '@modelcontextprotocol/server/ext/skills';
+import * as z from 'zod/v4';
 import {
   createOGrafToolRecords,
   listedToolRecords,
   OGRAF_CLIENT_SETUP,
-  type AgentToolConfig,
-  type AgentToolHandler,
   type AgentToolRecord,
 } from '@ograf-editor/agent-tools';
 import type { AgentToolUsage } from './agentToolUsage';
 import type { EditorBridge } from './editorBridge';
 import type { AuthoringWorkspace } from './workspace';
 
-type RegisterTool = (name: string, config: AgentToolConfig, handler: AgentToolHandler) => unknown;
-type ListTools = (request: unknown, extra: unknown) => ListToolsResult | Promise<ListToolsResult>;
-type CallTool = (request: CallToolRequest, extra: unknown) => Promise<CallToolResult>;
-
 /** Thin MCP transport renderer over the shared, provider-neutral agent-tool records. */
 export function createOGrafMcpServer(
   workspace: AuthoringWorkspace,
   bridge: EditorBridge,
-  { usage, ...options }: { bundledAuthoringSkill?: boolean; usage?: AgentToolUsage } = {},
+  {
+    usage,
+    authoringSkills,
+    ...options
+  }: {
+    bundledAuthoringSkill?: boolean;
+    authoringSkills?: SkillsExtension;
+    usage?: AgentToolUsage;
+  } = {},
 ): McpServer {
   const server = new McpServer({ name: OGRAF_CLIENT_SETUP.mcpServerName, version: '0.40.1' });
   const records = createOGrafToolRecords(workspace, bridge, options);
-  const listed = listedToolRecords(records);
-  wrapToolRequests(server, {
-    list: (handler) => (request, extra) => listOnly(listed, handler(request, extra)),
-    call: usage ? (handler) => (request, extra) => counted(usage, request, handler, extra) : null,
-  });
-  const registerTool = server.registerTool.bind(server) as unknown as RegisterTool;
-  for (const tool of records) registerTool(tool.name, tool.config, tool.handler);
+  wrapToolRequests(server, listedToolRecords(records), usage);
+  for (const tool of records) {
+    server.registerTool(
+      tool.name,
+      { ...tool.config, inputSchema: z.object(tool.config.inputSchema) },
+      (args) => tool.handler(args) as CallToolResult | Promise<CallToolResult>,
+    );
+  }
+  authoringSkills?.attach(server);
   return server;
 }
 
-/**
- * The SDK installs its own handlers for listing and calling tools when the first tool is
- * registered. This puts a wrapper around each as it is installed.
- */
+type ToolHandler<Request, Result> = (
+  request: Request,
+  context: unknown,
+) => Result | Promise<Result>;
+
+/** The SDK installs these two handlers when the first tool is registered. */
 function wrapToolRequests(
   server: McpServer,
-  wrap: { list: (handler: ListTools) => ListTools; call: ((handler: CallTool) => CallTool) | null },
+  listed: readonly AgentToolRecord[],
+  usage: AgentToolUsage | undefined,
 ): void {
   const protocol = server.server;
-  const setRequestHandler = protocol.setRequestHandler.bind(protocol) as (
-    schema: unknown,
-    handler: unknown,
+  const install = protocol.setRequestHandler.bind(protocol) as (
+    method: string,
+    ...registration: unknown[]
   ) => void;
-  protocol.setRequestHandler = ((schema: unknown, handler: unknown) =>
-    setRequestHandler(
-      schema,
-      schema === ListToolsRequestSchema
-        ? wrap.list(handler as ListTools)
-        : schema === CallToolRequestSchema && wrap.call
-          ? wrap.call(handler as CallTool)
-          : handler,
-    )) as typeof protocol.setRequestHandler;
+  protocol.setRequestHandler = ((method: string, ...registration: unknown[]) => {
+    if (registration.length === 1 && method === 'tools/list') {
+      const list = registration[0] as ToolHandler<unknown, ListToolsResult>;
+      return install(method, async (request: unknown, context: unknown) =>
+        listOnly(listed, await list(request, context)),
+      );
+    }
+    if (registration.length === 1 && method === 'tools/call' && usage) {
+      const call = registration[0] as ToolHandler<CallToolRequest, CallToolResult>;
+      return install(method, (request: CallToolRequest, context: unknown) =>
+        counted(usage, request, () => call(request, context)),
+      );
+    }
+    // Skills registers custom methods with the three-argument overload.
+    return install(method, ...registration);
+  }) as typeof protocol.setRequestHandler;
 }
 
 /**
@@ -69,15 +83,11 @@ function wrapToolRequests(
  * answers a caller. The SDK lists whatever is registered; this narrows what it reports to the
  * given records and to the schema each one chooses to show.
  */
-async function listOnly(
-  listed: readonly AgentToolRecord[],
-  result: ListToolsResult | Promise<ListToolsResult>,
-): Promise<ListToolsResult> {
+function listOnly(listed: readonly AgentToolRecord[], result: ListToolsResult): ListToolsResult {
   const byName = new Map(listed.map((record) => [record.name, record]));
-  const all = await result;
   return {
-    ...all,
-    tools: all.tools.flatMap((tool) => {
+    ...result,
+    tools: result.tools.flatMap((tool) => {
       const record = byName.get(tool.name);
       if (!record) return [];
       const inputSchema = record.listSchema?.(tool.inputSchema) ?? tool.inputSchema;
@@ -90,13 +100,12 @@ async function listOnly(
 async function counted(
   usage: AgentToolUsage,
   request: CallToolRequest,
-  handler: CallTool,
-  extra: unknown,
+  call: () => CallToolResult | Promise<CallToolResult>,
 ): Promise<CallToolResult> {
   const { name, arguments: args } = request.params;
   usage.called('mcp', name, args);
   try {
-    const result = await handler(request, extra);
+    const result = await call();
     if (result.isError)
       usage.refused(
         'mcp',

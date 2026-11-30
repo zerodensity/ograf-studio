@@ -13,6 +13,7 @@ describe('standalone authoring setup', () => {
     expect(prompt).toContain('http://127.0.0.1:4400/mcp');
     expect(prompt).not.toContain('127.0.0.1:4318');
     expect(prompt).toContain('--export-skill');
+    expect(prompt).toContain('/ograf-editor:ograf-authoring');
     expect(prompt).toContain('~/.agents/skills/ograf-authoring');
     expect(prompt).toContain('~/.claude/skills/ograf-authoring');
     expect(prompt).toContain('Upload a skill');
