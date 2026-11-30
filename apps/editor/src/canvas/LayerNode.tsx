@@ -11,6 +11,7 @@ import {
   hasElementShaderPaint,
   layerRuleModifiers,
   applyLayerRuleGeometry,
+  sampleImageSequenceSourceFrame,
   shaderParameterTarget,
   type Element,
   type Asset,
@@ -237,6 +238,7 @@ export function LayerNode({
   }, [layer.element, composition]);
   const hasShaderPaint = hasElementShaderPaint(element);
   const hasMediaPaint = hasElementMediaPaint(element);
+  const sourceFrameTrack = layer.animationTracks.sourceFrame;
   const isClock = element.type === 'text' && !!element.clock;
   const clockRuntimeRef = useRef<ClockTimerRuntime | null>(null);
   const clockRegistrationRef = useRef<(() => void) | null>(null);
@@ -604,6 +606,14 @@ export function LayerNode({
 
   useLayoutEffect(() => {
     if (!renderActive) return;
+    const sequenceOptions = (frame: number) =>
+      element.type === 'image-sequence'
+        ? {
+            imageSequenceElapsedMs: (frame / compositionFrameRate) * 1000,
+            imageSequenceFrameRate: compositionFrameRate,
+            imageSequenceSourceFrame: sampleImageSequenceSourceFrame(sourceFrameTrack, frame),
+          }
+        : {};
     if (
       hasShaderPaint ||
       hasMediaPaint ||
@@ -621,13 +631,15 @@ export function LayerNode({
             setLottieDeterministicRendering(host, !shaderPreviewClock.running);
           // The master timeline and Stage's local-loop sampler own animated uniforms. This
           // independent clock advances iTime only, so a held loop's values are never replaced.
+          const frame = canvasFrame(compositionRef.current);
           renderAnimatedElementAtTime(
             host,
             clockDisplayRef.current ?? element,
             shaderPreviewClock.sample(performance.now()),
             {
               playing: shaderPreviewClock.running,
-              chartMarkFrame: canvasFrame(compositionRef.current),
+              chartMarkFrame: frame,
+              ...sequenceOptions(frame),
             },
           );
           if (!shaderPreviewClock.running && !hasMediaPaint) watchContentReadiness(host);
@@ -666,6 +678,7 @@ export function LayerNode({
           renderAnimatedElementAtTime(host, element, (frame / compositionFrameRate) * 1000, {
             playing,
             chartMarkFrame: frame,
+            ...sequenceOptions(frame),
           });
           if (element.type === 'lottie') watchContentReadiness(host);
         } catch (error) {
@@ -701,6 +714,7 @@ export function LayerNode({
     renderActive,
     isClock,
     canvasViewMode,
+    sourceFrameTrack,
   ]);
 
   useLayoutEffect(() => {

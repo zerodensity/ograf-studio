@@ -221,6 +221,7 @@ const elementPatchSchema = z
       .optional(),
     clock: clockTimerSettingsPatchSchema.nullable().optional(),
     textAnimation: textAnimationPatchSchema.optional(),
+    startFrame: z.number().int().nonnegative().optional(),
     clipMarginX: z.number().finite().min(0).max(MAX_TEXT_CLIP_MARGIN).optional(),
     clipMarginY: z.number().finite().min(0).max(MAX_TEXT_CLIP_MARGIN).optional(),
   })
@@ -259,7 +260,7 @@ export const gradientPaintSchema = z
 export const propertySchema = z
   .string()
   .regex(
-    /^(x|y|width|height|rotation|opacity|scale|clip(Left|Right|Top|Bottom)|transformOrigin[XY]|motionPathProgress|strokeWidth|blur|dropShadow(Opacity|Offset[XY]|Blur)|fill\.stops\[(0|[1-9]\d*)\]\.offset|(fill|strokePaint)\.parameters\.[A-Za-z_]\w*(\.[xyrgba])?|effects\.[\w-]+\.(radius|offset[XY]|opacity|amount|angle)|modifiers\.[\w-]+\.[A-Za-z]\w*)$/,
+    /^(x|y|width|height|rotation|opacity|scale|clip(Left|Right|Top|Bottom)|transformOrigin[XY]|motionPathProgress|strokeWidth|sourceFrame|blur|dropShadow(Opacity|Offset[XY]|Blur)|fill\.stops\[(0|[1-9]\d*)\]\.offset|(fill|strokePaint)\.parameters\.[A-Za-z_]\w*(\.[xyrgba])?|effects\.[\w-]+\.(radius|offset[XY]|opacity|amount|angle)|modifiers\.[\w-]+\.[A-Za-z]\w*)$/,
   )
   .transform((value) => value as AnimatableLayerProperty);
 

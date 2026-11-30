@@ -270,6 +270,21 @@ function validateAsset(asset: Asset, owner: string, errors: string[]): void {
     );
 }
 
+function validateLayerImageSequenceTiming(layer: Layer, owner: string, errors: string[]): void {
+  const sourceKeys = layer.animationTracks.sourceFrame ?? [];
+  if (layer.element.type === 'image-sequence') {
+    const { startFrame } = layer.element;
+    if (startFrame !== undefined && (!Number.isSafeInteger(startFrame) || startFrame < 0))
+      errors.push(`${owner}: Sequence Start must be a non-negative integer frame.`);
+    if (sourceKeys.some((key) => !Number.isSafeInteger(key.value) || key.value < 1))
+      errors.push(`${owner}: Source Frame key values must be positive integers.`);
+  } else if (sourceKeys.length) {
+    errors.push(`${owner}: Source Frame keys require an image sequence.`);
+  }
+  if (layer.loop?.tracks.sourceFrame !== undefined)
+    errors.push(`${owner}: Source Frame keys must be on the main timeline.`);
+}
+
 function duplicates(values: string[]): string[] {
   const seen = new Set<string>();
   const duplicate = new Set<string>();
@@ -922,6 +937,7 @@ function validateComposition(composition: Composition, errors: string[], warning
     for (const layer of component.layers) {
       const owner = `${prefix}: component "${component.name}" layer "${layer.name}"`;
       validateComponentLink(layer, owner, errors);
+      validateLayerImageSequenceTiming(layer, owner, errors);
       for (const problem of typographyBindingErrors(layer, typographyCatalog))
         errors.push(`${owner}: ${problem}`);
       for (const problem of layerLightingErrors(layer, canonicalPatterns))
@@ -1185,6 +1201,7 @@ function validateComposition(composition: Composition, errors: string[], warning
         `${prefix}: layer "${layer.name}" cannot animate text stroke width on a ${layer.element.type} element.`,
       );
     }
+    validateLayerImageSequenceTiming(layer, `${prefix}: layer "${layer.name}"`, errors);
     for (const property of getLayerAnimatableProperties(layer)) {
       const propertyKeys = tracks[property] ?? [];
       const stopIndex = gradientStopIndexForProperty(property);
@@ -1198,6 +1215,7 @@ function validateComposition(composition: Composition, errors: string[], warning
       }
       if (
         propertyKeys.length === 0 &&
+        property !== 'sourceFrame' &&
         !parseShaderAnimationProperty(property) &&
         !parseModifierProperty(property)
       ) {

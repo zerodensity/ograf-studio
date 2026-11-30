@@ -1106,6 +1106,51 @@ describe('coordinated composition rendering', () => {
     rendered.dispose();
   });
 
+  it.each([false, true])(
+    'starts a delayed sequence at its authored marker across sparse renders (deterministic: %s)',
+    async (deterministic) => {
+      const rendered = mount(
+        [layer(createImageSequenceElement({ startFrame: 15, frames: ['1.png', '2.png'] }))],
+        { hiddenLayers: new Set(), deterministic },
+      );
+      await rendered.ready;
+      rendered.setOnAir(true, 50);
+      // A transition whose wall time and local frame counts differ leaves the early portion held.
+      const incoming = { phase: 'in', startFrame: 50, durationFrames: 200 } as const;
+      rendered.render(150, [], !deterministic, incoming);
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 0 });
+      rendered.render(180, [], !deterministic, incoming);
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 500 });
+
+      // Re-take and skip directly from before the marker to a held pose.
+      rendered.setOnAir(false, 350);
+      rendered.setOnAir(true, 400);
+      rendered.render(500, [], !deterministic, { ...incoming, startFrame: 400 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 0 });
+      rendered.render(601, [], false, { phase: 'hold', startFrame: 600, durationFrames: 0 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceElapsedMs: 1920 });
+      rendered.dispose();
+    },
+  );
+
+  it('holds keyed source frames on the authored coordinator pose even when the slot clock advances', async () => {
+    const sequence = layer(createImageSequenceElement({ startFrame: 30 }));
+    sequence.animationTracks.sourceFrame = [
+      { id: 'source-start', frame: 0, value: 1, easing: 'linear' },
+      { id: 'source-hold', frame: 25, value: 11, easing: 'linear' },
+    ];
+    const rendered = mount([sequence]);
+    await rendered.ready;
+    rendered.setOnAir(true, 20);
+    rendered.render(70, [], true, { phase: 'in', startFrame: 20, durationFrames: 100 });
+    expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceSourceFrame: 6 });
+    for (const frame of [120, 350]) {
+      rendered.render(frame, [], false, { phase: 'hold', startFrame: 120, durationFrames: 0 });
+      expect(mock.animated.mock.lastCall?.[3]).toMatchObject({ imageSequenceSourceFrame: 11 });
+    }
+    rendered.dispose();
+  });
+
   it.each([{ deterministic: true }, { hiddenLayers: new Set<string>() }])(
     'uses the original image-sequence clock with mount options %o',
     async (options) => {

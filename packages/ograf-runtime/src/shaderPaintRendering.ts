@@ -7,6 +7,7 @@ import {
   type ShaderPaintSlot,
 } from '@ograf-editor/scene-model';
 import { createShaderPaintMask } from './shaderPaintMask';
+import type { ImageSequenceFrameOptions } from './imageSequencePlayback';
 import { textClipPadding } from './textClipMargins';
 import { renderTextAnimationAtFrame } from './textAnimationRendering';
 import { renderChartAnimationAtFrame } from './chartRendering';
@@ -28,7 +29,12 @@ interface RenderOptions {
 }
 interface NativeContent {
   render(host: HTMLElement, element: Element, options: RenderOptions): void;
-  renderAtTime(host: HTMLElement, element: Element, elapsedMs: number): void;
+  renderAtTime(
+    host: HTMLElement,
+    element: Element,
+    elapsedMs: number,
+    options?: ImageSequenceFrameOptions,
+  ): void;
   ready(host: HTMLElement): Promise<void>;
   refreshLayout(host: HTMLElement): void;
   dispose(host: HTMLElement): void;
@@ -54,6 +60,7 @@ interface MountedPaint {
   native: NativeContent;
   time: number;
   baseTime: number;
+  baseSequenceFrame?: ImageSequenceFrameOptions | undefined;
   requested: number;
   completed: number;
   busy: boolean;
@@ -193,7 +200,12 @@ function drawRequestedFrame(mounted: MountedPaint): void {
   const configuration = mounted.configuration;
   mounted.busy = true;
   void (async () => {
-    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, baseElapsedMs);
+    mounted.native.renderAtTime(
+      mounted.baseHost,
+      mounted.baseElement,
+      baseElapsedMs,
+      mounted.baseSequenceFrame,
+    );
     if (
       mounted.baseElement.type === 'chart' &&
       mounted.container.dataset.ografChartAnimationFrame !== undefined
@@ -242,10 +254,16 @@ function drawRequestedFrame(mounted: MountedPaint): void {
     });
 }
 
-function requestFrame(mounted: MountedPaint, elapsedMs: number, baseElapsedMs = elapsedMs): void {
+function requestFrame(
+  mounted: MountedPaint,
+  elapsedMs: number,
+  baseElapsedMs = elapsedMs,
+  baseSequenceFrame?: ImageSequenceFrameOptions,
+): void {
   if (mounted.error) throw mounted.error;
   mounted.time = elapsedMs;
   mounted.baseTime = baseElapsedMs;
+  mounted.baseSequenceFrame = baseSequenceFrame;
   mounted.requested += 1;
   drawRequestedFrame(mounted);
 }
@@ -428,7 +446,7 @@ export function updateShaderPaintContent(
       throw error;
     }
   }
-  requestFrame(mounted, mounted.time, mounted.baseTime);
+  requestFrame(mounted, mounted.time, mounted.baseTime, mounted.baseSequenceFrame);
   return true;
 }
 
@@ -436,10 +454,11 @@ export function renderShaderPaintAtTime(
   container: HTMLElement,
   elapsedMs: number,
   baseElapsedMs = elapsedMs,
+  baseSequenceFrame?: ImageSequenceFrameOptions,
 ): boolean {
   const mounted = mountedPaints.get(container);
   if (!mounted) return false;
-  requestFrame(mounted, elapsedMs, baseElapsedMs);
+  requestFrame(mounted, elapsedMs, baseElapsedMs, baseSequenceFrame);
   return true;
 }
 

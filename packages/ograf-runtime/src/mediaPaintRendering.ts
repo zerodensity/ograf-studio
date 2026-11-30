@@ -6,6 +6,7 @@ import {
   type MediaPaint,
 } from '@ograf-editor/scene-model';
 import { createShaderPaintMask } from './shaderPaintMask';
+import type { ImageSequenceFrameOptions } from './imageSequencePlayback';
 import { textClipPadding } from './textClipMargins';
 import { renderTextAnimationAtFrame } from './textAnimationRendering';
 import { renderChartAnimationAtFrame } from './chartRendering';
@@ -20,7 +21,12 @@ interface RenderOptions {
 
 interface NativeContent {
   render(host: HTMLElement, element: Element, options: RenderOptions): void;
-  renderAtTime(host: HTMLElement, element: Element, elapsedMs: number): void;
+  renderAtTime(
+    host: HTMLElement,
+    element: Element,
+    elapsedMs: number,
+    options?: ImageSequenceFrameOptions,
+  ): void;
   ready(host: HTMLElement): Promise<void>;
   refreshLayout(host: HTMLElement): void;
   dispose(host: HTMLElement): void;
@@ -51,6 +57,7 @@ interface MountedMediaPaint {
   ready: Promise<void>;
   time: number;
   baseTime: number;
+  baseSequenceFrame?: ImageSequenceFrameOptions | undefined;
   playing: boolean;
   playPending: boolean;
   requested: number;
@@ -300,7 +307,12 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
   const playing = mounted.playing;
   mounted.busy = true;
   void (async () => {
-    mounted.native.renderAtTime(mounted.baseHost, mounted.baseElement, baseElapsedMs);
+    mounted.native.renderAtTime(
+      mounted.baseHost,
+      mounted.baseElement,
+      baseElapsedMs,
+      mounted.baseSequenceFrame,
+    );
     if (
       mounted.baseElement.type === 'chart' &&
       mounted.container.dataset.ografChartAnimationFrame !== undefined
@@ -396,12 +408,14 @@ function requestFrame(
   elapsedMs: number,
   playing = false,
   baseElapsedMs = elapsedMs,
+  baseSequenceFrame?: ImageSequenceFrameOptions,
 ): void {
   // Readiness reports the error to the caller/editor. Do not throw it through an animation frame,
   // which would unmount the surrounding React canvas instead of keeping the fault layer-local.
   if (mounted.error) return;
   mounted.time = elapsedMs;
   mounted.baseTime = baseElapsedMs;
+  mounted.baseSequenceFrame = baseSequenceFrame;
   mounted.playing = playing;
   if (!playing && mounted.paint.source.kind === 'clip')
     (mounted.source as HTMLVideoElement).pause();
@@ -578,7 +592,7 @@ export function updateMediaPaintContent(
     });
     mounted.coverage = null;
   }
-  requestFrame(mounted, mounted.time, mounted.playing, mounted.baseTime);
+  requestFrame(mounted, mounted.time, mounted.playing, mounted.baseTime, mounted.baseSequenceFrame);
   return true;
 }
 
@@ -587,10 +601,11 @@ export function renderMediaPaintAtTime(
   elapsedMs: number,
   playing = false,
   baseElapsedMs = elapsedMs,
+  baseSequenceFrame?: ImageSequenceFrameOptions,
 ): boolean {
   const mounted = mountedMediaPaints.get(container);
   if (!mounted) return false;
-  requestFrame(mounted, elapsedMs, playing, baseElapsedMs);
+  requestFrame(mounted, elapsedMs, playing, baseElapsedMs, baseSequenceFrame);
   return true;
 }
 

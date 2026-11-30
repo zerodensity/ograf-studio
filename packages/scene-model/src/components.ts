@@ -276,6 +276,8 @@ export function buildComponentDefinition(
     if (sourceClock) {
       if (layer.element.type === 'chart')
         retimeChartMarkAnimations(layer.element, layerMotionWindows(composition), canonicalFrame);
+      if (layer.element.type === 'image-sequence' && layer.element.startFrame !== undefined)
+        layer.element.startFrame = canonicalFrame(layer.element.startFrame);
       for (const side of ['in', 'out'] as const) {
         const sourceBoundary =
           side === 'in'

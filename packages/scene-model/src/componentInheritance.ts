@@ -636,6 +636,8 @@ function materializeLayer(
         layerMotionWindows(definition.context),
         context.frame,
       );
+    if (layer.element.type === 'image-sequence' && layer.element.startFrame !== undefined)
+      layer.element.startFrame = context.frame(layer.element.startFrame);
     for (const key of layer.keyframes) key.frame = context.frame(key.frame);
     for (const entries of Object.values(layer.animationTracks))
       for (const key of entries ?? []) key.frame = context.frame(key.frame);

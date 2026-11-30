@@ -24,6 +24,7 @@ export const TIMELINE_PROPERTY_TRACK_COLORS: Record<FixedTimelineProperty, strin
   transformOriginX: '#ff7f50',
   transformOriginY: '#2ec4b6',
   strokeWidth: '#ff6ac1',
+  sourceFrame: '#6adbd4',
   blur: '#64b5f6',
   dropShadowOpacity: '#b0bec5',
   dropShadowOffsetX: '#ef6c75',

@@ -9,6 +9,7 @@ import {
 } from './updateMotion';
 import { inheritTickerPlayback, tickerReadinessScope } from './tickerRendering';
 import { LoopPlaybackController } from './loopPlayback';
+import { RealtimeImageSequenceClock } from './imageSequencePlayback';
 import { compositionHasBackdropBlur, setCompositionBackdropRoot } from './backdropEffectRendering';
 import { waitForLayerEffectsReady } from './effectCompositing';
 import { expandRuntimeCollections, isRuntimeCollectionLayerActive } from './runtimeCollections';
@@ -42,6 +43,7 @@ import { applyCompiledLayerVisualState, sampleCompiledLayerVisualState } from '.
 import {
   sampleTransitionLogicLayerVisualState,
   sampleTransitionLogicLifecycle,
+  transitionLogicMarkerFrame,
   type TransitionLogicLifecyclePose,
 } from './transitionLogicLifecycle';
 export type { TransitionLogicLifecyclePose } from './transitionLogicLifecycle';
@@ -327,6 +329,8 @@ export function mountTransitionLogicComposition(options: {
   const document = parent.ownerDocument;
   const compiled = structuredClone(options.descriptor);
   const descriptor = expandRuntimeCollections(compiled);
+  const endFrame =
+    descriptor.keyframes.find((key) => key.id === descriptor.endKeyframeId)?.frame ?? 0;
   // A template made entirely of retained shared instances has no local pixels or geometry
   // dependants. Its real components already own masks, fonts, rules and animated content.
   // Do not build a second invisible copy on every Take or replay checkpoint.
@@ -425,7 +429,7 @@ export function mountTransitionLogicComposition(options: {
   const unbindTimerAlarms: Array<() => void> = [];
   const canonicalClocks = new Map<string, { mount: TransitionLogicMount; sourceLayerId: string }>();
   let onAir = false;
-  let imageSequenceStartFrame: number | undefined;
+  const imageSequenceClock = new RealtimeImageSequenceClock();
   let everActivated = false;
   let dataActivated = false;
   let playedIn = false;
@@ -1435,7 +1439,8 @@ export function mountTransitionLogicComposition(options: {
     setOnAir(next, frame) {
       if (next === onAir || disposed) return;
       onAir = next;
-      if (useOnAirSequenceClock) imageSequenceStartFrame = next ? frame : undefined;
+      if (next) imageSequenceClock.start((frame * 1000) / descriptor.frameRate);
+      else imageSequenceClock.reset();
       if (next) everActivated = true;
       for (const clock of clocks.values()) {
         if (clock.onAir === next) continue;
@@ -1665,16 +1670,18 @@ export function mountTransitionLogicComposition(options: {
       if (disposed) return;
       applyDueData(frame);
       currentFrame = frame;
+      const previousLifecycle = currentLifecycle;
       currentLifecycle = lifecycle;
       sampleTimerAlarms(frame);
       rules.publish((frame * 1000) / descriptor.frameRate);
       for (const layer of descriptor.layers) refreshContent(layer, layerEls.get(layer.id)!);
       const elapsedFrames = Math.max(0, frame - mount.startFrame);
       const elapsedMs = (elapsedFrames * 1000) / descriptor.frameRate;
-      const imageSequenceElapsedMs = useOnAirSequenceClock
-        ? (Math.max(0, frame - (imageSequenceStartFrame ?? frame)) * 1000) / descriptor.frameRate
-        : undefined;
       const timing = sampleTransitionLogicLifecycle(descriptor, frame, startFrame, lifecycle);
+      const sequenceLifecycle =
+        lifecycle?.phase === 'hold' && previousLifecycle?.phase === 'in'
+          ? previousLifecycle
+          : lifecycle;
       const dormant = skipHiddenSimpleVisuals
         ? new Set(
             descriptor.layers
@@ -1823,6 +1830,10 @@ export function mountTransitionLogicComposition(options: {
               : snapshot.frame,
           );
         } else if (resolved.type !== 'audio') {
+          const markerFrame =
+            resolved.type === 'image-sequence' && resolved.startFrame
+              ? transitionLogicMarkerFrame(resolved.startFrame, timing, endFrame, sequenceLifecycle)
+              : undefined;
           renderAnimatedElementAtTime(
             element,
             resolved,
@@ -1832,8 +1843,22 @@ export function mountTransitionLogicComposition(options: {
             {
               playing,
               chartMarkFrame: timing.frame,
-              ...(resolved.type === 'image-sequence' &&
-                imageSequenceElapsedMs !== undefined && { imageSequenceElapsedMs }),
+              ...(resolved.type === 'image-sequence' && {
+                imageSequenceSourceFrame: states.get(layer.id)?.paintTracks.sourceFrame?.[0]?.value,
+                imageSequenceFrameRate: descriptor.frameRate,
+                ...((useOnAirSequenceClock || (resolved.startFrame && lifecycle)) && {
+                  imageSequenceElapsedMs: imageSequenceClock.sample(
+                    layer.id,
+                    resolved.startFrame,
+                    timing.frame,
+                    (frame * 1000) / descriptor.frameRate,
+                    descriptor.frameRate,
+                    markerFrame === undefined
+                      ? undefined
+                      : (markerFrame * 1000) / descriptor.frameRate,
+                  ),
+                }),
+              }),
             },
           );
           if (resolved.type === 'chart') {

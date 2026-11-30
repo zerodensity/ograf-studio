@@ -155,6 +155,104 @@ function TransportIcon({ name }: { name: TransportIconName }) {
   );
 }
 
+function ImageSequenceStartMarker({
+  layerName,
+  frame,
+  durationFrames,
+  pixelsPerFrame,
+  locked,
+  keyed,
+  onSelect,
+  onMove,
+}: {
+  layerName: string;
+  frame: number;
+  durationFrames: number;
+  pixelsPerFrame: number;
+  locked: boolean;
+  keyed: boolean;
+  onSelect: () => void;
+  onMove: (frame: number) => void;
+}) {
+  const pointer = useRef<{ id: number; x: number; frame: number } | null>(null);
+  const [preview, setPreview] = useState<number | null>(null);
+  const bounded = (next: number) => Math.max(0, Math.min(durationFrames, next));
+  const pointerFrame = (start: { x: number; frame: number }, x: number) =>
+    bounded(start.frame + Math.round((x - start.x) / pixelsPerFrame));
+  const visibleFrame = preview ?? frame;
+  const label = `${layerName} automatic start at frame ${visibleFrame}`;
+  const tooltip = keyed
+    ? `${label} · Source Frame keys are active`
+    : locked
+      ? `${label} · Layer is locked`
+      : `${label} · Drag or Alt+Left/Right to move · Click to seek`;
+  const cancel = () => {
+    pointer.current = null;
+    setPreview(null);
+  };
+  const seek = () => {
+    onSelect();
+    seekTimelineFrame(frame);
+  };
+  return (
+    <button
+      type="button"
+      className="timeline-image-sequence-start-marker"
+      style={{
+        left: visibleFrame * pixelsPerFrame,
+        color: timelineTrackColorForProperty('sourceFrame'),
+      }}
+      aria-label={label}
+      aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+      disabled={locked || keyed}
+      data-timeline-tooltip={tooltip}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        pointer.current = { id: event.pointerId, x: event.clientX, frame };
+        onSelect();
+      }}
+      onPointerMove={(event) => {
+        const start = pointer.current;
+        if (!start || start.id !== event.pointerId) return;
+        setPreview(
+          isTimelineKeyDrag(start.x, event.clientX) ? pointerFrame(start, event.clientX) : null,
+        );
+      }}
+      onPointerUp={(event) => {
+        const start = pointer.current;
+        if (!start || start.id !== event.pointerId) return;
+        cancel();
+        if (!isTimelineKeyDrag(start.x, event.clientX)) seek();
+        else {
+          const target = pointerFrame(start, event.clientX);
+          if (target !== frame) onMove(target);
+        }
+      }}
+      onPointerCancel={cancel}
+      onLostPointerCapture={cancel}
+      onClick={(event) => {
+        if (event.detail === 0) seek();
+      }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          !event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = bounded(frame + (event.key === 'ArrowLeft' ? -1 : 1));
+        if (target !== frame) onMove(target);
+      }}
+    />
+  );
+}
+
 export function TimelinePanel({ style }: { style?: CSSProperties }) {
   const projectId = useProjectStore((state) => state.project.id);
   const { window } = useEditorWindow();
@@ -232,6 +330,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   const removeLayerKeyframe = useProjectStore((s) => s.removeLayerKeyframe);
   const updateLayerKeyframeEasing = useProjectStore((s) => s.updateLayerKeyframeEasing);
   const addLayerPropertyKeyframe = useProjectStore((s) => s.addLayerPropertyKeyframe);
+  const setImageSequenceStartFrame = useProjectStore((s) => s.setImageSequenceStartFrame);
   const updateLayerPropertyKeyframeValue = useProjectStore(
     (s) => s.updateLayerPropertyKeyframeValue,
   );
@@ -423,6 +522,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     const meaningful = new Set(meaningfulTimelineProperties(layer, lifecycleFrameSet));
     return allProperties.filter(
       (property) =>
+        property === 'sourceFrame' ||
         meaningful.has(property) ||
         revealedPropertyTracks.has(propertyTrackKey(layer.id, property)) ||
         (selectedLayerId === layer.id && selectedLayerProperty === property),
@@ -651,7 +751,13 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   }, [lifecycleRetimeNotice, window]);
 
   const createLoopForSelectedProperty = () => {
-    if (!selectedLayer || !selectedLayerProperty || selectedLayer.isLocked) return;
+    if (
+      !selectedLayer ||
+      !selectedLayerProperty ||
+      selectedLayerProperty === 'sourceFrame' ||
+      selectedLayer.isLocked
+    )
+      return;
     const duration = Math.max(2, Math.round(composition.frameRate));
     const stepFrame =
       keyframeFrames.find((item) => item.keyframeId === activeKeyframeId)?.frame ?? displayedFrame;
@@ -1962,6 +2068,26 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                       }}
                       onContextMenu={(event) => handleTrackContextMenu(event, layer.id)}
                     >
+                      {layer.element.type === 'image-sequence' && (
+                        <ImageSequenceStartMarker
+                          key={cueContext}
+                          layerName={layer.name}
+                          frame={layer.element.startFrame ?? 0}
+                          durationFrames={durationFrames}
+                          pixelsPerFrame={pixelsPerFrame}
+                          locked={layer.isLocked}
+                          keyed={Boolean(layer.animationTracks.sourceFrame?.length)}
+                          onSelect={() => selectLayer(layer.id)}
+                          onMove={(frame) => {
+                            selectLayer(layer.id);
+                            runDiscreteHistoryStep(
+                              () => setImageSequenceStartFrame(layer.id, frame),
+                              'Move image sequence start',
+                            );
+                            seekTimelineFrame(frame);
+                          }}
+                        />
+                      )}
                       {orderedKeys.slice(1).map((toKeyframe, index) => {
                         const fromKeyframe = orderedKeys[index]!;
                         const spanFrames = toKeyframe.frame - fromKeyframe.frame;
@@ -2396,9 +2522,18 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                       <input
                         aria-label="Selected key value"
                         type="number"
-                        step={selectedShaderSpec?.step ?? 'any'}
-                        min={selectedShaderSpec?.min}
-                        max={selectedShaderSpec?.max}
+                        step={
+                          selectedLayerProperty === 'sourceFrame'
+                            ? 1
+                            : (selectedShaderSpec?.step ?? 'any')
+                        }
+                        min={selectedLayerProperty === 'sourceFrame' ? 1 : selectedShaderSpec?.min}
+                        max={
+                          selectedLayerProperty === 'sourceFrame' &&
+                          selectedLayer.element.type === 'image-sequence'
+                            ? Math.max(1, selectedLayer.element.frames.length)
+                            : selectedShaderSpec?.max
+                        }
                         value={selectedPropertyKeyframe.value}
                         onChange={(event) =>
                           updateLayerPropertyKeyframeValue(
@@ -2522,7 +2657,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                 )}
               </div>
             )}
-            {selectedLayer && selectedLayerProperty && (
+            {selectedLayer && selectedLayerProperty && selectedLayerProperty !== 'sourceFrame' && (
               <details className="timeline-loop-editor" aria-label="Layer loop editor">
                 <summary>Local property loop</summary>
                 <div className="timeline-loop-editor-content">

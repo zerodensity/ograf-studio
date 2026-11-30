@@ -90,30 +90,27 @@ export function retimeAnimationPhase(
   const targetEndFrame = startFrame + duration;
   const deltaFrames = targetEndFrame - previousEndFrame;
   let retimedKeys = 0;
-  const mapFrame = (frame: number) => {
+  const retimedFrame = (frame: number) => {
     if (frame < startFrame) return frame;
-    if (frame <= previousEndFrame) {
-      retimedKeys += 1;
-      return Math.round(startFrame + (frame - startFrame) * scale);
-    }
+    if (frame <= previousEndFrame) return Math.round(startFrame + (frame - startFrame) * scale);
     return frame + deltaFrames;
+  };
+  const mapKeyFrame = (frame: number) => {
+    if (frame >= startFrame && frame <= previousEndFrame) retimedKeys += 1;
+    return retimedFrame(frame);
   };
   for (const layer of composition.layers) {
     if (layer.element.type === 'chart')
-      retimeChartMarkAnimations(layer.element, markWindows, (frame) =>
-        frame < startFrame
-          ? frame
-          : frame <= previousEndFrame
-            ? Math.round(startFrame + (frame - startFrame) * scale)
-            : frame + deltaFrames,
-      );
+      retimeChartMarkAnimations(layer.element, markWindows, retimedFrame);
+    if (layer.element.type === 'image-sequence' && layer.element.startFrame !== undefined)
+      layer.element.startFrame = retimedFrame(layer.element.startFrame);
     layer.keyframes = sortLayerKeyframes(
-      layer.keyframes.map((keyframe) => ({ ...keyframe, frame: mapFrame(keyframe.frame) })),
+      layer.keyframes.map((keyframe) => ({ ...keyframe, frame: mapKeyFrame(keyframe.frame) })),
     );
     for (const [property, keys] of Object.entries(layer.animationTracks)) {
       if (!keys) continue;
       layer.animationTracks[property as keyof typeof layer.animationTracks] =
-        sortLayerPropertyKeyframes(keys.map((key) => ({ ...key, frame: mapFrame(key.frame) })));
+        sortLayerPropertyKeyframes(keys.map((key) => ({ ...key, frame: mapKeyFrame(key.frame) })));
     }
   }
   return { phase, startFrame, previousEndFrame, targetEndFrame, deltaFrames, retimedKeys };

@@ -52,6 +52,7 @@ import {
   getCompositionOutputRect,
   getLayerPropertyValueAtFrame,
   getTotalFrames,
+  imageSequenceFrameIndex,
   isTransformClippedBy,
   valueAtSourcePath,
   type Asset,
@@ -358,11 +359,15 @@ export function renderCaptureElementFrame(
   element: Element,
   state: ReturnType<typeof sampleCompiledLayerVisualState>,
   timestampMs: number,
+  sequenceTiming?: { imageSequenceFrameRate: number; imageSequenceElapsedMs: number },
 ): void {
   setLottieDeterministicRendering(host, true);
   if (state.patternFrame !== undefined) renderPatternAtElapsed(host, state.patternFrame);
   applyAnimatedPaint(host, state.paintTracks, state.paintFrame);
-  renderAnimatedElementAtTime(host, element, timestampMs);
+  renderAnimatedElementAtTime(host, element, timestampMs, {
+    ...sequenceTiming,
+    imageSequenceSourceFrame: state.paintTracks.sourceFrame?.[0]?.value,
+  });
   // Capture must use the same complete presentation sample as exported lifecycle playback.
   // Paint-only ticking does not apply native scale/wipe channels to ordinary solid objects.
   applyCompiledLayerVisualState(host, state, timestampMs);
@@ -549,12 +554,6 @@ async function rasterizeViewport(
   return { ...output, data: pngData(canvas) };
 }
 
-function sequenceFrame(element: Element, frame: number, frameRate: number): number {
-  if (element.type !== 'image-sequence' || element.frames.length === 0) return 0;
-  const raw = Math.max(0, Math.floor((frame / frameRate) * Math.max(1, element.fps)));
-  return element.loop ? raw % element.frames.length : Math.min(raw, element.frames.length - 1);
-}
-
 function buildCompositionDom(
   composition: Composition,
   frame: number,
@@ -625,7 +624,14 @@ function buildCompositionDom(
       renderElementContent(
         layerRoot,
         element,
-        sequenceFrame(element, frame, composition.frameRate),
+        element.type === 'image-sequence'
+          ? imageSequenceFrameIndex(
+              element,
+              (frame / composition.frameRate) * 1000,
+              composition.frameRate,
+              state.paintTracks.sourceFrame?.[0]?.value,
+            )
+          : 0,
         {
           frameRate: composition.frameRate,
           rendererPlugins: descriptor.rendererPlugins,
@@ -645,7 +651,21 @@ function buildCompositionDom(
         const host = rendered.get(layer.id),
           state = states.get(layer.id);
         const element = resolvedElements.get(layer.id);
-        if (host && state && element) renderCaptureElementFrame(host, element, state, timestampMs);
+        if (!host || !state || !element) continue;
+        const start = element.type === 'image-sequence' ? (element.startFrame ?? 0) : 0;
+        const heldSequenceFrames = at >= start ? (hold?.since(start) ?? 0) : 0;
+        renderCaptureElementFrame(
+          host,
+          element,
+          state,
+          timestampMs,
+          element.type === 'image-sequence'
+            ? {
+                imageSequenceFrameRate: descriptor.frameRate,
+                imageSequenceElapsedMs: ((at + heldSequenceFrames) / descriptor.frameRate) * 1000,
+              }
+            : undefined,
+        );
       }
       applyCompiledClipPaths(descriptor, rendered, states);
       applyCompiledMasks(descriptor, rendered, states, data);

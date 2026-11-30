@@ -47,6 +47,44 @@ function expectOnlyX(layer: Layer) {
 }
 
 describe('independent animation through canonical authoring operations', () => {
+  it('authors image sequence placement and Source Frame keys without changing other layers', () => {
+    const { session, layerId } = fixture();
+    const sequenceId = 'test-image-sequence';
+    const result = session.apply({
+      expectedRevision: 0,
+      operations: [
+        {
+          type: 'add_layer',
+          kind: 'image-sequence',
+          id: sequenceId,
+          element: { frames: ['/one.png', '/two.png'], startFrame: 12 },
+        },
+        {
+          type: 'set_property_track',
+          layerId: sequenceId,
+          property: 'sourceFrame',
+          keys: [
+            { frame: 12, value: 2, easing: 'linear' },
+            { frame: 24, value: 1, easing: 'linear' },
+          ],
+        },
+      ],
+    });
+    expect(result.validation.errors).toEqual([]);
+    expect(layerIn(result.project, sequenceId).element).toMatchObject({ startFrame: 12 });
+    expect(
+      layerIn(result.project, sequenceId).animationTracks.sourceFrame?.map((key) => key.value),
+    ).toEqual([2, 1]);
+    expect(() =>
+      session.apply({
+        expectedRevision: 1,
+        operations: [
+          { type: 'set_property_key', layerId, property: 'sourceFrame', frame: 0, value: 1 },
+        ],
+      }),
+    ).toThrow(/only by image sequence/);
+  });
+
   it('keys only the requested transform channel and preserves its source round trip', () => {
     const { session, layerId } = fixture();
     const result = session.apply({
