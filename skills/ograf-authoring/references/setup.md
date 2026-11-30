@@ -5,6 +5,13 @@ disconnected, or a local AI client needs the matching skill and MCP configuratio
 
 ## Install the bundled skill
 
+In a supported interactive local Claude Code session, connect directly to Studio over HTTP.
+Use `/skills` to find `ograf-editor:ograf-authoring`, then invoke
+`/ograf-editor:ograf-authoring`. Studio delivers the matching instructions and references
+through MCP. [Claude Code Skills over MCP](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+
+For local skill installation, use the ZIP workflow below.
+
 Standalone builds with bundled skill support include the full `ograf-authoring.zip` that matches
 the executable. The startup hint shows how to print a setup prompt. For example, on Windows:
 

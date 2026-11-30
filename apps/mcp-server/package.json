@@ -12,7 +12,9 @@
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.14.6",
-    "@modelcontextprotocol/sdk": "^1.25.3",
+    "@modelcontextprotocol/express": "2.0.2",
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
     "@nodos/editor-sdk": "file:../../vendor/nodos-editor-sdk-5.1.0.tgz",
     "@ograf-editor/agent-tools": "*",
     "@ograf-editor/authoring-core": "*",
@@ -29,6 +31,8 @@
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
     "@types/express": "^5.0.6",
     "@types/node": "^22.20.5",
     "@types/ws": "^8.18.1",

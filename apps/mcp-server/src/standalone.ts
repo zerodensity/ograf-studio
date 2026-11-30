@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { OGRAF_CLIENT_SETUP } from '@ograf-editor/agent-tools';
+import { loadAuthoringSkills } from './authoringSkills';
 import { createOGrafAuthoringHost } from './index';
 import { assertStaticEditorRoot } from './staticEditor';
 import { exportBundledAuthoringSkill, formatStandaloneSetupPrompt } from './standaloneSetup';
@@ -105,10 +106,12 @@ async function main(): Promise<void> {
       warnPlayoutUnavailable(error);
     }
   }
-  const { httpServer, workspace } = createOGrafAuthoringHost({
+  const authoringSkills = await loadAuthoringSkills(embeddedSkillAsset);
+  const { httpServer, workspace, closeMcp } = createOGrafAuthoringHost({
     ...(embeddedEditorAssets ? { embeddedEditorAssets } : { editorRoot }),
     workspaceRoot: options.workspaceRoot,
     bundledAuthoringSkill: Boolean(embeddedSkillAsset),
+    authoringSkills,
     sharedPlayout,
   });
   await listen(httpServer, options.port, '127.0.0.1');
@@ -159,7 +162,10 @@ async function main(): Promise<void> {
     closing = true;
     sharedPlayout?.disconnectClients();
     const listeners = sharedPlayout ? [httpServer, sharedPlayout.httpServer] : [httpServer];
-    void Promise.allSettled(listeners.map(closeServer)).then(() => process.exit(0));
+    void closeMcp()
+      .catch(() => undefined)
+      .then(() => Promise.allSettled(listeners.map(closeServer)))
+      .then(() => process.exit(0));
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

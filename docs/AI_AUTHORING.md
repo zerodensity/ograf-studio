@@ -651,8 +651,14 @@ that was sent and its position in the sent batch.
 
 ## Using the `ograf-authoring` skill
 
-Install the complete `ograf-authoring` folder so the client can load `SKILL.md`, its references,
-and client metadata. `~` means the home directory of the user running the local client.
+With a supported interactive local Claude Code session (2.1.331 or later), connect directly
+to Studio over HTTP and use `/skills` to find `ograf-editor:ograf-authoring`. Invoke
+`/ograf-editor:ograf-authoring` or ask Claude to use it. Studio serves the matching
+`SKILL.md` and its supporting files through MCP. [Claude Code Skills over MCP](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers)
+
+For local skill installation, install the complete `ograf-authoring` folder with
+`SKILL.md`, its references, and client metadata. `~` means the home directory of the local
+client user.
 
 | Client                             | Default destination or install action       |
 | ---------------------------------- | ------------------------------------------- |
