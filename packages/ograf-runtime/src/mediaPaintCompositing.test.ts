@@ -4,6 +4,7 @@ import {
   createRectangleElement,
   createTextElement,
   createChartElement,
+  createImageSequenceElement,
   LIVE_MEDIA_ELEMENT_TAG,
   type Element,
 } from '@ograf-editor/scene-model';
@@ -191,6 +192,19 @@ describe('Media paint masks on repeated frames', () => {
     vi.stubGlobal('HTMLImageElement', FakeImage);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('holds image sequence alpha while the media paint samples the clip clock', async () => {
+    const fill = createMediaPaint({ source: { kind: 'clip', src: 'synthetic-clip.mp4' } });
+    const element = createImageSequenceElement({ frames: ['frame-1.png', 'frame-2.png'], fill });
+    const mounted = fixture('clip', [shapeMask()], undefined, element);
+    await waitForMediaPaintContentReady(mounted.host);
+
+    renderMediaPaintAtTime(mounted.host, 2000, false, 0);
+    await waitForMediaPaintContentReady(mounted.host);
+    expect(mounted.native.renderAtTime.mock.lastCall?.[2]).toBe(0);
+    expect(mounted.canvas.dataset.ografMediaFrame).toBe('2');
+    disposeMediaPaintContent(mounted.host);
+  });
 
   it('retains the chart media decoder when values change, with separate mark coverage', async () => {
     const element = createChartElement({

@@ -505,6 +505,8 @@ Presentation controls select a solid color, checkerboard, local image/video or w
 and toggle EBU R95 action-safe and title-safe guides. Backgrounds and guides affect this preview
 only; they do not change the exported graphic. **Fullscreen** and **Escape** enter and leave fullscreen.
 The normal OGraf manifest, graphic module and packaged assets remain available for playout.
+In real-time playback, image sequence layers hold their first image while the graphic loads.
+They start on **Take In** and keep playing as you advance through Steps.
 **Show FPS overlay** is on by default in **View settings** and is visible while the controls are
 open. **Preview FPS** measures the browser's
 animation-frame cadence, not the authored frame rate or GPU throughput. A non-real-time preview

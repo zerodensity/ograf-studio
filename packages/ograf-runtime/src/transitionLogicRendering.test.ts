@@ -1076,6 +1076,52 @@ describe('coordinated composition rendering', () => {
     rendered.dispose();
   });
 
+  it('starts a retained shared image sequence at each off-air to on-air edge', async () => {
+    const rendered = mount([layer(createImageSequenceElement())], {
+      sharedKeys: new Map([['text', sharedLayerKey('panel', 'source')]]),
+    });
+    await rendered.ready;
+
+    const expectFrame = (frame: number, sequenceMs: number, playing = true) => {
+      rendered.render(frame, [], playing);
+      expect(mock.animated).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.objectContaining({ type: 'image-sequence' }),
+        frame * 20,
+        expect.objectContaining({ imageSequenceElapsedMs: sequenceMs }),
+      );
+    };
+
+    expectFrame(47, 0, false);
+    rendered.setOnAir(true, 50);
+    expectFrame(50, 0);
+    expectFrame(53, 60, false);
+    rendered.setOnAir(true, 57);
+    expectFrame(59, 180);
+    rendered.setOnAir(false, 65);
+    expectFrame(68, 0, false);
+    rendered.setOnAir(true, 70);
+    expectFrame(70, 0);
+    expectFrame(73, 60);
+    rendered.dispose();
+  });
+
+  it.each([{ deterministic: true }, { hiddenLayers: new Set<string>() }])(
+    'uses the original image-sequence clock with mount options %o',
+    async (options) => {
+      const rendered = mount([layer(createImageSequenceElement())], {
+        sharedKeys: new Map([['text', sharedLayerKey('panel', 'source')]]),
+        ...options,
+      });
+      await rendered.ready;
+      rendered.setOnAir(true, 50);
+      rendered.render(50, [], false);
+      expect(mock.animated.mock.lastCall?.[2]).toBe(1000);
+      expect(mock.animated.mock.lastCall?.[3]).not.toHaveProperty('imageSequenceElapsedMs');
+      rendered.dispose();
+    },
+  );
+
   it('preserves authored entry/exit travel and mask sizes relative to shared layout pins', async () => {
     const mask = { ...layer(createRectangleLayer().element), id: 'mask', isMaskOnly: true };
     mask.animationTracks.width = [
