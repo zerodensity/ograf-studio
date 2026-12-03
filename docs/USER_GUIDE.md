@@ -586,8 +586,13 @@ without browser preview controls; opening the same HTML in a browser keeps its n
 
 Add input pins to the ElectroNode and give them the exact expected names, including letter case.
 Public data-field keys declare those names, and their chosen Nodos types declare the expected pin
-types. A live fill's **Input** declares a `nos.sys.vulkan.Texture` input; for example,
-`TextureInput1` matches a pin labelled `TextureInput1`, while `textureinput1` is a different name.
+types. Select `TextureInput1` through `TextureInput16` in the live input dropdown. The selected slot
+declares a `nos.sys.vulkan.Texture` input. For example, `TextureInput1` matches a pin named
+`TextureInput1` in Nodos. Existing projects can still select their saved custom bindings.
+
+Use **Label** to give a slot a name such as **Studio Camera**. Studio saves the label in the project
+and shares it across templates in the same set. Nodos uses the selected slot key for the connection.
+
 Several objects can use the same texture input. Coordinated exports declare their root `slots`
 control as `nos.Dict` and include live textures from their templates and shared scene.
 
@@ -956,13 +961,13 @@ Triggers can start at a Timeline frame, an OGraf
 lifecycle state, a Custom Action, or manually during authoring. Custom Action payloads may select a
 named source before triggering the cue.
 
-Use **+ Live playback cue** for scheduled renderer-owned sources such as `camera.program`. Source changes support Cut or
+Use **+ Live playback cue** for scheduled renderer-owned sources such as `TextureInput1`. Source changes support Cut or
 Crossfade, an audio transition policy, and Keep current, Use fallback, or Transparency/silence when
 the incoming source fails. Clip-to-clip, clip-to-live and live-to-clip changes prepare an incoming
 slot while the outgoing source remains active.
 
-For local testing, choose an **Input** on the selected object and press **Start webcam** in the same
-card. Advanced live Media Cues retain their **Live tag** field and webcam controls. Studio asks for
+For local testing, choose a texture slot on the selected object and press **Start webcam** in the same
+card. Live Media Cues offer the same texture slot dropdown and webcam controls. Studio asks for
 camera permission then uses the selected camera's muted video for that
 tag on the canvas and in OGraf Preview. **Stop live webcam** releases the camera when no other
 preview uses it. You can switch cameras after permission has been granted. Webcam selection and

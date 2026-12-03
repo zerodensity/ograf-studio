@@ -4,7 +4,6 @@ import { useActiveComposition } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
 import {
   canUseLiveMediaInput,
-  defaultLiveMediaInput,
   liveMediaInputNames,
   routeLiveMediaInputToLayer,
 } from '../state/liveMediaInputs';
@@ -22,7 +21,6 @@ export function SelectedLiveInputControls() {
   return (
     <LiveInputControls
       inputNames={liveMediaInputNames(composition)}
-      initialName={defaultLiveMediaInput(composition)}
       {...(paint?.source.kind === 'live' ? { currentName: paint.source.tag } : {})}
       {...(target ? { destination: target.name } : {})}
       disabled={!target}

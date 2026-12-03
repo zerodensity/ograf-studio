@@ -1,0 +1,25 @@
+.nodos-texture-slot-picker,
+.nodos-texture-slot-label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.nodos-texture-slot-picker label {
+  color: var(--text-dim);
+}
+
+.nodos-texture-slot-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.nodos-texture-slot-row select {
+  flex: 1 1 110px;
+  min-width: 0;
+}
+
+.nodos-texture-slot-label input {
+  min-width: 0;
+}

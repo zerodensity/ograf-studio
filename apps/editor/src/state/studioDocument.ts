@@ -2,6 +2,7 @@ import type { Project } from '@ograf-editor/scene-model';
 import {
   requireOutputLayer,
   validateAuthoringPrompts,
+  validateNodosTextureSlotLabels,
   validatePresenterDefinition,
 } from '@ograf-editor/scene-model';
 import type { ProjectSetDocument } from './projectSet';
@@ -36,6 +37,8 @@ export function parseProjectSource(text: string): Project {
   if (!isProject(parsed)) throw new Error('That source is not a valid OGraf Studio project.');
   if (parsed.outputLayer !== undefined) parsed.outputLayer = requireOutputLayer(parsed.outputLayer);
   if (parsed.authoringPrompts !== undefined) validateAuthoringPrompts(parsed.authoringPrompts);
+  if (parsed.nodosTextureSlotLabels !== undefined)
+    validateNodosTextureSlotLabels(parsed.nodosTextureSlotLabels);
   if (parsed.presenter !== undefined) validatePresenterDefinition(parsed.presenter);
   return parsed;
 }

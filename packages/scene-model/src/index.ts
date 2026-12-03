@@ -1,5 +1,6 @@
 export * from './types';
 export * from './outputLayer';
+export * from './nodosTextureSlots';
 export * from './crop';
 export * from './layerCrop';
 export * from './layerExportKey';

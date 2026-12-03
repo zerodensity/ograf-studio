@@ -378,18 +378,20 @@ describe('static manifest discovery', () => {
 describe('coordinated news export', () => {
   it('declares root controls and live textures in ordinary coordinated HTML exports', () => {
     const input = newsInput();
+    input.templates[0]!.project.nodosTextureSlotLabels = {
+      TextureInput1: 'Studio Camera',
+      TextureInput2: 'Spare camera',
+    };
     const composition = firstComposition(input);
     const layer = createLayerOfKind('rectangle');
     if (!('fill' in layer.element)) throw new Error('Expected fill');
     layer.element.fill = createMediaPaint({ source: { kind: 'live', tag: 'TextureInput1' } });
     composition.layers.push(layer);
     const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);
-    expect(result.nodosInputContract).toMatchObject({
-      inputs: [
-        { name: 'slots', type: 'nos.Dict' },
-        { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
-      ],
-    });
+    expect(result.nodosInputContract).toHaveProperty('inputs', [
+      { name: 'slots', type: 'nos.Dict' },
+      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
+    ]);
   });
   it('includes one unmodified Studio runtime license for the entire multi-template package', () => {
     const result = buildCoordinatedExportArtifactsWithRuntime(newsInput(), runtimeStub);

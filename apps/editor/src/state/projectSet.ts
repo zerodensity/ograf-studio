@@ -27,6 +27,7 @@ import {
   compositionPlayoutActionErrors,
   validatePresenterDefinition,
   validateAuthoringPrompts,
+  validateNodosTextureSlotLabels,
   requireOutputLayer,
 } from '@ograf-editor/scene-model';
 import type {
@@ -34,6 +35,7 @@ import type {
   DesignSystem,
   FieldDefinition,
   FieldValue,
+  NodosTextureSlotLabels,
   Project,
   ComponentDefinition,
   TransitionLogicDefinition,
@@ -160,6 +162,8 @@ export interface ProjectSetAssetSlot {
 }
 
 export interface ProjectSetDocument {
+  /** Studio display labels shared by all templates in the set. */
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
   /** Independent root layer for coordinated export; never inherited by templates. */
   outputLayer?: number;
   id: string;
@@ -232,7 +236,8 @@ function newId(prefix: string): string {
 }
 
 export function createProjectSet(name: string, project: Project): ProjectSetDocument {
-  const template = { id: newId('template'), name: project.name, project: structuredClone(project) };
+  const { nodosTextureSlotLabels, ...source } = structuredClone(project);
+  const template = { id: newId('template'), name: project.name, project: source };
   const defaults = templateSetSettingsFromProject(project);
   return {
     id: newId('set'),
@@ -240,6 +245,7 @@ export function createProjectSet(name: string, project: Project): ProjectSetDocu
     name: name.trim() || DEFAULT_PROJECT_SET_NAME,
     nameOrigin: !name.trim() || name.trim() === DEFAULT_PROJECT_SET_NAME ? 'default' : 'custom',
     activeTemplateId: template.id,
+    ...(nodosTextureSlotLabels ? { nodosTextureSlotLabels } : {}),
     ...(project.presenter
       ? {
           presenter: {
@@ -261,6 +267,8 @@ export function createProjectSet(name: string, project: Project): ProjectSetDocu
 
 /** Upgrades older autosaves and set archives to the current in-memory contract. */
 export function migrateProjectSetDocument(set: ProjectSetDocument): ProjectSetDocument {
+  if (set.nodosTextureSlotLabels !== undefined)
+    validateNodosTextureSlotLabels(set.nodosTextureSlotLabels);
   if (set.presenter !== undefined) validatePresenterDefinition(set.presenter);
   const templates = Array.isArray(set.templates) ? set.templates : [];
   const defaultName =
@@ -1487,6 +1495,7 @@ export function buildProjectSetSceneTree(set: ProjectSetDocument): ProjectSetSce
 }
 
 interface ProjectSetArchiveManifest {
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
   outputLayer?: number;
   format: typeof PROJECT_SET_FORMAT;
   schemaVersion: number;
@@ -1602,6 +1611,8 @@ async function sha256(bytes: Uint8Array): Promise<string> {
 }
 
 function validateSet(set: ProjectSetDocument): void {
+  if (set.nodosTextureSlotLabels !== undefined)
+    validateNodosTextureSlotLabels(set.nodosTextureSlotLabels);
   if (set.outputLayer !== undefined) requireOutputLayer(set.outputLayer);
   if (set.presenter !== undefined) validatePresenterDefinition(set.presenter);
   if (set.settings !== undefined) {
@@ -2044,6 +2055,9 @@ export async function createProjectSetArchive(
     outputLayer: requireOutputLayer(set.outputLayer === undefined ? 0 : set.outputLayer),
     id: set.id,
     name: set.name,
+    ...(set.nodosTextureSlotLabels
+      ? { nodosTextureSlotLabels: structuredClone(set.nodosTextureSlotLabels) }
+      : {}),
     ...(set.nameOrigin ? { nameOrigin: set.nameOrigin } : {}),
     ...(set.activeTemplateId ? { activeTemplateId: set.activeTemplateId } : {}),
     ...(set.settings ? { settings: structuredClone(set.settings) } : {}),
@@ -2581,6 +2595,9 @@ export async function openProjectSetArchive(
     outputLayer: manifest.outputLayer,
     id: manifest.id,
     name: manifest.name,
+    ...(manifest.nodosTextureSlotLabels !== undefined
+      ? { nodosTextureSlotLabels: manifest.nodosTextureSlotLabels }
+      : {}),
     ...(manifest.nameOrigin ? { nameOrigin: manifest.nameOrigin } : {}),
     ...(manifest.activeTemplateId ? { activeTemplateId: manifest.activeTemplateId } : {}),
     ...(manifest.settings !== undefined ? { settings: manifest.settings } : {}),
