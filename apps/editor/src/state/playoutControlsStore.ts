@@ -41,6 +41,7 @@ export function stageSharedPreviewSlotField(
 }
 
 export interface SharedTransitionPlayoutSession {
+  imageScopeKey?: string;
   source?: ProjectSetDocument;
   manifest?: Pick<OGrafManifest, 'customActions'> | null;
   snapshot: CoordinatedPlayoutSnapshot | null;
@@ -82,6 +83,10 @@ export interface PlayoutControlsSession {
   data: Record<string, TestValue>;
   fields: FieldDefinition[];
   values: Record<string, TestValue>;
+  /** Whole-form data ceiling for shared/server-backed operator image selections. */
+  imageDataLimit?: number;
+  /** Stable file-selection context; changes when a preview publication or template changes. */
+  imageScopeKey?: string;
   customActions: Array<{ id: string; name?: string }>;
   changeTemplate: (delta: -1 | 1) => void;
   play: (params: { delta?: number; goto?: number }) => void;

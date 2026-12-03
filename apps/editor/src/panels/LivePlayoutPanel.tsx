@@ -25,6 +25,7 @@ import { Panel } from './Panel';
 import { CoordinatedPreviewSurface } from './CoordinatedPreviewSurface';
 import { CoordinatedDraftPreview } from './CoordinatedDraftPreview';
 import { PlayoutOperatorControls } from './PlayoutOperatorControls';
+import { MAX_PLAYOUT_DATA_BYTES } from '@ograf-editor/agent-tools/playout';
 import './LivePlayoutPanel.css';
 
 export function LivePlayoutPanel() {
@@ -182,6 +183,7 @@ function LivePlayoutSession() {
       snapshot={live.snapshot}
       onCommand={runLivePlayoutCommand}
       disabled={!live.snapshot?.loaded}
+      imageDataLimit={MAX_PLAYOUT_DATA_BYTES}
     />
   ) : null;
   return (

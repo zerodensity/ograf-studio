@@ -1,0 +1,30 @@
+.playout-image-input {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.playout-image-input > input[type='text'] {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.playout-image-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.playout-image-actions button {
+  font: inherit;
+  white-space: nowrap;
+}
+.playout-image-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.playout-image-input [role='alert'] {
+  overflow-wrap: anywhere;
+}

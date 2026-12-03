@@ -427,6 +427,8 @@ export function PresenterPanel() {
               {live.fields.length > 0 ? (
                 <fieldset disabled={live.loading}>
                   <PreviewDataFields
+                    scopeKey={JSON.stringify([live.sessionId, live.selectedEntryId])}
+                    disabled={live.loading}
                     fields={live.fields}
                     values={dataDraft}
                     onChange={(key, value) => {
