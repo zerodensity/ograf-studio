@@ -1,5 +1,9 @@
 import { isGradientPaint as isAnimatorGradient } from '@ograf-editor/scene-model';
-import { supportsTextAnimatorColor, textAnimationCarriesUpdate } from '@ograf-editor/scene-model';
+import {
+  isElementImageSourceBinding,
+  supportsTextAnimatorColor,
+  textAnimationCarriesUpdate,
+} from '@ograf-editor/scene-model';
 import { canvasFrame, useCanvasViewStore } from '../state/canvasViewStore';
 import { FontLibraryDialog } from './FontLibraryDialog';
 import { FrameDurationControl } from './FrameDurationControl';
@@ -853,7 +857,12 @@ export function InspectorPanel() {
     try {
       return {
         ...authoredLayer,
-        element: resolveDesignerElement(authoredLayer, testValues, composition.dataFields),
+        element: resolveDesignerElement(
+          authoredLayer,
+          testValues,
+          composition.dataFields,
+          composition.assets,
+        ),
         effects: resolveDesignerEffects(
           authoredLayer,
           authoredLayer.effects,
@@ -864,7 +873,7 @@ export function InspectorPanel() {
     } catch {
       return authoredLayer;
     }
-  }, [authoredLayer, testValues, composition.dataFields]);
+  }, [authoredLayer, testValues, composition.assets, composition.dataFields]);
   const lottieInspection = useMemo(
     () =>
       layer?.element.type === 'lottie' && layer.element.animationData
@@ -2878,7 +2887,17 @@ export function InspectorPanel() {
                             : undefined;
                         const bindings = layer.bindings.map((candidate, candidateIndex) =>
                           candidateIndex === index
-                            ? { ...candidate, targetProperty, valueMap: nextValueMap }
+                            ? {
+                                ...candidate,
+                                targetProperty,
+                                valueMap: nextValueMap,
+                                imageLookup: isElementImageSourceBinding(
+                                  layer.element,
+                                  targetProperty,
+                                )
+                                  ? candidate.imageLookup
+                                  : undefined,
+                              }
                             : candidate,
                         );
                         setLayerBindings(layer.id, bindings);
@@ -2987,6 +3006,35 @@ export function InspectorPanel() {
                         </PropertyRow>
                       );
                     })}
+                  {isElementImageSourceBinding(layer.element, binding.targetProperty) && (
+                    <PropertyRow
+                      help="Match a resource name or original filename in this template."
+                      className="inspector-row"
+                    >
+                      <span>Image lookup</span>
+                      <label className="inspector-binding-mode">
+                        <input
+                          type="checkbox"
+                          aria-label={`Binding ${index + 1} match embedded image by name`}
+                          checked={binding.imageLookup === 'embedded-name'}
+                          onChange={(event) => {
+                            const imageLookup = event.currentTarget.checked
+                              ? 'embedded-name'
+                              : undefined;
+                            setLayerBindings(
+                              layer.id,
+                              layer.bindings.map((candidate, candidateIndex) =>
+                                candidateIndex === index
+                                  ? { ...candidate, imageLookup }
+                                  : candidate,
+                              ),
+                            );
+                          }}
+                        />
+                        Match embedded image by name
+                      </label>
+                    </PropertyRow>
+                  )}
                   <div className="inspector-binding-actions">
                     {field?.type === 'select' && (
                       <label className="inspector-binding-mode">

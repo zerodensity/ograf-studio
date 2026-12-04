@@ -4,6 +4,7 @@ import {
   createAsset,
   createFieldDefinition,
   createImageLayer,
+  createLayerVisualRule,
   createProject,
   createTextLayer,
 } from '@ograf-editor/scene-model';
@@ -81,6 +82,44 @@ describe('Studio document content routing', () => {
       expect(document).toEqual({ kind: 'template', project: source });
       await expect(singleTemplateFromStudioDocument(document)).resolves.toEqual(source);
     }
+  });
+
+  it('keeps embedded-name lookup opt-in when reopening projects and template sets', async () => {
+    const { project, composition, image } = fixture('Team logos', 'logos');
+    const field = createFieldDefinition('image-url', {
+      key: 'homeLogo',
+      defaultValue: 'Macau.png',
+    });
+    composition.dataFields.push(field);
+    image.bindings = [{ fieldId: field.id, targetProperty: 'src' }];
+    const legacy = await parseStudioDocument(new Blob([JSON.stringify(project)]), 'Old.ogs');
+    expect(legacy.kind).toBe('template');
+    if (legacy.kind !== 'template') throw new Error('Expected a template');
+    expect(legacy.project.compositions[0]!.layers.at(-1)!.bindings[0]).not.toHaveProperty(
+      'imageLookup',
+    );
+
+    image.bindings[0]!.imageLookup = 'embedded-name';
+    image.visualRules = [
+      createLayerVisualRule({
+        trigger: 'data',
+        fieldId: field.id,
+        value: 'featured',
+        actions: [
+          {
+            type: 'property',
+            targetProperty: 'src',
+            value: 'Macau.png',
+            imageLookup: 'embedded-name',
+          },
+        ],
+      }),
+    ];
+    const archive = await createProjectSetArchive(createProjectSet('Logos', project));
+    const reopened = await openProjectSetArchive(archive);
+    const savedImage = reopened.templates[0]!.project.compositions[0]!.layers.at(-1)!;
+    expect(savedImage.bindings).toEqual(image.bindings);
+    expect(savedImage.visualRules).toEqual(image.visualRules);
   });
 
   it('rejects .ogp filenames even for supported project content', async () => {

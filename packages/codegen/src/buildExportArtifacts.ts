@@ -24,6 +24,11 @@ import { manifestAuthoringPrompts } from './manifestAuthoringPrompts';
 import { compileDescriptor } from './compileDescriptor';
 import { compileDataExposure, fieldValueForExport } from './compileDataSchema';
 import {
+  embeddedImageDataPaths,
+  preservesEmbeddedImageInput,
+  prototypeImageNameEntry,
+} from './namedImageResources';
+import {
   compositionForExportProfile,
   projectForExportProfile,
   type ExportProfile,
@@ -109,9 +114,12 @@ function exportedResourceUrl(value) {
   if (typeof value !== 'string' || (!exportedResourcePaths.has(value) && !value.startsWith('assets/'))) return value;
   return exportedRelativeResourceUrl(value);
 }
+if (exportedDescriptor.imageNameSources)
+  exportedDescriptor.imageNameSources = Object.fromEntries([...Object.entries(exportedDescriptor.imageNameSources), ...${JSON.stringify(prototypeImageNameEntry(descriptor.imageNameSources))}].map(([name, value]) => [name, exportedResourceUrl(value)]));
 ${tickerFeedResourceRuntimeSource('exportedResourceUrl')}
 const exportedLayers = [...exportedDescriptor.layers, ...(exportedDescriptor.collections ?? []).flatMap((collection) => collection.prototypeLayers)];
 const exportedImageBindings = [];
+const exportedNamedImagePaths = new Set(${JSON.stringify([...embeddedImageDataPaths(descriptor)])});
 for (const cue of exportedDescriptor.mediaCues ?? []) {
   cue.sources = cue.sources.map((source) => source.kind === 'clip'
     ? { ...source, src: exportedResourceUrl(source.src) }
@@ -168,7 +176,8 @@ for (const layer of exportedLayers) {
   }
   for (const rule of layer.visualRules ?? [])
     for (const action of rule.actions ?? [])
-      if (action.type === 'property' && action.targetProperty === 'src' && exportedResourcePaths.has(action.value))
+      if (action.type === 'property' && action.targetProperty === 'src' && exportedResourcePaths.has(action.value) &&
+          !(action.imageLookup === 'embedded-name' && exportedDescriptor.imageNameSources && Object.hasOwn(exportedDescriptor.imageNameSources, action.value)))
         action.value = exportedResourceUrl(action.value);
 }
 for (const font of exportedDescriptor.fonts ?? []) {
@@ -179,19 +188,22 @@ for (const font of exportedDescriptor.fonts ?? []) {
 for (const plugin of exportedDescriptor.rendererPlugins ?? []) {
   if (plugin.moduleUrl) plugin.moduleUrl = exportedResourceUrl(plugin.moduleUrl);
 }
-function exportedImageValue(value, path) {
+function exportedImageValue(value, path, names) {
   if (path.length === 1 && path[0] === ${JSON.stringify(TICKER_FEED_RESOURCE_PATH)}) return exportedTickerFeedResources(value);
-  if (Array.isArray(value)) return value.map((item) => exportedImageValue(item, path));
-  if (path.length === 0) return exportedResourceUrl(value);
+  if (Array.isArray(value)) return value.map((item) => exportedImageValue(item, path, names));
+  if (path.length === 0) return names && typeof value === 'string' && Object.hasOwn(names, value) ? value : exportedResourceUrl(value);
   if (!value || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, path[0])) return value;
-  return { ...value, [path[0]]: exportedImageValue(value[path[0]], path.slice(1)) };
+  return { ...value, [path[0]]: exportedImageValue(value[path[0]], path.slice(1), names) };
 }
 function exportedData(data) {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return data;
   const resolved = { ...data };
   for (const binding of exportedImageBindings) {
-    if (Object.prototype.hasOwnProperty.call(resolved, binding.dataKey))
-      resolved[binding.dataKey] = exportedImageValue(resolved[binding.dataKey], binding.sourcePath ?? []);
+    if (Object.prototype.hasOwnProperty.call(resolved, binding.dataKey)) {
+      const path = binding.sourcePath ?? [];
+      const names = exportedNamedImagePaths.size && exportedNamedImagePaths.has(JSON.stringify([binding.dataKey, ...path])) ? exportedDescriptor.imageNameSources : undefined;
+      resolved[binding.dataKey] = exportedImageValue(resolved[binding.dataKey], path, names);
+    }
   }
   return resolved;
 }
@@ -370,6 +382,13 @@ export function packageDescriptorResources(
     return packagedPath;
   };
   const packageUri = (uri: string): string => packageResource(uri);
+  if (packaged.imageNameSources)
+    packaged.imageNameSources = Object.fromEntries(
+      Object.entries(packaged.imageNameSources).map(([name, uri]) => [name, packageUri(uri)]),
+    );
+  const namedImagePaths = embeddedImageDataPaths(packaged);
+  const namedImagesAt = (path: readonly string[]) =>
+    namedImagePaths.has(JSON.stringify(path)) ? packaged.imageNameSources : undefined;
 
   const packagePaint = (paint: Paint | undefined): Paint | undefined => {
     if (isShaderPaint(paint) && paint.inputImage)
@@ -445,6 +464,8 @@ export function packageDescriptorResources(
           action.type === 'property' &&
           action.targetProperty === 'src' &&
           typeof action.value === 'string' &&
+          (action.imageLookup !== 'embedded-name' ||
+            !preservesEmbeddedImageInput(action.value, packaged.imageNameSources)) &&
           INLINE_RULE_IMAGE.test(action.value)
         )
           action.value = packageResource(action.value, true);
@@ -477,36 +498,42 @@ export function packageDescriptorResources(
   const packageFieldValue = (
     field: Composition['dataFields'][number],
     value: typeof field.defaultValue,
+    path: readonly string[],
   ): typeof field.defaultValue => {
-    if (field.type === 'image-url' && typeof value === 'string') return packageUri(value);
+    if (field.type === 'image-url' && typeof value === 'string')
+      return preservesEmbeddedImageInput(value, namedImagesAt(path)) ? value : packageUri(value);
     if (field.type === 'object' && value && typeof value === 'object' && !Array.isArray(value)) {
       const record = value as Record<string, typeof field.defaultValue>;
       return Object.fromEntries(
         Object.entries(record).map(([key, childValue]) => {
           const child = field.properties.find((property) => property.key === key);
-          return [key, child ? packageFieldValue(child, childValue) : childValue];
+          return [key, child ? packageFieldValue(child, childValue, [...path, key]) : childValue];
         }),
       );
     }
     if (field.type === 'array' && field.items && Array.isArray(value)) {
-      return value.map((item) => packageFieldValue(field.items!, item));
+      return value.map((item) => packageFieldValue(field.items!, item, path));
     }
     return value;
   };
   for (const field of packagedComposition.dataFields) {
-    field.defaultValue = packageFieldValue(field, field.defaultValue);
+    field.defaultValue = packageFieldValue(field, field.defaultValue, [field.key]);
   }
   const packageBoundValue = (
     value: Composition['dataFields'][number]['defaultValue'],
     path: readonly string[],
+    names?: Readonly<Record<string, string>>,
   ): typeof value => {
     if (path.length === 1 && path[0] === TICKER_FEED_RESOURCE_PATH)
       return mapTickerFeedResources(value, packageUri) as typeof value;
-    if (Array.isArray(value)) return value.map((item) => packageBoundValue(item, path));
-    if (!path.length) return typeof value === 'string' ? packageUri(value) : value;
+    if (Array.isArray(value)) return value.map((item) => packageBoundValue(item, path, names));
+    if (!path.length)
+      return typeof value === 'string' && !preservesEmbeddedImageInput(value, names)
+        ? packageUri(value)
+        : value;
     if (!value || typeof value !== 'object' || !Object.hasOwn(value, path[0]!)) return value;
     const record = value as Record<string, typeof value>;
-    return { ...record, [path[0]!]: packageBoundValue(record[path[0]!]!, path.slice(1)) };
+    return { ...record, [path[0]!]: packageBoundValue(record[path[0]!]!, path.slice(1), names) };
   };
   // Image bindings may use a text/file-path field or an object/collection child. Package the
   // actual bound default as well; value-map inputs remain keys, not resource URLs.
@@ -533,8 +560,14 @@ export function packageDescriptorResources(
       if (!isElementImageSourceBinding(layer.element, binding.targetProperty) || binding.valueMap)
         continue;
       const field = packagedComposition.dataFields.find((item) => item.key === binding.dataKey);
-      if (field)
-        field.defaultValue = packageBoundValue(field.defaultValue, binding.sourcePath ?? []);
+      if (field) {
+        const path = binding.sourcePath ?? [];
+        field.defaultValue = packageBoundValue(
+          field.defaultValue,
+          path,
+          namedImagesAt([binding.dataKey, ...path]),
+        );
+      }
     }
   }
   if (packaged.dataExposure) {

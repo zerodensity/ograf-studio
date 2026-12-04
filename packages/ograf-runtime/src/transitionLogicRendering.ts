@@ -13,6 +13,7 @@ import { RealtimeImageSequenceClock } from './imageSequencePlayback';
 import { compositionHasBackdropBlur, setCompositionBackdropRoot } from './backdropEffectRendering';
 import { waitForLayerEffectsReady } from './effectCompositing';
 import { expandRuntimeCollections, isRuntimeCollectionLayerActive } from './runtimeCollections';
+import { associateRuntimeImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
 import {
   bindRuntimePointerPosition,
   runtimePointerPosition,
@@ -302,6 +303,7 @@ export function sharedLayerKey(instanceId: string, layerId: string): string {
 export function mountTransitionLogicComposition(options: {
   parent: HTMLElement;
   descriptor: CompiledGraphicDescriptor;
+  templateImageNames?: ReadonlyMap<string, RuntimeImageNameSources>;
   data: Record<string, unknown>;
   startFrame: number;
   clockEpoch?: number;
@@ -340,6 +342,7 @@ export function mountTransitionLogicComposition(options: {
   }
   // A retained shared instance owns its rules; its invisible template proxies must not fire twice.
   for (const layer of descriptor.layers) if (hiddenLayers?.has(layer.id)) layer.visualRules = [];
+  associateRuntimeImageNames(descriptor, options.templateImageNames);
   // Flat UI views have no hidden geometry dependencies. Keep the general path for scenes
   // containing layout, masks, paths or modifiers, and keep deterministic replay exhaustive.
   const skipHiddenSimpleVisuals =
@@ -1363,11 +1366,16 @@ export function mountTransitionLogicComposition(options: {
     stageData(next) {
       const stage = { takeRequired: false, loading: false, ready: Promise.resolve() };
       if (disposed) return stage;
-      const latest = dataUpdate?.pending?.data ?? data;
+      const pendingData = dataUpdate?.pending?.data;
+      const latest = pendingData ?? data;
+      const pendingEffects = pendingData
+        ? rules.previewImageRuleEffects(data, pendingData)
+        : undefined;
+      const nextEffects = rules.previewImageRuleEffects(data, next);
       const loads: Promise<void>[] = [];
       const changes = descriptor.layers.map((layer) => {
-        const before = resolveBoundElement(layer, latest);
-        const after = resolveBoundElement(layer, next);
+        const before = resolveBoundElement(layer, latest, pendingEffects?.get(layer.id));
+        const after = resolveBoundElement(layer, next, nextEffects?.get(layer.id));
         const change = classifyElementDataChange(before, after);
         return { layer, after, change };
       });
@@ -1381,9 +1389,9 @@ export function mountTransitionLogicComposition(options: {
             : [],
         ),
       );
-      if (dataUpdate?.pending)
+      if (pendingData)
         for (const layer of descriptor.layers) {
-          const pending = resolveBoundElement(layer, dataUpdate.pending.data);
+          const pending = resolveBoundElement(layer, pendingData, pendingEffects?.get(layer.id));
           if (pending.type === 'image' && pending.src)
             requiredImages.add(stagedImageKey(layer.id, pending.src));
         }

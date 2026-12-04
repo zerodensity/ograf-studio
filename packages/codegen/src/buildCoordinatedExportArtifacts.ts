@@ -1,5 +1,6 @@
 import {
   OGRAF_MANIFEST_SCHEMA_URL,
+  type CompiledGraphicDescriptor,
   type CompiledTransitionLogicDescriptor,
   type OGrafManifest,
 } from '@ograf-editor/ograf-types';
@@ -39,6 +40,11 @@ import {
   publicPatchDataSchema,
 } from './compileDataSchema';
 import { compileDescriptor } from './compileDescriptor';
+import {
+  embeddedImageDataPaths,
+  preservesEmbeddedImageInput,
+  prototypeImageNameEntry,
+} from './namedImageResources';
 import { compileTransitionContentAnimations } from './compileTransitionContentAnimations';
 import {
   coordinatedLayers,
@@ -108,6 +114,7 @@ function dataResourcePaths(packaged: PackagedComposition): string[][] {
 function resourceValues(packaged: PackagedComposition): string[] {
   const values: string[] = [];
   const descriptor = packaged.descriptor;
+  values.push(...Object.values(descriptor.imageNameSources ?? {}));
   for (const layer of [
     ...descriptor.layers,
     ...(descriptor.collections ?? []).flatMap((collection) => collection.prototypeLayers),
@@ -138,16 +145,39 @@ function resourceValues(packaged: PackagedComposition): string[] {
     ),
   );
   const defaults = dataDefaults(packaged.composition);
-  function collect(value: unknown, path: string[]): void {
+  const namedPaths = embeddedImageDataPaths(descriptor);
+  function collect(value: unknown, path: string[], names?: Readonly<Record<string, string>>): void {
     if (path.length === 1 && path[0] === TICKER_FEED_RESOURCE_PATH)
       values.push(...tickerFeedResourceValues(value));
-    else if (Array.isArray(value)) for (const item of value) collect(item, path);
-    else if (!path.length && typeof value === 'string') values.push(value);
-    else if (value && typeof value === 'object' && path.length)
-      collect((value as Record<string, unknown>)[path[0]!], path.slice(1));
+    else if (Array.isArray(value)) for (const item of value) collect(item, path, names);
+    else if (!path.length && typeof value === 'string') {
+      if (!preservesEmbeddedImageInput(value, names)) values.push(value);
+    } else if (value && typeof value === 'object' && path.length)
+      collect((value as Record<string, unknown>)[path[0]!], path.slice(1), names);
   }
-  for (const path of dataResourcePaths(packaged)) collect(defaults, path);
+  for (const path of dataResourcePaths(packaged))
+    collect(
+      defaults,
+      path,
+      namedPaths.has(JSON.stringify(path)) ? descriptor.imageNameSources : undefined,
+    );
   return [...new Set(values.filter(Boolean))];
+}
+
+function rewriteImagePayloadValue(
+  value: unknown,
+  path: readonly string[],
+  rewrite: (source: string) => string,
+): unknown {
+  if (Array.isArray(value))
+    return value.map((item) => rewriteImagePayloadValue(item, path, rewrite));
+  if (!path.length) return typeof value === 'string' ? rewrite(value) : value;
+  if (!value || typeof value !== 'object' || !Object.hasOwn(value, path[0]!)) return value;
+  const record = value as Record<string, unknown>;
+  return {
+    ...record,
+    [path[0]!]: rewriteImagePayloadValue(record[path[0]!], path.slice(1), rewrite),
+  };
 }
 
 function dataDefaults(composition: Composition): Record<string, unknown> {
@@ -384,48 +414,62 @@ function sharedBindingProfiles(
       const layer = placement.layers.find(
         (candidate) => candidate.componentLink?.sourceLayerId === source.id,
       );
-      return layer ? [{ ...placement, layer }] : [];
-    });
-    const differs = profiles.some(({ layer }) => {
+      if (!layer) return [];
       const canonicalIds = new Map(
         Object.entries(layer.componentLink?.fieldIds ?? {}).map(([canonical, local]) => [
           local,
           canonical,
         ]),
       );
-      const normalized = layer.bindings.map((binding) => ({
+      const normalizedBindings = layer.bindings.map((binding) => ({
         ...binding,
         fieldId: canonicalIds.get(binding.fieldId) ?? binding.fieldId,
       }));
-      return JSON.stringify(normalized) !== JSON.stringify(source.bindings);
+      return [{ ...placement, layer, normalizedBindings }];
     });
+    const canonicalBindings = JSON.stringify(source.bindings);
+    const differs = profiles.some(
+      ({ normalizedBindings }) => JSON.stringify(normalizedBindings) !== canonicalBindings,
+    );
     if (!differs) continue;
     const compiledSource = shared.descriptor.layers.find((layer) => layer.id === source.id);
     if (!compiledSource) continue;
     // Copy compiled bindings after ordinary authoring validation and resource packaging. This
     // preserves local source paths/maps and their resource URLs without relaxing the designer's
     // one-binding-per-target contract or re-running shader-field synthesis on a transport union.
-    compiledSource.bindings = profiles.flatMap(({ templateId, template, layer }) => {
-      const compiled = packagedTemplates
-        .get(templateId)
-        ?.descriptor.layers.find((candidate) => candidate.id === layer.id);
-      if (!compiled) {
-        errors.push(
-          `Shared component "${instance.name}", template "${template.name}", layer "${layer.name}": binding profile has no compiled source.`,
-        );
-        return [];
-      }
-      return compiled.bindings.map((binding) => {
-        let key: string;
-        do key = `__ograf_shared_binding_${++fieldIndex}`;
-        while (fieldKeys.has(key));
-        fieldKeys.add(key);
-        let fields = templateFields.get(templateId);
-        if (!fields) templateFields.set(templateId, (fields = {}));
-        fields[key] = binding.dataKey;
-        return { ...structuredClone(binding), dataKey: key };
-      });
-    });
+    compiledSource.bindings = profiles.flatMap(
+      ({ templateId, template, layer, normalizedBindings }) => {
+        const compiled = packagedTemplates
+          .get(templateId)
+          ?.descriptor.layers.find((candidate) => candidate.id === layer.id);
+        if (!compiled) {
+          errors.push(
+            `Shared component "${instance.name}", template "${template.name}", layer "${layer.name}": binding profile has no compiled source.`,
+          );
+          return [];
+        }
+        return compiled.bindings.map((binding) => {
+          let key: string;
+          do key = `__ograf_shared_binding_${++fieldIndex}`;
+          while (fieldKeys.has(key));
+          fieldKeys.add(key);
+          let fields = templateFields.get(templateId);
+          if (!fields) templateFields.set(templateId, (fields = {}));
+          fields[key] = binding.dataKey;
+          const sameTarget = (candidate: { targetProperty: string }) =>
+            candidate.targetProperty === binding.targetProperty;
+          const usesTemplateImageNames =
+            binding.imageLookup === 'embedded-name' &&
+            JSON.stringify(normalizedBindings.find(sameTarget)) !==
+              JSON.stringify(source.bindings.find(sameTarget));
+          return {
+            ...structuredClone(binding),
+            dataKey: key,
+            ...(usesTemplateImageNames ? { imageLookupTemplateId: templateId } : {}),
+          };
+        });
+      },
+    );
   }
   return templateFields;
 }
@@ -885,6 +929,21 @@ export function generateCoordinatedMainJs(
   resourcePaths: readonly string[],
   dataPaths: DataResourcePaths = { templates: {}, shared: {} },
 ): string {
+  const namedImagePaths = (
+    owners: readonly { id: string; descriptor: CompiledGraphicDescriptor }[],
+  ) =>
+    owners.flatMap(({ id, descriptor }) => {
+      const paths = embeddedImageDataPaths(descriptor);
+      return paths.size ? [[id, [...paths]]] : [];
+    });
+  const prototypeImageNames = {
+    templates: descriptor.templates.map(({ descriptor }) =>
+      prototypeImageNameEntry(descriptor.imageNameSources),
+    ),
+    shared: descriptor.sharedInstances.map(({ descriptor }) =>
+      prototypeImageNameEntry(descriptor.imageNameSources),
+    ),
+  };
   return `${STUDIO_RUNTIME_NOTICE}
 ${runtimeSource}
 const exportedModuleBaseUrl = import.meta.url;
@@ -903,18 +962,25 @@ function exportedResourceValue(value) {
 }
 ${tickerFeedResourceRuntimeSource('exportedResourceValue')}
 const exportedDataPaths = ${JSON.stringify(dataPaths)};
-function exportedDataPath(value, path) {
+const exportedTemplateNamedImagePaths = new Map(${JSON.stringify(namedImagePaths(descriptor.templates))}.map(([id, paths]) => [id, new Set(paths)]));
+const exportedSharedNamedImagePaths = new Map(${JSON.stringify(namedImagePaths(descriptor.sharedInstances))}.map(([id, paths]) => [id, new Set(paths)]));
+function exportedDataPath(value, path, names) {
   if (path.length === 1 && path[0] === ${JSON.stringify(TICKER_FEED_RESOURCE_PATH)}) return exportedTickerFeedResources(value);
-  if (Array.isArray(value)) return value.map((item) => exportedDataPath(item, path));
-  if (!path.length) return exportedResourceValue(value);
+  if (Array.isArray(value)) return value.map((item) => exportedDataPath(item, path, names));
+  if (!path.length) return names && typeof value === 'string' && Object.hasOwn(names, value) ? value : exportedResourceValue(value);
   if (!value || typeof value !== 'object' || !Object.hasOwn(value, path[0])) return value;
-  return { ...value, [path[0]]: exportedDataPath(value[path[0]], path.slice(1)) };
+  return { ...value, [path[0]]: exportedDataPath(value[path[0]], path.slice(1), names) };
 }
-function exportedTemplateData(data, paths) {
-  for (const path of paths ?? []) data = exportedDataPath(data, path);
+function exportedTemplateData(data, paths, namedPaths, descriptor) {
+  for (const path of paths ?? []) {
+    const names = namedPaths?.has(JSON.stringify(path)) ? descriptor?.imageNameSources : undefined;
+    data = exportedDataPath(data, path, names);
+  }
   return data;
 }
-function exportedPrepareDescriptor(descriptor) {
+function exportedPrepareDescriptor(descriptor, additionalNames) {
+  if (descriptor.imageNameSources)
+    descriptor.imageNameSources = Object.fromEntries([...Object.entries(descriptor.imageNameSources), ...additionalNames].map(([name, value]) => [name, exportedResourceValue(value)]));
   const paint = (value) => {
     if (value?.type === 'shader' && value.inputImage) value.inputImage.source = exportedResourceValue(value.inputImage.source);
     if (value?.type !== 'media') return;
@@ -956,7 +1022,8 @@ function exportedPrepareDescriptor(descriptor) {
           binding.valueMap = Object.fromEntries(Object.entries(binding.valueMap).map(([key, value]) => [key, exportedResourceValue(value)]));
     for (const rule of layer.visualRules ?? [])
       for (const action of rule.actions ?? [])
-        if (action.type === 'property' && action.targetProperty === 'src')
+        if (action.type === 'property' && action.targetProperty === 'src' &&
+            !(action.imageLookup === 'embedded-name' && descriptor.imageNameSources && Object.hasOwn(descriptor.imageNameSources, action.value)))
           action.value = exportedResourceValue(action.value);
   }
   for (const font of descriptor.fonts ?? []) font.source = exportedResourceValue(font.source);
@@ -967,20 +1034,25 @@ function exportedPrepareDescriptor(descriptor) {
   }
 }
 const exportedTransitionDescriptor = ${JSON.stringify(descriptor)};
-for (const template of exportedTransitionDescriptor.templates) {
-  exportedPrepareDescriptor(template.descriptor);
-  template.dataDefaults = exportedTemplateData(template.dataDefaults, exportedDataPaths.templates[template.id]);
+const exportedPrototypeImageNames = ${JSON.stringify(prototypeImageNames)};
+const exportedTemplatesById = new Map(exportedTransitionDescriptor.templates.map((template) => [template.id, template]));
+function exportedDataForTemplate(id, data) {
+  return exportedTemplateData(data, exportedDataPaths.templates[id], exportedTemplateNamedImagePaths.get(id), exportedTemplatesById.get(id)?.descriptor);
+}
+for (const [index, template] of exportedTransitionDescriptor.templates.entries()) {
+  exportedPrepareDescriptor(template.descriptor, exportedPrototypeImageNames.templates[index]);
+  template.dataDefaults = exportedDataForTemplate(template.id, template.dataDefaults);
 }
 for (const state of exportedTransitionDescriptor.definition.states) {
-  if (state.dataDefaults) state.dataDefaults = exportedTemplateData(state.dataDefaults, exportedDataPaths.templates[state.templateId]);
+  if (state.dataDefaults) state.dataDefaults = exportedDataForTemplate(state.templateId, state.dataDefaults);
 }
-for (const instance of exportedTransitionDescriptor.sharedInstances) {
-  exportedPrepareDescriptor(instance.descriptor);
-  instance.dataDefaults = exportedTemplateData(instance.dataDefaults, exportedDataPaths.shared[instance.id]);
+for (const [index, instance] of exportedTransitionDescriptor.sharedInstances.entries()) {
+  exportedPrepareDescriptor(instance.descriptor, exportedPrototypeImageNames.shared[index]);
+  instance.dataDefaults = exportedTemplateData(instance.dataDefaults, exportedDataPaths.shared[instance.id], exportedSharedNamedImagePaths.get(instance.id), instance.descriptor);
 }
 for (const slot of Object.values(exportedTransitionDescriptor.dataDefaults?.slots ?? {})) {
   const templateId = exportedTransitionDescriptor.definition.states.find((state) => state.id === slot.stateId)?.templateId;
-  slot.data = exportedTemplateData(slot.data, templateId === undefined ? [] : exportedDataPaths.templates[templateId]);
+  if (templateId !== undefined) slot.data = exportedDataForTemplate(templateId, slot.data);
 }
 class ExportedCoordinatedGraphic extends CoordinatedGraphicElement {
   static transitionDescriptor = exportedTransitionDescriptor;
@@ -988,7 +1060,7 @@ class ExportedCoordinatedGraphic extends CoordinatedGraphicElement {
     return this.filterPublicTemplateData(templateId, data, current);
   }
   resolveTemplateData(templateId, data) {
-    return exportedTemplateData(data, exportedDataPaths.templates[templateId]);
+    return exportedDataForTemplate(templateId, data);
   }
 }
 export default ExportedCoordinatedGraphic;
@@ -1210,47 +1282,44 @@ export function buildCoordinatedExportArtifactsWithRuntime(
         if (!rule.enabled) continue;
         for (const action of rule.actions) {
           if (action.type !== 'playout' || action.data === undefined) continue;
-          const targetPaths = definition.states
-            .filter(
-              (state) =>
-                state.slotId === action.slotId &&
-                (action.stateId === undefined || state.id === action.stateId),
-            )
-            .flatMap((state) => {
-              const target = packagedTemplates.get(state.templateId);
-              return target ? dataResourcePaths(target) : [];
-            });
-          const paths = [
-            ...new Map(targetPaths.map((path) => [JSON.stringify(path), path])).values(),
-          ];
-          const rewrite = (value: unknown, path: string[]): unknown => {
-            if (Array.isArray(value)) return value.map((item) => rewrite(item, path));
-            if (!path.length && typeof value === 'string') {
-              const uri = owner.packageResourceUri(value);
-              if (
-                uri &&
-                !resources.has(uri) &&
-                !owner.resources.some((resource) => resource.path === uri) &&
-                !/^(https?:|data:)/i.test(uri)
-              )
-                throw new Error(
-                  `Resource "${uri}" is not packaged or an absolute HTTP(S)/data URL.`,
-                );
-              return uri;
-            }
+          const paths = new Map<
+            string,
+            { path: string[]; namedSources: Readonly<Record<string, string>>[] }
+          >();
+          for (const state of definition.states) {
             if (
-              !path.length ||
-              !value ||
-              typeof value !== 'object' ||
-              !Object.hasOwn(value, path[0]!)
+              state.slotId !== action.slotId ||
+              (action.stateId !== undefined && state.id !== action.stateId)
             )
-              return value;
-            const record = value as Record<string, unknown>;
-            return { ...record, [path[0]!]: rewrite(record[path[0]!], path.slice(1)) };
-          };
+              continue;
+            const target = packagedTemplates.get(state.templateId);
+            if (!target) continue;
+            const namedPaths = embeddedImageDataPaths(target.descriptor);
+            for (const path of dataResourcePaths(target)) {
+              const key = JSON.stringify(path);
+              const entry = paths.get(key) ?? { path, namedSources: [] };
+              if (namedPaths.has(key) && target.descriptor.imageNameSources)
+                entry.namedSources.push(target.descriptor.imageNameSources);
+              paths.set(key, entry);
+            }
+          }
           try {
-            for (const path of paths)
-              action.data = rewrite(action.data, path) as typeof action.data;
+            for (const { path, namedSources } of paths.values())
+              action.data = rewriteImagePayloadValue(action.data, path, (value) => {
+                if (namedSources.some((names) => preservesEmbeddedImageInput(value, names)))
+                  return value;
+                const uri = owner.packageResourceUri(value);
+                if (
+                  uri &&
+                  !resources.has(uri) &&
+                  !owner.resources.some((resource) => resource.path === uri) &&
+                  !/^(https?:|data:)/i.test(uri)
+                )
+                  throw new Error(
+                    `Resource "${uri}" is not packaged or an absolute HTTP(S)/data URL.`,
+                  );
+                return uri;
+              }) as typeof action.data;
           } catch (cause) {
             projectErrors.push(
               `Rules in "${ownerId}", layer "${layer.id}", rule "${rule.name}": ${cause instanceof Error ? cause.message : String(cause)}`,
@@ -1304,28 +1373,26 @@ export function buildCoordinatedExportArtifactsWithRuntime(
       ),
     }).errors)
       if (!baseline.has(error)) projectErrors.push(`State "${state.name}" preset: ${error}`);
-    const rewrite = (value: unknown, path: string[]): unknown => {
-      if (Array.isArray(value)) return value.map((item) => rewrite(item, path));
-      if (!path.length && typeof value === 'string') {
-        const uri = owner.packageResourceUri(value);
-        if (
-          uri &&
-          !resources.has(uri) &&
-          !owner.resources.some((resource) => resource.path === uri) &&
-          !/^(https?:|data:)/i.test(uri)
-        )
-          throw new Error(`Resource "${uri}" is not packaged or an absolute HTTP(S)/data URL.`);
-        if (uri) presetResourceValues.push(uri);
-        return uri;
-      }
-      if (!path.length || !value || typeof value !== 'object' || !Object.hasOwn(value, path[0]!))
-        return value;
-      const record = value as Record<string, unknown>;
-      return { ...record, [path[0]!]: rewrite(record[path[0]!], path.slice(1)) };
-    };
+    const namedPaths = embeddedImageDataPaths(owner.descriptor);
     try {
-      for (const path of dataResourcePaths(owner))
-        state.dataDefaults = rewrite(state.dataDefaults, path) as typeof state.dataDefaults;
+      for (const path of dataResourcePaths(owner)) {
+        const names = namedPaths.has(JSON.stringify(path))
+          ? owner.descriptor.imageNameSources
+          : undefined;
+        state.dataDefaults = rewriteImagePayloadValue(state.dataDefaults, path, (value) => {
+          if (preservesEmbeddedImageInput(value, names)) return value;
+          const uri = owner.packageResourceUri(value);
+          if (
+            uri &&
+            !resources.has(uri) &&
+            !owner.resources.some((resource) => resource.path === uri) &&
+            !/^(https?:|data:)/i.test(uri)
+          )
+            throw new Error(`Resource "${uri}" is not packaged or an absolute HTTP(S)/data URL.`);
+          if (uri) presetResourceValues.push(uri);
+          return uri;
+        }) as typeof state.dataDefaults;
+      }
     } catch (cause) {
       projectErrors.push(
         `State "${state.name}" preset: ${cause instanceof Error ? cause.message : String(cause)}`,

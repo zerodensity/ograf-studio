@@ -11,6 +11,7 @@ import {
   parseShaderAnimationProperty,
   shaderAnimationPropertySpec,
   fieldDefinitionAtPath,
+  isElementImageSourceBinding,
   visualRuleConditionsHold,
   visualRuleList,
   visualRuleRange,
@@ -1949,6 +1950,12 @@ export function RulesPanel() {
                                               setAction({
                                                 ...action,
                                                 targetProperty,
+                                                imageLookup: isElementImageSourceBinding(
+                                                  actionTarget.element,
+                                                  targetProperty,
+                                                )
+                                                  ? action.imageLookup
+                                                  : undefined,
                                                 // Layer properties take numbers; start from a
                                                 // visible change instead of a leftover colour.
                                                 ...(isLayerRuleProperty(targetProperty)
@@ -2008,6 +2015,26 @@ export function RulesPanel() {
                                             ))}
                                           </select>
                                         </label>
+                                        {isElementImageSourceBinding(
+                                          actionTarget.element,
+                                          action.targetProperty,
+                                        ) && (
+                                          <label className="rule-editor-field">
+                                            <input
+                                              type="checkbox"
+                                              checked={action.imageLookup === 'embedded-name'}
+                                              onChange={(event) =>
+                                                setAction({
+                                                  ...action,
+                                                  imageLookup: event.currentTarget.checked
+                                                    ? 'embedded-name'
+                                                    : undefined,
+                                                })
+                                              }
+                                            />
+                                            <span>Match embedded image by name</span>
+                                          </label>
+                                        )}
                                         <label className="rule-editor-field">
                                           <span>Value</span>
                                           <span className="rules-action-settings">
@@ -2094,6 +2121,11 @@ export function RulesPanel() {
                                             ) : (
                                               <input
                                                 aria-label="Action value"
+                                                placeholder={
+                                                  action.imageLookup === 'embedded-name'
+                                                    ? 'Resource name or filename'
+                                                    : undefined
+                                                }
                                                 value={String(action.value ?? '')}
                                                 onChange={(event) =>
                                                   setAction({

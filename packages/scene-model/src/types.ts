@@ -769,6 +769,8 @@ export type Element =
   | ShaderElement;
 export type ElementType = Element['type'];
 
+export type ImageLookupMode = 'embedded-name';
+
 /** Which data Field drives a property of this layer, and which property. */
 export interface LayerBinding {
   fieldId: string;
@@ -777,6 +779,8 @@ export interface LayerBinding {
   sourcePath?: string[];
   /** Optional data-value mapping applied before assigning the bound element property. */
   valueMap?: Record<string, string | number | boolean | GradientPaint>;
+  /** Image sources can select a composition asset by its saved name or original filename. */
+  imageLookup?: ImageLookupMode;
 }
 
 export type VisualRuleOperator =
@@ -914,6 +918,7 @@ export type VisualRuleAction =
       type: 'property';
       targetProperty: string;
       value: unknown;
+      imageLookup?: ImageLookupMode;
       targetLayerId?: string;
       targetGroupId?: string;
       /** Numeric and colour values animate over this many frames; other values switch. */

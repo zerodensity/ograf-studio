@@ -559,6 +559,8 @@ export interface VisualRuleEngine<C extends VisualRuleConditionLike, R, D> {
 /** Paint and visibility produced by rules for one target layer. */
 export interface VisualRuleEffect {
   properties: Record<string, unknown>;
+  /** Properties whose values look up an embedded image alias before assignment. */
+  imageLookups?: Record<string, 'embedded-name'>;
   visibility?: boolean;
   /** Transition length in frames per property; `VISUAL_RULE_VISIBILITY_KEY` for visibility. */
   transitionFrames: Record<string, number>;
@@ -680,6 +682,7 @@ function withAction(
 ): VisualRuleEffect {
   const next: VisualRuleEffect = {
     properties: { ...effect?.properties },
+    ...(effect?.imageLookups ? { imageLookups: { ...effect.imageLookups } } : {}),
     ...(effect?.visibility === undefined ? {} : { visibility: effect.visibility }),
     transitionFrames: { ...effect?.transitionFrames },
   };
@@ -687,8 +690,15 @@ function withAction(
     action.type === 'property'
       ? canonicalLayerRuleProperty(action.targetProperty)
       : VISUAL_RULE_VISIBILITY_KEY;
-  if (action.type === 'property') next.properties[key] = action.value;
-  else next.visibility = visibility ?? action.visible;
+  if (action.type === 'property') {
+    next.properties[key] = action.value;
+    if (action.imageLookup === 'embedded-name')
+      (next.imageLookups ??= {})[key] = action.imageLookup;
+    else if (next.imageLookups) {
+      delete next.imageLookups[key];
+      if (Object.keys(next.imageLookups).length === 0) delete next.imageLookups;
+    }
+  } else next.visibility = visibility ?? action.visible;
   if ((action.transitionFrames ?? 0) > 0) next.transitionFrames[key] = action.transitionFrames!;
   else delete next.transitionFrames[key];
   return next;
@@ -771,8 +781,17 @@ export function mergeVisualRuleEffects(
   if (!state) return override;
   if (!override) return state;
   const visibility = override.visibility ?? state.visibility;
+  let imageLookups: VisualRuleEffect['imageLookups'];
+  if (state.imageLookups || override.imageLookups) {
+    const merged = { ...state.imageLookups, ...override.imageLookups };
+    for (const key of Object.keys(override.properties)) {
+      if (!Object.hasOwn(override.imageLookups ?? {}, key)) delete merged[key];
+    }
+    if (Object.keys(merged).length) imageLookups = merged;
+  }
   return {
     properties: { ...state.properties, ...override.properties },
+    ...(imageLookups ? { imageLookups } : {}),
     ...(visibility === undefined ? {} : { visibility }),
     transitionFrames: { ...state.transitionFrames, ...override.transitionFrames },
   };
@@ -829,12 +848,18 @@ export function releaseVisualRuleOverrides<
           if (!effect) continue;
           const released: VisualRuleEffect = {
             properties: { ...effect.properties },
+            ...(effect.imageLookups ? { imageLookups: { ...effect.imageLookups } } : {}),
             ...(effect.visibility === undefined ? {} : { visibility: effect.visibility }),
             transitionFrames: { ...effect.transitionFrames },
           };
-          if (action.type === 'property')
-            delete released.properties[canonicalLayerRuleProperty(action.targetProperty)];
-          else delete released.visibility;
+          if (action.type === 'property') {
+            const key = canonicalLayerRuleProperty(action.targetProperty);
+            delete released.properties[key];
+            if (released.imageLookups) {
+              delete released.imageLookups[key];
+              if (Object.keys(released.imageLookups).length === 0) delete released.imageLookups;
+            }
+          } else delete released.visibility;
           if (Object.keys(released.properties).length === 0 && released.visibility === undefined)
             next.delete(target);
           else next.set(target, released);

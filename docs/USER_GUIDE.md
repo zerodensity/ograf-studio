@@ -288,6 +288,11 @@ then link the corresponding template assets. The **Inherit** checkbox applies th
 that template; clearing it keeps the template's local value or asset as its fallback. Image URL
 controls can reference a shared asset slot.
 
+For a binding to an image layer's **Image URL** or a Rule that sets its source, turn on
+**Match embedded image by name** to use a Resources name or imported filename such as `Macau.png`.
+The target template uses the first exact match in its saved image order. The same lookup runs in
+Studio and exported playback, including during a Take between templates that use the same field key.
+
 Before applying a new shared asset source or replacing its file, review the affected slots and
 template links. A file replacement can update every slot using that shared source, or use a separate
 source for the selected slot. Cancel leaves the set unchanged. Shared components keep their existing

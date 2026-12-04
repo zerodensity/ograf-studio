@@ -6,6 +6,7 @@ import type {
 } from '@ograf-editor/ograf-types';
 import {
   createDefaultTransform,
+  createImageElement,
   createLayerEffects,
   createLayerLoopClip,
   createTextElement,
@@ -21,6 +22,8 @@ const mock = vi.hoisted(() => {
     parent: Host | null = null;
     shadowRoot: Host | null = null;
     textContent = '';
+    complete = true;
+    naturalWidth = 20;
     attributes = new Map<string, string>();
     hasAttribute(name: string) {
       return this.attributes.has(name);
@@ -304,6 +307,76 @@ afterEach(async () => {
 });
 
 describe('retained shared binding profiles', () => {
+  it('uses the placement catalog only for scoped overrides of a shared image', async () => {
+    const source = descriptor();
+    const shared = source.sharedInstances[0]!.descriptor;
+    const logo = shared.layers[0]!;
+    logo.element = createImageElement({ src: '/source/fallback.png' });
+    logo.bindings = [
+      {
+        dataKey: 'placementLogo',
+        targetProperty: 'src',
+        imageLookup: 'embedded-name',
+        imageLookupTemplateId: 'A',
+      },
+      { dataKey: 'canonicalLogo', targetProperty: 'src', imageLookup: 'embedded-name' },
+      {
+        dataKey: 'missingCatalogLogo',
+        targetProperty: 'src',
+        imageLookup: 'embedded-name',
+        imageLookupTemplateId: 'unbound',
+      },
+    ];
+    shared.imageNameSources = { 'Macau.png': '/source/macau.png' };
+    source.templates[0]!.descriptor.imageNameSources = {
+      'Macau.png': '/placement/macau.png',
+      'Samoa.png': '/placement/samoa.png',
+    };
+    source.templates[1]!.descriptor.imageNameSources = { 'Macau.png': '/other/macau.png' };
+    for (const [index, key] of ['placementLogo', 'canonicalLogo', 'missingCatalogLogo'].entries())
+      source.templates[index]!.sharedDataBindings[0]!.fields = { [key]: 'logo' };
+    class Graphic extends CoordinatedGraphicElement {
+      static transitionDescriptor = source;
+    }
+    const graphic = new Graphic();
+    instances.push(graphic);
+    expect(
+      await graphic.load({
+        renderType: 'realtime',
+        renderCharacteristics: { resolution: { width: 1920, height: 1080 }, frameRate: 50 },
+        data: {},
+      }),
+    ).toEqual({ statusCode: 200 });
+    const mount = mock.mounts.find(
+      ({ mount }) => mount.host.dataset.ografTransitionShared === 'panel',
+    )!.mount;
+    const image = mount.layerElement('title')!;
+    const src = () => JSON.parse(image.dataset.ografRenderedElement!).src;
+    const take = async (stateId: string) => {
+      expect(
+        await graphic.customAction({
+          id: 'transition.take',
+          payload: { slotId: 'main', stateId, data: { logo: 'Macau.png' } },
+          skipAnimation: true,
+        }),
+      ).toEqual({ statusCode: 200 });
+    };
+    await take('A');
+    expect(src()).toBe('/placement/macau.png');
+    expect(
+      await graphic.customAction({
+        id: 'transition.patch',
+        payload: { slotId: 'main', data: { logo: 'Samoa.png' } },
+        skipAnimation: true,
+      }),
+    ).toEqual({ statusCode: 200 });
+    expect(src()).toBe('/placement/samoa.png');
+    await take('B');
+    expect(src()).toBe('/source/macau.png');
+    await take('unbound');
+    expect(src()).toBe('/source/fallback.png');
+  });
+
   it('routes keys to on-air templates and one retained shared source, excluding prepared/outgoing/deterministic output', async () => {
     const source = descriptor();
     source.definition.slots.push({ id: 'side', name: 'Side', order: 1 });

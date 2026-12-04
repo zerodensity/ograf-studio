@@ -1,5 +1,8 @@
 import {
   resolveElementAssetReferences,
+  buildEmbeddedImageNameSources,
+  resolveEmbeddedImageNameSource,
+  isElementImageSourceBinding,
   resolvePatternElement,
   applyElementDataValue,
   shaderPaintConflictsWithBinding,
@@ -203,11 +206,23 @@ export const BINDABLE_PROPERTIES: Record<ElementType, BindableProperty[]> = {
   shader: [],
 };
 
+const imageNamesByAssets = new WeakMap<readonly Asset[], Record<string, string>>();
+
+function embeddedImageSource(value: unknown, assets: readonly Asset[]): string | undefined {
+  let sources = imageNamesByAssets.get(assets);
+  if (!sources) {
+    sources = buildEmbeddedImageNameSources(assets);
+    imageNamesByAssets.set(assets, sources);
+  }
+  return resolveEmbeddedImageNameSource(value, sources);
+}
+
 /** Bound designer controls show the current field values without applying runtime visual rules. */
 export function resolveDesignerElement(
   layer: Layer,
   testValues: Record<string, TestValue>,
   dataFields: readonly FieldDefinition[] = [],
+  assets: readonly Asset[] = [],
 ): Element {
   return layer.bindings.reduce<Element>((resolved, binding) => {
     const field = dataFields.find((candidate) => candidate.id === binding.fieldId);
@@ -225,8 +240,22 @@ export function resolveDesignerElement(
         : rootValue;
     const value = valueAtSourcePath(itemValue, binding.sourcePath);
     if (value === undefined) return resolved;
-    const mapped = binding.valueMap?.[String(value)] ?? value;
-    return applyElementDataValue(resolved, binding.targetProperty, mapped);
+    const mapped =
+      binding.valueMap && Object.hasOwn(binding.valueMap, String(value))
+        ? binding.valueMap[String(value)]
+        : undefined;
+    if (mapped !== undefined)
+      return applyElementDataValue(resolved, binding.targetProperty, mapped);
+    if (
+      binding.imageLookup === 'embedded-name' &&
+      isElementImageSourceBinding(resolved, binding.targetProperty)
+    ) {
+      const source = embeddedImageSource(value, assets);
+      return source === undefined
+        ? resolved
+        : applyElementDataValue(resolved, binding.targetProperty, source);
+    }
+    return applyElementDataValue(resolved, binding.targetProperty, value);
   }, layer.element);
 }
 
@@ -256,9 +285,16 @@ export function resolveEffectiveElement(
   patterns: TilingPattern[] = [],
   ruleEffect: VisualRuleEffect | undefined = ownVisualRuleEffect(layer, testValues, dataFields),
 ): Element {
-  let element = resolveDesignerElement(layer, testValues, dataFields);
+  let element = resolveDesignerElement(layer, testValues, dataFields, assets);
   for (const [property, value] of Object.entries(ruleEffect?.properties ?? {})) {
-    if (!isEffectRuleProperty(property)) element = applyElementDataValue(element, property, value);
+    if (isEffectRuleProperty(property)) continue;
+    if (
+      ruleEffect?.imageLookups?.[property] === 'embedded-name' &&
+      isElementImageSourceBinding(element, property)
+    ) {
+      const source = embeddedImageSource(value, assets);
+      if (source !== undefined) element = applyElementDataValue(element, property, source);
+    } else element = applyElementDataValue(element, property, value);
   }
   return resolvePatternElement(resolveElementAssetReferences(element, assets), patterns);
 }

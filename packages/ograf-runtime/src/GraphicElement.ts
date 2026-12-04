@@ -102,6 +102,7 @@ import {
   isRuntimeCollectionLayerActive,
   runtimeCollectionItemSelection,
 } from './runtimeCollections';
+import { associateRuntimeImageNames } from './runtimeImageNames';
 import { registerDocumentFonts } from './documentFonts';
 import {
   bindRuntimePointerPosition,
@@ -513,6 +514,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         : layer;
     });
     this.#renderDescriptor = { ...current, layers };
+    associateRuntimeImageNames(this.#renderDescriptor);
     for (const layer of layers)
       if (layer.element.type === 'ticker') {
         const host = this.#layerEls.get(layer.id);
@@ -1585,6 +1587,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       layers: expanded.layers.map((layer) => ({ ...layer })),
     };
     const renderDescriptor = this.activeDescriptor;
+    associateRuntimeImageNames(renderDescriptor);
     this.#disposeRulePointer?.();
     this.#disposeRulePointer = null;
     this.#clearRuleTimers();
