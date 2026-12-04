@@ -1,4 +1,4 @@
-import { getExportProfile, type ExportArtifacts } from '@ograf-editor/codegen';
+import { getExportProfile, withExportThumbnail, type ExportArtifacts } from '@ograf-editor/codegen';
 import type { Composition, FieldValue, Project } from '@ograf-editor/scene-model';
 import { buildCoordinatedProjectSetArtifactsTask } from './coordinatedCompileTask';
 import { awaitExportOperation } from './exportAbort';
@@ -7,11 +7,43 @@ import {
   assertStudioRendererPluginsAllowed,
   useRendererPluginSettingsStore,
 } from './pluginSettingsStore';
-import type { ProjectSetDocument } from './projectSet';
-import { withSharedPlayoutDockThumbnails } from './sharedPlayoutThumbnails';
+import { resolveProjectSetTemplate, type ProjectSetDocument } from './projectSet';
+import {
+  capturePublishedTemplateThumbnail,
+  withSharedPlayoutDockThumbnails,
+} from './sharedPlayoutThumbnails';
 
+interface PlainSharedPlayoutSource {
+  plainSet: ProjectSetDocument;
+  templateId: string;
+  project: Project;
+  composition: Composition;
+}
 export type SharedPlayoutSource =
-  { project: Project; composition: Composition } | { set: ProjectSetDocument };
+  | { project: Project; composition: Composition }
+  | { set: ProjectSetDocument }
+  | PlainSharedPlayoutSource;
+
+type SharedPackage = Pick<
+  ExportArtifacts,
+  'manifestFileName' | 'manifest' | 'mainJs' | 'resources'
+>;
+type SharedPlayoutArtifacts = ExportArtifacts & {
+  plainSet?: {
+    activeTemplateId: string;
+    templates: (SharedPackage & { id: string; name: string })[];
+  };
+};
+
+export function plainSharedPlayoutSource(
+  plainSet: ProjectSetDocument,
+  templateId: string,
+): PlainSharedPlayoutSource {
+  const project = resolveProjectSetTemplate(plainSet, templateId);
+  const composition = project.compositions.find(({ id }) => id === project.mainCompositionId);
+  if (!composition) throw new Error(`Template "${project.name}" has no main composition.`);
+  return { plainSet, templateId, project, composition };
+}
 
 export interface SharedPlayoutLinks {
   viewerUrl: string;
@@ -70,10 +102,46 @@ function browserLinks(value: Partial<SharedPlayoutLinks>): SharedPlayoutLinks {
 export async function buildSharedPlayoutPreview(
   source: SharedPlayoutSource,
   signal: AbortSignal,
-): Promise<ExportArtifacts> {
+): Promise<SharedPlayoutArtifacts> {
   const profile = getExportProfile('realtime');
   let artifacts: ExportArtifacts;
-  if ('set' in source) {
+  if ('plainSet' in source) {
+    const templates: (SharedPackage & { id: string; name: string })[] = [];
+    let selected: ExportArtifacts | undefined;
+    for (const template of source.plainSet.templates) {
+      signal.throwIfAborted();
+      const { project, composition } =
+        template.id === source.templateId
+          ? source
+          : plainSharedPlayoutSource(source.plainSet, template.id);
+      if (composition.rendererPlugins?.length)
+        await awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal);
+      let candidate = buildExportArtifacts(
+        { ...project, mainCompositionId: composition.id, authoringPrompts: undefined },
+        composition,
+        profile,
+      );
+      if (!candidate.valid)
+        throw new Error(
+          `Template "${template.name}": ${candidate.errors.join('\n') || 'Could not prepare playout.'}`,
+        );
+      try {
+        const png = await capturePublishedTemplateThumbnail(source.plainSet, template.id, signal);
+        if (png) {
+          const withThumbnail = withExportThumbnail(candidate, project, png);
+          if (withThumbnail.valid) candidate = withThumbnail;
+        }
+      } catch (cause) {
+        signal.throwIfAborted();
+        console.warn(`Could not capture the dock thumbnail for "${template.name}".`, cause);
+      }
+      templates.push({ ...sharedPackage(candidate), id: template.id, name: template.name });
+      if (template.id === source.templateId) selected = candidate;
+    }
+    signal.throwIfAborted();
+    if (!selected) throw new Error('The active template is missing from the published set.');
+    return { ...selected, plainSet: { activeTemplateId: source.templateId, templates } };
+  } else if ('set' in source) {
     const snapshot = {
       ...source.set,
       templates: source.set.templates.map((template) => ({
@@ -111,21 +179,31 @@ export async function buildSharedPlayoutPreview(
   return artifacts;
 }
 
+function sharedPackage({
+  manifestFileName,
+  manifest,
+  mainJs,
+  resources,
+}: SharedPackage): SharedPackage {
+  return {
+    manifestFileName,
+    manifest,
+    mainJs,
+    resources: resources.map(({ path, data, base64 }) => ({ path, data, base64 })),
+  };
+}
+
 /** Send the preview bytes directly to the shared Live session. */
 export async function publishSharedPlayout(
-  artifacts: ExportArtifacts,
+  artifacts: SharedPlayoutArtifacts,
   signal: AbortSignal,
 ): Promise<SharedPlayoutLinks & { publicationId: string }> {
-  const { manifestFileName, manifest, mainJs, resources } = artifacts;
   const response = await fetch(`${sharedPlayoutApi}/publish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      manifestFileName,
-      manifest,
-      mainJs,
-      resources: resources.map(({ path, data, base64 }) => ({ path, data, base64 })),
-    }),
+    body: JSON.stringify(
+      artifacts.plainSet ? { plainSet: artifacts.plainSet } : sharedPackage(artifacts),
+    ),
     signal,
   });
   const result = (await response.json().catch(() => null)) as Partial<
@@ -147,11 +225,12 @@ export async function publishSharedPlayoutFeed(
   target: SharedPlayoutFeedTarget,
   data: Record<string, FieldValue>,
   signal?: AbortSignal,
+  manifestRevision?: number,
 ): Promise<boolean> {
   const response = await fetch(`${sharedPlayoutApi}/feed`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ publicationId, target, data }),
+    body: JSON.stringify({ publicationId, target, data, manifestRevision }),
     signal,
   });
   if (response.ok) return true;

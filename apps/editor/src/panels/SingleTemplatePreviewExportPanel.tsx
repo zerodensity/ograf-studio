@@ -103,10 +103,12 @@ import { SharedPlayoutLinks } from './SharedPlayoutLinks';
 import {
   hasSharedPlayoutContent,
   setSharedPlayoutLiveSnapshot,
+  sharedPlayoutSetId,
   sharedPlayoutTargetKey,
   useSharedPlayoutEditor,
 } from '../state/sharedPlayoutEditor';
 import { useSharedLivePreview } from '../state/sharedLivePreview';
+import { plainSharedPlayoutSource } from '../state/sharedPlayoutPublish';
 import { usePreviewPresentationSuspended } from './usePreviewPresentationSuspended';
 import { useTickerUpdateStatuses } from './useTickerUpdateStatuses';
 import { resolveSourceOverlayGeometry } from './sourceOverlay';
@@ -186,13 +188,16 @@ export function SingleTemplatePreviewExportPanel() {
   const sharedPreparationError = useSharedPlayoutEditor((state) => state.error);
   const targetKey = sharedPlayoutTargetKey(
     documentLoadRevision,
-    projectSet?.transitionLogic ? projectSet.id : undefined,
+    sharedPlayoutSetId(projectSet),
     activeTemplateId,
     project.id,
     composition.id,
   );
   const availableSharedPublication = targetKey === publicationKey ? publishedId : null;
   const publishedSet = publishedSource && 'set' in publishedSource ? publishedSource.set : null;
+  const publishedPlainSource =
+    publishedSource && 'plainSet' in publishedSource ? publishedSource : null;
+  const publishedPlainSet = Boolean(publishedPlainSource);
   const sharedTemplate = publishedSet?.templates.find(
     (template) => template.id === activeTemplateId,
   );
@@ -206,50 +211,12 @@ export function SingleTemplatePreviewExportPanel() {
     sharedPlaybackAllowed && requestedSharedPublication === availableSharedPublication;
   // A coordinated publication still supplies lane state for live data while a new child is edited.
   const mountedSharedPublication =
-    sharedPlaybackAllowed && (sharedLiveEnabled || publishedSet)
+    sharedPlaybackAllowed && (sharedLiveEnabled || publishedSet || publishedPlainSet)
       ? availableSharedPublication
       : null;
   const localPreviewHasContent = hasSharedPlayoutContent(composition);
   const sharedSet = sharedLiveEnabled ? publishedSet : null;
   const sharedDefinition = sharedSet?.transitionLogic;
-  const previewComposition =
-    sharedLiveEnabled && publishedSource && 'composition' in publishedSource
-      ? publishedSource.composition
-      : (sharedLiveEnabled &&
-          sharedTemplate?.project.compositions.find((entry) => entry.id === composition.id)) ||
-        composition;
-  const output =
-    syncEditorPreview && matchingEditorSource
-      ? matchingEditorSource.output
-      : behaviorActive
-        ? { width: behavior.width, height: behavior.height }
-        : getCompositionOutputRect(previewComposition);
-  const testValues = useTestDataStore((s) => s.values);
-  const functionOutputs = useMemo(
-    () => new Set((previewComposition.functions ?? []).flatMap((fn) => Object.values(fn.outputs))),
-    [previewComposition.functions],
-  );
-  const previewFields = useMemo(
-    () =>
-      behaviorActive
-        ? behavior.dataFields
-        : previewComposition.dataFields.filter((field) => !functionOutputs.has(field.id)),
-    [behaviorActive, behavior.dataFields, previewComposition.dataFields, functionOutputs],
-  );
-  const previewDefaults = useMemo(
-    () =>
-      behaviorActive
-        ? Object.fromEntries(
-            previewFields.map((field) => [
-              field.id,
-              behavior.data[field.key] ?? field.defaultValue,
-            ]),
-          )
-        : sharedLiveEnabled
-          ? Object.fromEntries(previewFields.map((field) => [field.key, field.defaultValue]))
-          : testValues,
-    [behaviorActive, previewFields, behavior.data, sharedLiveEnabled, testValues],
-  );
   const pluginPolicyRevision = useRendererPluginSettingsStore((state) => state.revision);
   const installedPlugins = useRendererPluginSettingsStore((state) => state.installed);
 
@@ -306,9 +273,80 @@ export function SingleTemplatePreviewExportPanel() {
   const sharedError = sharedLiveEnabled ? sharedPreparationError || sharedLive.error : '';
   const livePublicationId =
     mountedSharedPublication === sharedLive.publicationId ? mountedSharedPublication : null;
+  const sharedDataScope = sharedLiveEnabled
+    ? JSON.stringify([livePublicationId, sharedLive.manifestRevision, sharedLive.activeTemplateId])
+    : null;
+  const currentSharedDataScope = useRef(sharedDataScope);
+  currentSharedDataScope.current = sharedDataScope;
+  const programPlainSource = useMemo(() => {
+    if (!sharedLiveEnabled || !publishedPlainSource) return null;
+    const templateId = sharedLive.activeTemplateId ?? publishedPlainSource.templateId;
+    if (!publishedPlainSource.plainSet.templates.some(({ id }) => id === templateId)) return null;
+    return plainSharedPlayoutSource(publishedPlainSource.plainSet, templateId);
+  }, [sharedLiveEnabled, publishedPlainSource, sharedLive.activeTemplateId]);
+  const dataTemplateId = programPlainSource?.templateId ?? activeTemplateId;
+  const dataTemplateName = programPlainSource
+    ? (programPlainSource.plainSet.templates.find(({ id }) => id === programPlainSource.templateId)
+        ?.name ?? programPlainSource.project.name)
+    : (projectSet?.templates.find((template) => template.id === behavior.sourceTemplateId)?.name ??
+      project.name);
+  const previewComposition =
+    programPlainSource?.composition ??
+    (sharedLiveEnabled && publishedSource && 'composition' in publishedSource
+      ? publishedSource.composition
+      : (sharedLiveEnabled &&
+          sharedTemplate?.project.compositions.find((entry) => entry.id === composition.id)) ||
+        composition);
+  const programDescriptor = useMemo(
+    () => (programPlainSource ? compileDescriptor(programPlainSource.composition) : null),
+    [programPlainSource],
+  );
+  const output =
+    syncEditorPreview && matchingEditorSource
+      ? matchingEditorSource.output
+      : behaviorActive
+        ? { width: behavior.width, height: behavior.height }
+        : getCompositionOutputRect(previewComposition);
+  const testValues = useTestDataStore((s) => s.values);
+  const functionOutputs = useMemo(
+    () => new Set((previewComposition.functions ?? []).flatMap((fn) => Object.values(fn.outputs))),
+    [previewComposition.functions],
+  );
+  const previewFields = useMemo(
+    () =>
+      behaviorActive
+        ? behavior.dataFields
+        : previewComposition.dataFields.filter((field) => !functionOutputs.has(field.id)),
+    [behaviorActive, behavior.dataFields, previewComposition.dataFields, functionOutputs],
+  );
+  const previewDefaults = useMemo(
+    () =>
+      behaviorActive
+        ? Object.fromEntries(
+            previewFields.map((field) => [
+              field.id,
+              behavior.data[field.key] ?? field.defaultValue,
+            ]),
+          )
+        : sharedLiveEnabled
+          ? Object.fromEntries(previewFields.map((field) => [field.key, field.defaultValue]))
+          : testValues,
+    [behaviorActive, previewFields, behavior.data, sharedLiveEnabled, testValues],
+  );
   useEffect(() => {
-    if (livePublicationId) setSharedPlayoutLiveSnapshot(livePublicationId, sharedLive.snapshot);
-  }, [livePublicationId, sharedLive.snapshot]);
+    if (livePublicationId)
+      setSharedPlayoutLiveSnapshot(
+        livePublicationId,
+        sharedLive.snapshot,
+        sharedLive.activeTemplateId,
+        sharedLive.manifestRevision,
+      );
+  }, [
+    livePublicationId,
+    sharedLive.snapshot,
+    sharedLive.activeTemplateId,
+    sharedLive.manifestRevision,
+  ]);
   useEffect(
     () => () => {
       if (livePublicationId) setSharedPlayoutLiveSnapshot(livePublicationId, null);
@@ -356,7 +394,9 @@ export function SingleTemplatePreviewExportPanel() {
   const canControlPreview =
     isPreviewLoaded &&
     (!behaviorActive || !behavior.busy) &&
-    (!sharedLiveEnabled || Boolean(livePublicationId));
+    (!sharedLiveEnabled ||
+      (Boolean(livePublicationId) &&
+        (!publishedPlainSet || programPlainSource?.templateId === sharedLive.activeTemplateId)));
   const selectedSharedSlot =
     livePublicationId && sharedDefinition
       ? Object.values(sharedLive.snapshot?.slots ?? {}).find(
@@ -377,12 +417,14 @@ export function SingleTemplatePreviewExportPanel() {
   const [sharedEdits, setSharedEdits] = useState<{
     publicationId: typeof sharedLive.publicationId;
     templateId: string | null;
+    scopeKey: typeof sharedDataScope;
     values: Record<string, TestValue>;
   } | null>(null);
   const activeSharedEdits =
     livePublicationId &&
     sharedEdits?.publicationId === livePublicationId &&
-    sharedEdits.templateId === activeTemplateId
+    sharedEdits.templateId === dataTemplateId &&
+    sharedEdits.scopeKey === sharedDataScope
       ? sharedEdits
       : null;
   const dataSessionKey = JSON.stringify([
@@ -391,6 +433,7 @@ export function SingleTemplatePreviewExportPanel() {
     composition.id,
     behavior.requestId,
     behavior.dataSyncRevision,
+    sharedDataScope,
   ]);
   const [dataSession, setDataSession] = useState<PreviewDataFormSession | null>(null);
   const resolvedDataSession = resolvePreviewDataFormSession(
@@ -440,16 +483,19 @@ export function SingleTemplatePreviewExportPanel() {
   const updateDataField = useCallback(
     (key: string, value: TestValue) => {
       if (sharedLiveEnabled) {
+        if (currentSharedDataScope.current !== sharedDataScope || !canControlPreview) return;
         const publicationId = livePublicationId;
         if (!publicationId) return;
         if (sharedSet && sharedDefinition && selectedSharedState)
           stageSharedPreviewSlotField(sharedSet, sharedDefinition, selectedSharedState, key, value);
         setSharedEdits((previous) => ({
           publicationId,
-          templateId: activeTemplateId,
+          templateId: dataTemplateId,
+          scopeKey: sharedDataScope,
           values: {
             ...(previous?.publicationId === publicationId &&
-            previous.templateId === activeTemplateId
+            previous.templateId === dataTemplateId &&
+            previous.scopeKey === sharedDataScope
               ? previous.values
               : undefined),
             [key]: value,
@@ -482,7 +528,9 @@ export function SingleTemplatePreviewExportPanel() {
       sharedSet,
       sharedDefinition,
       selectedSharedState,
-      activeTemplateId,
+      dataTemplateId,
+      sharedDataScope,
+      canControlPreview,
       syncEditorPreview,
       composition,
       dataSessionKey,
@@ -567,7 +615,12 @@ export function SingleTemplatePreviewExportPanel() {
     () => compileDescriptor(resolveStudioRendererComposition(composition, installedPlugins)),
     [composition, installedPlugins],
   );
-  const previewStepCount = behaviorActive ? 1 : descriptor.stepCount;
+  const previewStepCount = behaviorActive
+    ? 1
+    : sharedLiveEnabled
+      ? (sharedLive.manifest?.stepCount ?? programDescriptor?.stepCount ?? descriptor.stepCount)
+      : descriptor.stepCount;
+  const previewCustomActions = programDescriptor?.customActions ?? descriptor.customActions;
   const previewDescriptorRef = useRef({
     latest: descriptor,
     mounted: descriptor,
@@ -650,6 +703,8 @@ export function SingleTemplatePreviewExportPanel() {
 
   const callShared = useCallback(
     async (method: string, command: Parameters<typeof sendSharedCommand>[0]) => {
+      if (currentSharedDataScope.current !== sharedDataScope)
+        return { statusCode: 409, statusMessage: 'The published graphic changed.' };
       try {
         setFullscreenError('');
         const result = await sendSharedCommand(command);
@@ -662,7 +717,7 @@ export function SingleTemplatePreviewExportPanel() {
         return { statusCode: 550, statusMessage: message };
       }
     },
-    [appendLog, sendSharedCommand],
+    [appendLog, sendSharedCommand, sharedDataScope],
   );
 
   const sendSharedData = useCallback(
@@ -696,7 +751,8 @@ export function SingleTemplatePreviewExportPanel() {
         setSharedEdits((edits) => {
           if (
             edits?.publicationId !== pending.publicationId ||
-            edits.templateId !== pending.templateId
+            edits.templateId !== pending.templateId ||
+            edits.scopeKey !== pending.scopeKey
           )
             return edits;
           const remaining = Object.fromEntries(
@@ -1523,7 +1579,9 @@ export function SingleTemplatePreviewExportPanel() {
       : undefined,
     tickerUpdates,
     editorSynchronized: syncEditorPreview,
-    templateName: projectSet?.templates[templateIndex]?.name ?? project.name,
+    templateName: programPlainSource
+      ? dataTemplateName
+      : (projectSet?.templates[templateIndex]?.name ?? project.name),
     templateIndex,
     templateCount,
     currentStep,
@@ -1535,16 +1593,14 @@ export function SingleTemplatePreviewExportPanel() {
     behaviorLabel: behavior.label ?? '',
     projectSet,
     activeTemplateId,
-    dataTemplateId: behaviorActive ? behavior.sourceTemplateId : activeTemplateId,
-    dataTemplateName:
-      projectSet?.templates.find((template) => template.id === behavior.sourceTemplateId)?.name ??
-      project.name,
+    dataTemplateId: behaviorActive ? behavior.sourceTemplateId : dataTemplateId,
+    dataTemplateName,
     data: previewData,
     fields: previewFields,
     values: dataForm,
     imageDataLimit: sharedLiveEnabled ? MAX_PLAYOUT_DATA_BYTES : undefined,
     imageScopeKey: JSON.stringify([dataSessionKey, livePublicationId, syncEditorPreview]),
-    customActions: syncEditorPreview ? [] : descriptor.customActions,
+    customActions: syncEditorPreview ? [] : previewCustomActions,
     sharedTransition:
       sharedSet && livePublicationId
         ? {
@@ -2103,9 +2159,9 @@ export function SingleTemplatePreviewExportPanel() {
                   />
                 )}
 
-                {!behaviorActive && descriptor.customActions.length > 0 && (
+                {!behaviorActive && previewCustomActions.length > 0 && (
                   <div className="preview-controls-row">
-                    {descriptor.customActions.map((action) => (
+                    {previewCustomActions.map((action) => (
                       <button
                         key={action.id}
                         type="button"

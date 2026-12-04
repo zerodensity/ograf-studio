@@ -63,6 +63,15 @@ let pointerPosition;
 let manifestLocation;
 let templatesCollapsed = window.innerWidth <= 600;
 let refreshDockTemplates = () => {};
+let dockInventory;
+let selectedTemplateId;
+let nativeCue;
+let nativeCueNumber = 0;
+let templateTake;
+let manifestRevision = 1;
+let announcedManifestRevision = 1;
+let announcedManifestLocation;
+let announcedDockCatalogId;
 
 const sharedInput = createSharedInput({
   url: './input',
@@ -74,7 +83,12 @@ const sharedInput = createSharedInput({
 });
 
 function activePreview() {
-  return Boolean(player) && publicationId === announcedPublicationId;
+  return (
+    Boolean(player) &&
+    publicationId === announcedPublicationId &&
+    manifestLocation === announcedManifestLocation &&
+    manifestRevision === announcedManifestRevision
+  );
 }
 
 function independentPreview() {
@@ -128,9 +142,9 @@ function refreshStatus() {
   if (!controls.hidden && controlsPosition) placeControls(controlsPosition);
   previewStep.textContent = programState.textContent = stepText(player, currentStep);
   previewState.textContent = stepText(preview?.player, preview?.currentStep, 'Showing', 'Empty');
-  if (preview) layout.dataset.preview = '';
+  if (preview || nativeCue) layout.dataset.preview = '';
   else delete layout.dataset.preview;
-  stage.dataset.switching = String(publicationId !== announcedPublicationId);
+  stage.dataset.switching = String(!player && publicationId !== announcedPublicationId);
   const failed = Boolean(failedPublicationId) && failedPublicationId === announcedPublicationId;
   retryPreview.hidden = !failed || Boolean(retrying);
   if (independent) status.textContent = 'Independent viewer';
@@ -149,8 +163,11 @@ function refreshStatus() {
     button.disabled =
       button.dataset.unavailable === 'true' ||
       (button.dataset.deck === 'preview'
-        ? !preview || preview.busy
-        : !ready || Boolean(sending) || (!independent && appliedRevision < serverRevision));
+        ? !preview || preview.busy || Boolean(nativeCue) || Boolean(templateTake)
+        : !ready ||
+          Boolean(sending) ||
+          Boolean(templateTake) ||
+          (!independent && appliedRevision < serverRevision));
   }
   for (const input of operatorFields.querySelectorAll('input, select, textarea'))
     input.disabled = Boolean(sending);
@@ -165,19 +182,23 @@ function showError(error) {
 }
 
 function fitStage() {
-  const resolution = player?.renderCharacteristics?.resolution;
-  if (!resolution?.width || !resolution?.height) {
-    for (const monitor of [stage, previewStage]) monitor.style.removeProperty('--graphic-width');
-    return;
-  }
-  // A dock leaves most of its height to the controls; its two monitors share the width.
-  const height = dock ? window.innerHeight * 0.4 : window.innerHeight;
-  const room = dock
-    ? stage.getBoundingClientRect().width || (preview ? window.innerWidth / 2 : window.innerWidth)
-    : window.innerWidth;
-  const width = Math.min(room, (height * resolution.width) / resolution.height);
-  for (const monitor of [stage, previewStage])
+  for (const [monitor, copy] of [
+    [stage, player],
+    [previewStage, preview?.player ?? player],
+  ]) {
+    const resolution = copy?.renderCharacteristics?.resolution;
+    if (!resolution?.width || !resolution?.height) {
+      monitor.style.removeProperty('--graphic-width');
+      continue;
+    }
+    const height = dock ? window.innerHeight * 0.4 : window.innerHeight;
+    const room = dock
+      ? monitor.getBoundingClientRect().width ||
+        (preview ? window.innerWidth / 2 : window.innerWidth)
+      : window.innerWidth;
+    const width = Math.min(room, (height * resolution.width) / resolution.height);
     monitor.style.setProperty('--graphic-width', `${width}px`);
+  }
 }
 
 function clearDockTemplates() {
@@ -305,6 +326,338 @@ function mountDockTemplates(lanes, selected, cue) {
       }
     }
   };
+}
+
+/** Inventory URLs are capability-bearing operator resources, never cross-origin input. */
+function operatorResourceUrl(value) {
+  if (typeof value !== 'string' || !value) return undefined;
+  const base = new URL('./', location.href);
+  const url = new URL(value, base);
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.origin !== base.origin ||
+    !url.pathname.startsWith(base.pathname) ||
+    url.username ||
+    url.password
+  )
+    return undefined;
+  return url.href;
+}
+
+function readDockInventory(snapshot) {
+  const value = snapshot.dockTemplates;
+  if (!dock || !snapshot.canControl || value === undefined) return undefined;
+  if (!value || typeof value.id !== 'string' || !Array.isArray(value.templates))
+    throw new Error('The dock template catalog is invalid.');
+  const ids = new Set();
+  const templates = value.templates.map((item) => {
+    const manifestUrl = operatorResourceUrl(item?.manifestUrl);
+    if (!item || typeof item.id !== 'string' || !item.id || ids.has(item.id) || !manifestUrl)
+      throw new Error('The dock template catalog contains an invalid candidate.');
+    ids.add(item.id);
+    return {
+      id: item.id,
+      name: typeof item.name === 'string' ? item.name : item.id,
+      manifestUrl,
+      thumbnailUrl: operatorResourceUrl(item.thumbnailUrl),
+    };
+  });
+  return { id: value.id, activeTemplateId: value.activeTemplateId, templates };
+}
+
+function cancelNativeCue() {
+  const previous = nativeCue;
+  nativeCue = undefined;
+  previous?.abort.abort();
+  if (previous?.copy?.busy)
+    void previous.copy.player.stop({ skipAnimation: true }).catch(() => undefined);
+}
+
+/** Standalone graphics can finish Load before an ordinary image has decoded. */
+async function waitForGraphicImages(copy, signal) {
+  const images = new Set();
+  function visit(root) {
+    if (!root?.querySelectorAll) return;
+    for (const image of root.querySelectorAll('img')) images.add(image);
+    if (root.shadowRoot) visit(root.shadowRoot);
+    for (const element of root.querySelectorAll('*'))
+      if (element.shadowRoot) visit(element.shadowRoot);
+  }
+  visit(copy.element);
+  await Promise.all(
+    [...images].map(
+      (image) =>
+        new Promise((resolve, reject) => {
+          const source = image.currentSrc || image.src;
+          if (!source) {
+            resolve();
+            return;
+          }
+          const cleanup = () => {
+            image.removeEventListener('load', loaded);
+            image.removeEventListener('error', failed);
+            signal?.removeEventListener('abort', aborted);
+          };
+          const finish = (error) => {
+            cleanup();
+            if (error) reject(error);
+            else resolve();
+          };
+          const failed = () =>
+            finish(new Error('An image in the selected template could not be decoded.'));
+          const aborted = () => finish(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+          const loaded = () => {
+            if (
+              (image.currentSrc || image.src) !== source ||
+              !image.complete ||
+              image.naturalWidth <= 0 ||
+              image.naturalHeight <= 0
+            )
+              failed();
+            else finish();
+          };
+          signal?.addEventListener('abort', aborted, { once: true });
+          if (signal?.aborted) {
+            aborted();
+            return;
+          }
+          if (typeof image.decode === 'function')
+            void Promise.resolve()
+              .then(() => image.decode())
+              .then(loaded, failed);
+          else if (image.complete) loaded();
+          else {
+            image.addEventListener('load', loaded, { once: true });
+            image.addEventListener('error', failed, { once: true });
+          }
+        }),
+    ),
+  );
+}
+
+function nativeCandidateReady() {
+  return (
+    preview?.prepared &&
+    !preview.busy &&
+    !nativeCue &&
+    preview.catalogId === dockInventory?.id &&
+    dockInventory?.id === announcedDockCatalogId &&
+    preview.templateId === selectedTemplateId
+  );
+}
+
+function mountNativeDockTemplates() {
+  const catalogId = dockInventory.id;
+  const cards = [];
+  const group = element('section');
+  group.className = 'dock-template-lane';
+  group.append(element('h2', 'Templates'));
+  for (const template of dockInventory.templates) {
+    const card = button(undefined, () => {
+      if (
+        dockInventory?.id !== catalogId ||
+        announcedDockCatalogId !== catalogId ||
+        !canControl ||
+        templateTake
+      )
+        return;
+      void cueNativeTemplate(template);
+    });
+    card.className = 'dock-template-card';
+    card.dataset.templateId = template.id;
+    card.title = `Preview ${template.name}`;
+    if (template.thumbnailUrl) {
+      const image = element('img');
+      image.className = 'dock-template-image';
+      image.alt = '';
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.src = template.thumbnailUrl;
+      image.addEventListener('error', () => {
+        image.hidden = true;
+      });
+      card.append(image);
+    }
+    const caption = element('span', template.name);
+    caption.className = 'dock-template-name';
+    const indicators = element('span');
+    indicators.className = 'dock-template-status';
+    card.append(caption, indicators);
+    group.append(card);
+    cards.push({ card, indicators, template });
+  }
+  dockTemplateList.append(group);
+  if (!cards.length) return;
+  dockTemplates.hidden = false;
+  setTemplatesCollapsed(templatesCollapsed);
+  refreshDockTemplates = () => {
+    const active = Boolean(dockInventory) && dockInventory.id === catalogId && canControl;
+    dockTemplates.hidden = !active;
+    if (!active) delete layout.dataset.templates;
+    else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
+    for (const { card, indicators, template } of cards) {
+      const selected = selectedTemplateId === template.id;
+      const rehearsed =
+        preview?.catalogId === catalogId &&
+        preview.templateId === template.id &&
+        preview.currentStep !== undefined;
+      const onAir = dockInventory?.activeTemplateId === template.id && currentStep !== undefined;
+      card.dataset.selected = String(selected);
+      card.dataset.preview = String(rehearsed);
+      card.dataset.program = String(onAir);
+      card.setAttribute('aria-pressed', String(selected));
+      card.disabled = !active || Boolean(templateTake);
+      indicators.replaceChildren();
+      if (selected) indicators.append(element('span', nativeCue ? 'Loading…' : 'Selected'));
+      for (const [deck, showing] of [
+        ['preview', rehearsed],
+        ['program', onAir],
+      ]) {
+        if (!showing) continue;
+        const badge = element('span', deck === 'preview' ? 'Preview' : 'Program');
+        badge.dataset.deck = deck;
+        indicators.append(badge);
+      }
+    }
+  };
+}
+
+async function disposePreview(copy) {
+  if (!copy) return;
+  // Stop a native Play before disposal so a superseded rehearsal cannot keep sounding.
+  if (copy.busy) await copy.player.stop({ skipAnimation: true }).catch(() => undefined);
+  await copy.player.dispose();
+}
+
+/** Decode/load on a hidden host first; a failed rehearsal never changes the shared Program. */
+async function cueNativeTemplate(template) {
+  cancelNativeCue();
+  const request = {
+    number: ++nativeCueNumber,
+    catalogId: dockInventory.id,
+    templateId: template.id,
+    abort: new AbortController(),
+  };
+  nativeCue = request;
+  selectedTemplateId = template.id;
+  const host = element('div');
+  host.className = 'dock-staged-copy';
+  previewStage.append(host);
+  showError();
+  refreshForms();
+  refreshStatus();
+  let copy;
+  const current = () =>
+    nativeCue === request &&
+    dockInventory?.id === request.catalogId &&
+    announcedDockCatalogId === request.catalogId &&
+    canControl;
+  try {
+    const next = await mountOGrafGraphic({
+      container: host,
+      manifestUrl: template.manifestUrl,
+      signal: request.abort.signal,
+    });
+    copy = {
+      player: next,
+      data: dataFromSchemaDefaults(next.manifest.schema) ?? {},
+      currentStep: undefined,
+      busy: true,
+      catalogId: request.catalogId,
+      templateId: template.id,
+      prepared: false,
+      host,
+    };
+    request.copy = copy;
+    await waitForGraphicImages(next, request.abort.signal);
+    if (!current()) return;
+    const previous = preview;
+    await disposePreview(previous);
+    if (!current()) return;
+    preview = copy;
+    host.className = 'dock-preview-copy';
+    previewStage.replaceChildren(host);
+    fitStage();
+    mountControls();
+    refreshStatus();
+    const change = await runCommandOn(next, { kind: 'play', delta: 1 }, {});
+    await waitForGraphicImages(next, request.abort.signal);
+    if (!current() || preview !== copy) return;
+    copy.currentStep = change.currentStep;
+    copy.prepared = true;
+  } catch (error) {
+    if (current() && !request.abort.signal.aborted)
+      showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    if (copy) copy.busy = false;
+    if (nativeCue === request) nativeCue = undefined;
+    if (!copy || preview !== copy) {
+      await disposePreview(copy).catch(() => undefined);
+      host.remove();
+    }
+    if (dockInventory?.id === request.catalogId) {
+      refreshForms();
+      refreshStatus();
+    }
+  }
+}
+
+async function takeNativeTemplate(form) {
+  if (
+    !nativeCandidateReady() ||
+    !activePreview() ||
+    !synchronized ||
+    !canControl ||
+    templateTake ||
+    sending ||
+    appliedRevision < serverRevision
+  )
+    return;
+  const copy = preview;
+  const request = { publicationId, revision: appliedRevision, abort: new AbortController() };
+  templateTake = request;
+  showError();
+  refreshStatus();
+  try {
+    const values = form.read(false);
+    if (Object.keys(form.read(true)).length) {
+      await copy.player.update(values);
+      copy.data = { ...copy.data, ...values };
+      form.settle();
+    }
+    await waitForGraphicImages(copy.player, request.abort.signal);
+    if (
+      preview !== copy ||
+      !nativeCandidateReady() ||
+      request.publicationId !== publicationId ||
+      request.revision !== appliedRevision ||
+      !activePreview()
+    )
+      return;
+    const response = await fetch('./take-template', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: request.abort.signal,
+      body: JSON.stringify({
+        publicationId: request.publicationId,
+        expectedRevision: request.revision,
+        templateId: copy.templateId,
+        ...(Object.keys(values).length ? { data: values } : {}),
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok)
+      throw new Error(result?.error || `Template Take failed (HTTP ${response.status}).`);
+    if (Number.isSafeInteger(result.revision))
+      serverRevision = Math.max(serverRevision, result.revision);
+    // The server snapshot owns the new Program; never run a local replacement here.
+  } catch (error) {
+    if (!request.abort.signal.aborted && templateTake === request) showError(error);
+  } finally {
+    if (templateTake === request) templateTake = undefined;
+    refreshForms();
+    refreshStatus();
+  }
 }
 
 function placeSharedPointer() {
@@ -458,10 +811,10 @@ function button(label, run) {
   return result;
 }
 
-function panel(label) {
+function panel(label, parent = operatorFields) {
   const group = element('fieldset');
   group.append(element('legend', label));
-  operatorFields.append(group);
+  parent.append(group);
   return group;
 }
 
@@ -972,11 +1325,123 @@ function mountCustomActions(actions) {
   showFields();
 }
 
+function mountNativeDeckControls(kind, copy) {
+  const local = kind === 'preview';
+  const graphic = local ? copy?.player : copy;
+  const name = graphic?.manifest.name || (local ? 'Select a template' : 'Program');
+  const group = panel(`${local ? 'Preview' : 'Program'} · ${name}`);
+  group.className = 'dock-native-deck';
+  group.dataset.deck = kind;
+  if (!graphic) {
+    group.append(element('p', 'Click a template to rehearse it here.'));
+    return () => {};
+  }
+  const sameCopy = () => (local ? preview === copy : player === copy);
+  const deck = {
+    step: () => (local ? copy.currentStep : currentStep),
+    values: (form) => form.read(!local),
+    run: (command, form) => {
+      if (!sameCopy()) return;
+      if (local) void sendPreviewCommand(command);
+      else void sendCommand(command, form);
+    },
+  };
+  const transport = row();
+  transport.className += ' deck-row';
+  const back = deckButton(local ? previewDeck : programDeck, '⏮ Back', () =>
+    deck.run({ kind: 'play', delta: -1 }),
+  );
+  const next = deckButton(local ? previewDeck : programDeck, 'Take In ▶', () =>
+    deck.run({ kind: 'play', delta: 1 }),
+  );
+  transport.append(
+    back,
+    next,
+    deckButton(local ? previewDeck : programDeck, 'Take Out', () => deck.run({ kind: 'stop' })),
+  );
+  group.append(transport);
+  const fieldHost = element('div');
+  fieldHost.className = 'preview-data-form dock-native-data';
+  const form = dataFields(fieldHost, graphic.manifest.schema, local ? copy.data : data);
+  group.append(fieldHost);
+  if (Object.keys(graphic.manifest.schema?.properties ?? {}).length)
+    group.append(
+      deckButton(local ? previewDeck : programDeck, local ? 'Preview data' : 'Update data', () => {
+        const values = deck.values(form);
+        if (Object.keys(values).length) deck.run({ kind: 'update', data: values }, form);
+        else showError('Change a data field first.');
+      }),
+    );
+  let take;
+  if (local) {
+    take = deckButton(programDeck, 'Take to Program', () => {
+      if (sameCopy()) void takeNativeTemplate(form);
+    });
+    take.id = 'dock-program-take';
+    take.dataset.templateTake = 'true';
+    group.append(take);
+  }
+  const actions = graphic.manifest.customActions ?? [];
+  if (actions.length) {
+    const choice = selectField('Action', {
+      enum: actions.map((action) => action.id),
+      gddOptions: {
+        labels: Object.fromEntries(actions.map((action) => [action.id, action.name || action.id])),
+      },
+    });
+    const actionHost = element('div');
+    let actionForm;
+    function showFields(selection = {}) {
+      const schema = actions.find((action) => action.id === choice.select.value)?.schema;
+      const values = { ...dataFromSchemaDefaults(schema), ...selection };
+      const resolved = { ...schema, properties: propertiesFor(schema, values) };
+      actionForm = dataFields(
+        actionHost,
+        resolved,
+        { ...dataFromSchemaDefaults(resolved), ...selection },
+        (slotId) => showFields({ slotId }),
+      );
+    }
+    choice.select.addEventListener('change', () => showFields());
+    group.append(
+      choice.field,
+      actionHost,
+      deckButton(local ? previewDeck : programDeck, local ? 'Preview action' : 'Run action', () =>
+        deck.run(
+          { kind: 'action', actionId: choice.select.value, payload: actionForm.read(false) },
+          actionForm,
+        ),
+      ),
+    );
+    showFields();
+  }
+  return () => {
+    back.dataset.unavailable = String(deck.step() === undefined);
+    next.textContent = deck.step() === undefined ? 'Take In ▶' : 'Next ⏭';
+    if (take) take.dataset.unavailable = String(!nativeCandidateReady());
+    form.refresh(local ? copy.data : data);
+  };
+}
+
+function mountNativeDockControls() {
+  const previewControls = mountNativeDeckControls('preview', preview);
+  const programControls = mountNativeDeckControls('program', player);
+  mountNativeDockTemplates();
+  return () => {
+    previewControls();
+    programControls();
+  };
+}
+
 function mountControls() {
   clearDockTemplates();
   operatorFields.replaceChildren();
   refreshForms = () => {};
   if (!canControl && !independentPreview()) return;
+  if (dockInventory && dock && canControl) {
+    refreshForms = mountNativeDockControls();
+    return;
+  }
   const { schema, customActions = [] } = player.manifest;
   const actions = new Map(customActions.map((action) => [action.id, action]));
   const lanes = schema?.properties?.slots?.properties ?? {};
@@ -1022,13 +1487,14 @@ async function runGraphicCommand(command, options, currentPublication) {
 /** Runs a Preview button's command on this page's own copy only. */
 async function sendPreviewCommand(command) {
   const copy = preview;
-  if (!copy || copy.busy) return;
+  if (!copy || copy.busy || templateTake) return;
   copy.busy = true;
   showError();
   refreshStatus();
   try {
     const change = await runCommandOn(copy.player, command, {});
     if ('currentStep' in change) copy.currentStep = change.currentStep;
+    if (change.data) copy.data = { ...copy.data, ...change.data };
   } catch (error) {
     if (preview === copy)
       showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
@@ -1065,7 +1531,8 @@ async function mountPreviewCopy(manifestUrl) {
 async function applyEntry(entry, replay) {
   const currentPublication = publicationId;
   const { command, revision } = entry;
-  if (!player || currentPublication !== announcedPublicationId) return;
+  if (!activePreview() || currentPublication !== announcedPublicationId) return;
+  if (entry.revision < announcedManifestRevision) return;
   if (entry.publicationId !== undefined && entry.publicationId !== currentPublication) return;
   if (revision <= appliedRevision) return;
   if (revision !== appliedRevision + 1) throw new Error('The shared command history has a gap.');
@@ -1111,12 +1578,15 @@ async function applyFeed(entry, replay) {
   }
 }
 
-async function discardPlayer(expectedPublication) {
+async function discardPlayer(expectedPublication, keepPreview = false) {
   synchronized = false;
   const previous = player;
-  const previousPreview = preview;
+  const previousPreview = keepPreview ? undefined : preview;
   player = undefined;
-  preview = undefined;
+  if (!keepPreview) {
+    preview = undefined;
+    cancelNativeCue();
+  }
   publicationId = undefined;
   manifestLocation = undefined;
   clearDockTemplates();
@@ -1138,7 +1608,88 @@ async function discardPlayer(expectedPublication) {
     await previousPreview?.player.dispose().catch((error) => {
       if (expectedPublication === announcedPublicationId) showError(error);
     });
-    previewStage.replaceChildren();
+    if (!keepPreview) previewStage.replaceChildren();
+  }
+}
+
+function matchesSnapshot(snapshot) {
+  return (
+    snapshot.publicationId === announcedPublicationId &&
+    snapshot.manifestUrl === announcedManifestLocation &&
+    (snapshot.manifestRevision ?? 1) === announcedManifestRevision
+  );
+}
+
+/** Stage a full replacement beside the retained output, including its current-package replay. */
+async function stageProgramReplacement(snapshot) {
+  const host = element('div');
+  host.className = 'dock-staged-copy';
+  stage.append(host);
+  const abort = new AbortController();
+  mounting = abort;
+  let next;
+  let adopted = false;
+  try {
+    next = await mountOGrafGraphic({
+      container: host,
+      manifestUrl: snapshot.manifestUrl,
+      signal: abort.signal,
+    });
+    let nextData = dataFromSchemaDefaults(next.manifest.schema) ?? {};
+    let step;
+    let revision = (snapshot.manifestRevision ?? 1) - 1;
+    for (const entry of snapshot.commands) {
+      if (!matchesSnapshot(snapshot) || abort.signal.aborted) return false;
+      if (entry.revision <= revision) continue;
+      if (entry.revision !== revision + 1) throw new Error('The shared command history has a gap.');
+      const change = await runCommandOn(next, entry.command, { skipAnimation: true });
+      if ('currentStep' in change) step = change.currentStep;
+      if (change.data) nextData = { ...nextData, ...change.data };
+      revision = entry.revision;
+    }
+    if (revision < snapshot.revision) throw new Error('The shared session snapshot is incomplete.');
+    let feedSequence = 0;
+    for (const feed of snapshot.feeds ?? []) {
+      if (!matchesSnapshot(snapshot) || abort.signal.aborted) return false;
+      if (feed.target.kind === 'graphic') {
+        await next.update(feed.data, { skipAnimation: true });
+        nextData = { ...nextData, ...feed.data };
+      } else {
+        const slot = next.element.getPlayoutSnapshot?.()?.slots?.[feed.target.slotId];
+        if ((slot?.incoming ?? slot?.current)?.stateId === feed.target.stateId)
+          await next.action(
+            'transition.patch',
+            { slotId: feed.target.slotId, stateId: feed.target.stateId, data: feed.data },
+            { skipAnimation: true },
+          );
+      }
+      feedSequence = Math.max(feedSequence, feed.sequence);
+    }
+    await waitForGraphicImages(next, abort.signal);
+    if (!matchesSnapshot(snapshot) || abort.signal.aborted) return false;
+    const previous = player;
+    player = next;
+    publicationId = snapshot.publicationId;
+    manifestLocation = snapshot.manifestUrl;
+    manifestRevision = snapshot.manifestRevision ?? 1;
+    data = nextData;
+    currentStep = step;
+    appliedRevision = revision;
+    appliedFeedSequence = feedSequence;
+    serverRevision = snapshot.revision;
+    title.textContent = player.manifest.name || 'OGraf Live Preview';
+    host.className = 'dock-program-copy';
+    stage.replaceChildren(host);
+    adopted = true;
+    await previous?.dispose().catch(showError);
+    fitStage();
+    return true;
+  } finally {
+    if (mounting === abort) mounting = undefined;
+    if (!adopted) {
+      await next?.dispose().catch(() => undefined);
+      host.remove();
+    }
   }
 }
 
@@ -1146,17 +1697,34 @@ async function applySnapshot(snapshot) {
   const nextPublication = snapshot.publicationId;
   const nextVersion = snapshot.syncVersion ?? 0;
   if (nextPublication !== announcedPublicationId) return false;
+  if (!matchesSnapshot(snapshot)) return false;
   if (nextPublication === publicationId && nextVersion < syncVersion) return false;
   const wasIndependent = independentPreview();
   const nextSync = snapshot.syncViewers !== false;
   const nextIndependent = !snapshot.canControl && !nextSync;
   // A newer independent version after reconnect also crossed a Sync boundary.
   const restoreShared = wasIndependent && (!nextIndependent || nextVersion > syncVersion);
+  const nextInventory = readDockInventory(snapshot);
+  const sameCatalog = Boolean(nextInventory) && nextInventory.id === dockInventory?.id;
+  const preservePreview = sameCatalog && preview?.catalogId === nextInventory.id;
+  const retainProgram =
+    Boolean(player) &&
+    nextPublication !== null &&
+    (manifestLocation !== snapshot.manifestUrl ||
+      manifestRevision !== (snapshot.manifestRevision ?? 1));
   const remount =
-    publicationId !== nextPublication || (nextPublication !== null && !player) || restoreShared;
+    publicationId !== nextPublication ||
+    (nextPublication !== null && !player) ||
+    restoreShared ||
+    retainProgram;
   const rebuildControls =
     remount || canControl !== snapshot.canControl || wasIndependent !== nextIndependent;
   canControl = snapshot.canControl;
+  if (!sameCatalog) {
+    cancelNativeCue();
+    selectedTemplateId = nextInventory?.activeTemplateId;
+  }
+  dockInventory = nextInventory;
   syncViewers = nextSync;
   syncVersion = nextVersion;
   if (modeRequest?.version <= syncVersion) modeRequest = undefined;
@@ -1164,36 +1732,48 @@ async function applySnapshot(snapshot) {
     if (remount) {
       if (failedPublicationId === nextPublication || restoreShared) showError();
       failedPublicationId = undefined;
-      await discardPlayer(nextPublication);
-      if (nextPublication !== announcedPublicationId) return false;
-      if (nextPublication === null) {
-        publicationId = null;
-        return true;
-      }
-      const abort = new AbortController();
-      mounting = abort;
-      try {
-        const next = await mountOGrafGraphic({
-          container: stage,
-          manifestUrl: snapshot.manifestUrl,
-          signal: abort.signal,
-        });
-        if (nextPublication !== announcedPublicationId) {
-          await next.dispose().catch(() => undefined);
-          return false;
+      if (retainProgram) {
+        if (!(await stageProgramReplacement(snapshot))) return false;
+        if (!preservePreview) {
+          const previous = preview;
+          preview = undefined;
+          await disposePreview(previous);
+          previewStage.replaceChildren();
         }
-        player = next;
-        manifestLocation = snapshot.manifestUrl;
-        fitStage();
-      } catch (error) {
-        if (abort.signal.aborted) return false;
-        throw error;
-      } finally {
-        mounting = undefined;
+      } else {
+        await discardPlayer(nextPublication, preservePreview);
+        if (!matchesSnapshot(snapshot)) return false;
+        if (nextPublication === null) {
+          publicationId = null;
+          return true;
+        }
+        const abort = new AbortController();
+        mounting = abort;
+        try {
+          const next = await mountOGrafGraphic({
+            container: stage,
+            manifestUrl: snapshot.manifestUrl,
+            signal: abort.signal,
+          });
+          if (!matchesSnapshot(snapshot)) {
+            await next.dispose().catch(() => undefined);
+            return false;
+          }
+          player = next;
+          manifestLocation = snapshot.manifestUrl;
+          manifestRevision = snapshot.manifestRevision ?? 1;
+          fitStage();
+        } catch (error) {
+          if (abort.signal.aborted) return false;
+          throw error;
+        } finally {
+          mounting = undefined;
+        }
+        publicationId = nextPublication;
+        appliedRevision = (snapshot.manifestRevision ?? 1) - 1;
+        data = dataFromSchemaDefaults(player.manifest.schema) ?? {};
+        title.textContent = player.manifest.name || 'OGraf Live Preview';
       }
-      publicationId = nextPublication;
-      data = dataFromSchemaDefaults(player.manifest.schema) ?? {};
-      title.textContent = player.manifest.name || 'OGraf Live Preview';
     }
     if (nextPublication === null) return true;
     if (!nextIndependent || remount) {
@@ -1203,21 +1783,29 @@ async function applySnapshot(snapshot) {
         throw new Error('The shared session snapshot is incomplete.');
       for (const entry of snapshot.feeds ?? []) await applyFeed(entry, true);
     }
-    if (nextPublication !== announcedPublicationId) return false;
-    if (remount && dock && canControl) {
+    if (!matchesSnapshot(snapshot)) return false;
+    if (remount && dock && canControl && !preservePreview) {
       preview = await mountPreviewCopy(snapshot.manifestUrl);
+      if (preview && dockInventory) {
+        Object.assign(preview, {
+          catalogId: dockInventory.id,
+          templateId: dockInventory.activeTemplateId,
+          data: dataFromSchemaDefaults(preview.player.manifest.schema) ?? {},
+          prepared: false,
+        });
+      }
       fitStage();
-      if (nextPublication !== announcedPublicationId) return false;
+      if (!matchesSnapshot(snapshot)) return false;
     }
     if (rebuildControls) mountControls();
     refreshForms();
     refreshStatus();
     return true;
   } catch (error) {
-    if (nextPublication !== announcedPublicationId) return false;
+    if (!matchesSnapshot(snapshot)) return false;
     if (remount && nextPublication !== null) {
       failedPublicationId = nextPublication;
-      await discardPlayer(nextPublication);
+      if (!retainProgram) await discardPlayer(nextPublication);
     }
     throw error;
   }
@@ -1291,8 +1879,18 @@ function start() {
       showError('Could not read the shared session snapshot.');
       return;
     }
-    if (snapshot.publicationId !== announcedPublicationId) {
+    const baseline = snapshot.manifestRevision ?? 1;
+    if (snapshot.publicationId === announcedPublicationId && baseline < announcedManifestRevision)
+      return;
+    announcedDockCatalogId = snapshot.dockTemplates?.id;
+    if (
+      snapshot.publicationId !== announcedPublicationId ||
+      snapshot.manifestUrl !== announcedManifestLocation ||
+      baseline !== announcedManifestRevision
+    ) {
       announcedPublicationId = snapshot.publicationId;
+      announcedManifestLocation = snapshot.manifestUrl;
+      announcedManifestRevision = baseline;
       synchronized = false;
       sending?.abort.abort();
       sending = undefined;
@@ -1300,6 +1898,7 @@ function start() {
       retrying = undefined;
       failedPublicationId = undefined;
       mounting?.abort();
+      if (snapshot.dockTemplates?.id !== dockInventory?.id) cancelNativeCue();
       showError();
       refreshStatus();
     }
@@ -1310,6 +1909,8 @@ function start() {
       const entry = JSON.parse(event.data);
       if (
         independentPreview() ||
+        !activePreview() ||
+        entry.revision < announcedManifestRevision ||
         entry.publicationId !== publicationId ||
         entry.publicationId !== announcedPublicationId
       )

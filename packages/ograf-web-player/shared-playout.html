@@ -131,6 +131,7 @@
         border-left: 1px solid #2a2f38;
       }
       :root[data-dock] #layout[data-preview] #preview-stage {
+        position: relative;
         display: grid;
         place-content: center;
         overflow: hidden;
@@ -321,6 +322,20 @@
       }
       .dock-template-status [data-deck='program'] {
         color: #ff8f8f;
+      }
+      .dock-staged-copy {
+        position: absolute;
+        inset: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .dock-native-deck > legend {
+        overflow-wrap: anywhere;
+      }
+      #dock-program-take {
+        width: 100%;
+        border-color: #bc6767;
+        background: #603139;
       }
       @media (max-width: 600px) {
         :root[data-dock] #layout[data-templates] {

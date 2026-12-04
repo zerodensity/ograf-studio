@@ -596,8 +596,8 @@ set the source's width and height to the template's output size. The page shows 
 on a transparent background, so the layers below it in OBS stay visible.
 
 Take graphics in and out, and update their data, from the **Live** screen or the operator link. The
-output follows them and has no controls of its own. Opening another template in Studio replaces the
-graphic at the same link. Keep the Studio server running while the source is on air. Any browser
+output follows them and has no controls of its own. Publishing another document in Studio updates
+the graphic at the same link. Keep the Studio server running while the source is on air. Any browser
 source that accepts a URL works the same way, such as one in a vision mixer.
 
 To control the session from inside OBS, choose **Copy dock link**, open **Docks → Custom Browser
@@ -618,10 +618,11 @@ as changed; **Update data** then sends them to the Live session. In a template s
 the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
 receive live data from Data Connections.
 
-For a published template set with several states, open **Templates** on the left of the OBS dock.
-Cards are grouped by lane and show a still image and the state name. Select a card to cue that
-state in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to
-give the monitors more room. A card remains selectable by name when a thumbnail is unavailable.
+For a published template set with several templates, open **Templates** on the left of the OBS dock.
+A plain set lists its individual templates and preserves each one's Steps, data, animations, and media.
+A set with Transitions groups the cards by lane and displays its playable states. Select a card to cue
+it in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to give the
+monitors more room. A card remains selectable by name when a thumbnail is unavailable.
 
 ### Load an exported graphic in Nodos
 

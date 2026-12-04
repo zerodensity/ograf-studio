@@ -1,24 +1,32 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
 import { createProject } from '@ograf-editor/scene-model';
-import type { ProjectSetDocument } from './projectSet';
+import { createProjectSet, type ProjectSetDocument } from './projectSet';
 
 const mocks = vi.hoisted(() => ({
   compileSet: vi.fn(),
   compileSingle: vi.fn(),
   thumbnails: vi.fn(),
+  capture: vi.fn(),
   policy: vi.fn(),
 }));
 vi.mock('./coordinatedCompileTask', () => ({
   buildCoordinatedProjectSetArtifactsTask: mocks.compileSet,
 }));
 vi.mock('./ografCompatibility', () => ({ buildExportArtifacts: mocks.compileSingle }));
-vi.mock('./sharedPlayoutThumbnails', () => ({ withSharedPlayoutDockThumbnails: mocks.thumbnails }));
+vi.mock('./sharedPlayoutThumbnails', () => ({
+  withSharedPlayoutDockThumbnails: mocks.thumbnails,
+  capturePublishedTemplateThumbnail: mocks.capture,
+}));
 vi.mock('./pluginSettingsStore', () => ({
   assertStudioRendererPluginsAllowed: mocks.policy,
   useRendererPluginSettingsStore: { getState: () => ({ initialize: vi.fn(async () => {}) }) },
 }));
-import { buildSharedPlayoutPreview } from './sharedPlayoutPublish';
+import {
+  buildSharedPlayoutPreview,
+  plainSharedPlayoutSource,
+  publishSharedPlayout,
+} from './sharedPlayoutPublish';
 
 function artifacts(coordinated = true): ExportArtifacts {
   return {
@@ -50,15 +58,14 @@ function artifacts(coordinated = true): ExportArtifacts {
 beforeEach(() => {
   mocks.compileSet.mockReset().mockResolvedValue(artifacts());
   mocks.compileSingle.mockReset().mockReturnValue(artifacts(false));
-  mocks.thumbnails
-    .mockReset()
-    .mockImplementation(async (_set, input) => ({
-      ...input,
-      manifest: {
-        ...input.manifest,
-        v_ografDockThumbnails: { title: 'assets/dock-thumbnails/template-1.png' },
-      },
-    }));
+  mocks.capture.mockReset().mockResolvedValue(undefined);
+  mocks.thumbnails.mockReset().mockImplementation(async (_set, input) => ({
+    ...input,
+    manifest: {
+      ...input.manifest,
+      v_ografDockThumbnails: { title: 'assets/dock-thumbnails/template-1.png' },
+    },
+  }));
   mocks.policy.mockReset();
 });
 
@@ -108,5 +115,58 @@ describe('Live publication thumbnail integration', () => {
     expect(result).toBe(mocks.compileSingle.mock.results[0]!.value);
     expect(mocks.compileSet).not.toHaveBeenCalled();
     expect(mocks.thumbnails).not.toHaveBeenCalled();
+  });
+
+  it('publishes distinct native packages for a plain set without creating transitions', async () => {
+    const first = createProject({ name: 'Headline' });
+    const second = createProject({ name: 'Ticker' });
+    second.compositions[0]!.frameRate = 50;
+    const set = createProjectSet('News', first);
+    const firstId = set.templates[0]!.id;
+    set.templates.push({
+      ...set.templates[0]!,
+      id: 'ticker',
+      name: 'Ticker',
+      project: second,
+      inheritSettings: false,
+    });
+    mocks.compileSingle.mockImplementation((project, composition) => ({
+      ...artifacts(false),
+      manifest: { ...artifacts(false).manifest, name: project.name },
+      mainJs: `standalone ${composition.frameRate}`,
+    }));
+    const signal = new AbortController().signal;
+    const result = await buildSharedPlayoutPreview(plainSharedPlayoutSource(set, firstId), signal);
+    expect(mocks.compileSet).not.toHaveBeenCalled();
+    expect(mocks.capture).toHaveBeenCalledTimes(2);
+    expect(set.transitionLogic).toBeUndefined();
+    expect(result.plainSet).toMatchObject({
+      activeTemplateId: firstId,
+      templates: [
+        { id: firstId, name: 'Headline', mainJs: `standalone ${first.compositions[0]!.frameRate}` },
+        { id: 'ticker', name: 'Ticker', mainJs: 'standalone 50' },
+      ],
+    });
+    const fetch = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            publicationId: 'example-publication',
+            viewerUrl: 'http://127.0.0.1/preview/',
+            outputUrl: 'http://127.0.0.1/output/',
+            operatorUrl: 'http://127.0.0.1/control/example/',
+            dockUrl: 'http://127.0.0.1/control/example/?dock=1',
+          }),
+        ),
+    );
+    vi.stubGlobal('fetch', fetch);
+    vi.stubGlobal('window', { location: { href: 'http://127.0.0.1/' } });
+    try {
+      await publishSharedPlayout(result, signal);
+      const [, request] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+      expect(JSON.parse(String(request.body))).toEqual({ plainSet: result.plainSet });
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

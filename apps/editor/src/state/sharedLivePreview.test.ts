@@ -75,6 +75,52 @@ describe('shared native preview', () => {
     vi.unstubAllGlobals();
   });
 
+  it('reloads the standalone renderer when Program changes within the same catalog', async () => {
+    const first = renderer();
+    const second = renderer();
+    mountGraphic.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    source.emit('snapshot', {
+      ...snapshot('plain-set'),
+      manifestRevision: 1,
+      dockTemplates: { activeTemplateId: 'headline' },
+    });
+    await vi.waitFor(() =>
+      expect(onState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ready: true, activeTemplateId: 'headline', manifestRevision: 1 }),
+      ),
+    );
+    let receipt!: (value: { ok: boolean; json(): unknown }) => void;
+    fetchStub.mockReturnValueOnce(
+      new Promise((resolve) => {
+        receipt = resolve;
+      }),
+    );
+    const oldCommands = Promise.allSettled([
+      controller.send({ kind: 'play', delta: 1 }),
+      controller.send({ kind: 'stop' }),
+    ]);
+    await vi.waitFor(() => expect(fetchStub).toHaveBeenCalledTimes(1));
+
+    source.emit('snapshot', {
+      ...snapshot('plain-set'),
+      manifestUrl: '/api/shared-playout/packages/ticker/graphic.ograf.json',
+      manifestRevision: 5,
+      revision: 5,
+      commands: [{ ...seed, revision: 5 }],
+      dockTemplates: { activeTemplateId: 'ticker' },
+    });
+    await vi.waitFor(() =>
+      expect(onState).toHaveBeenLastCalledWith(
+        expect.objectContaining({ ready: true, activeTemplateId: 'ticker', manifestRevision: 5 }),
+      ),
+    );
+    receipt({ ok: true, json: () => ({ revision: 2 }) });
+    expect((await oldCommands).map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(fetchStub).toHaveBeenCalledTimes(1);
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(second.play).toHaveBeenCalledOnce();
+  });
+
   it('waits for the accepted native command and applies its journal entry only once', async () => {
     const player = renderer();
     const result = { statusCode: 200, currentStep: 4 };

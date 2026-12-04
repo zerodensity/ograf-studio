@@ -7,6 +7,7 @@ vi.mock('./ograf-player.js', () => ({
 }));
 
 class TestNode {
+  id = '';
   textContent = '';
   hidden = true;
   className = '';
@@ -20,6 +21,7 @@ class TestNode {
   offsetHeight = 200;
   dataset: Record<string, string> = {};
   children: unknown[] = [];
+  parent: TestNode | undefined;
   classList = { add: vi.fn(), remove: vi.fn() };
   private properties = new Map<string, string>();
   private attributes = new Map<string, string>();
@@ -38,6 +40,9 @@ class TestNode {
   addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
     this.listeners.set(type, listener);
   }
+  removeEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
+    if (this.listeners.get(type) === listener) this.listeners.delete(type);
+  }
   emit(type: string, event: Record<string, unknown> = {}) {
     this.listeners.get(type)?.({ preventDefault: vi.fn(), ...event });
   }
@@ -45,7 +50,18 @@ class TestNode {
     this.emit('click');
   }
   append(...children: TestNode[]) {
+    for (const child of children) child.parent = this;
     this.children.push(...children);
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = undefined;
+  }
+  checkValidity() {
+    return true;
+  }
+  reportValidity() {
+    return true;
   }
   add(option: TestNode) {
     if (!this.children.length) this.value = option.value;
@@ -88,7 +104,9 @@ class TestNode {
     };
   }
   replaceChildren(...children: TestNode[]) {
-    this.children = children;
+    for (const child of this.children) if (child instanceof TestNode) child.parent = undefined;
+    this.children = [];
+    this.append(...children);
   }
 }
 
@@ -204,12 +222,75 @@ function coordinatedPlayer() {
   return { copy, slots };
 }
 
+function nativePlayer(id: string, stepCount = 3) {
+  return {
+    ...testPlayer(),
+    manifest: {
+      name: `${id} native template`,
+      stepCount,
+      schema: { properties: { [`${id}Text`]: { type: 'string', default: `${id} default` } } },
+      customActions: [
+        { id: `${id}-only`, name: `${id} native action`, schema: { properties: {} } },
+      ],
+    },
+    play: vi.fn(async () => ({ currentStep: 0 })),
+    stop: vi.fn(async () => ({})),
+    update: vi.fn(async () => ({})),
+    action: vi.fn(async () => ({})),
+    renderCharacteristics: { resolution: { width: 1920, height: 1080 } },
+  };
+}
+
+function undecodableNativePlayer(id: string) {
+  const image = Object.assign(new TestNode('img'), {
+    complete: true,
+    naturalWidth: 0,
+    naturalHeight: 0,
+    decode: vi.fn(async () => {
+      throw new Error('Invalid image bytes');
+    }),
+  });
+  image.src = 'http://127.0.0.1:4321/control/operator/image.png';
+  const shadow = new TestNode();
+  shadow.append(image);
+  return Object.assign(nativePlayer(id), {
+    element: Object.assign(new TestNode(), { shadowRoot: shadow }),
+  });
+}
+
+function nativeSnapshot(active = 'red', revision = 1, catalogId = 'plain-set') {
+  return {
+    ...snapshot('native-set', [{ revision, command: { kind: 'play', delta: 1 } }], true),
+    revision,
+    manifestRevision: revision,
+    manifestUrl: `/package/${active}.ograf.json`,
+    dockTemplates: {
+      id: catalogId,
+      activeTemplateId: active,
+      templates: ['red', 'blue'].map((id) => ({
+        id,
+        name: `${id} full native template name`,
+        manifestUrl: `/control/operator/candidates/${id}/${id}.ograf.json`,
+        thumbnailUrl: `/control/operator/candidates/${id}/thumbnail.png`,
+      })),
+    },
+  };
+}
+
 describe('shared playout startup recovery', () => {
   let nodes: Map<string, TestNode>;
   let dom: TestNode;
   let source: TestEventSource;
   let fetchState: ReturnType<typeof vi.fn>;
   const node = (selector: string) => nodes.get(selector)!;
+  const nativeDeck = (kind: string) =>
+    node('#operator-fields')
+      .querySelectorAll('fieldset')
+      .find((item) => item.className === 'dock-native-deck' && item.dataset.deck === kind)!;
+  const nativeTake = () =>
+    node('#operator-fields')
+      .querySelectorAll('button')
+      .find((item) => item.id === 'dock-program-take')!;
 
   beforeEach(() => {
     vi.resetModules();
@@ -720,6 +801,213 @@ describe('shared playout startup recovery', () => {
     expect(image.hidden).toBe(true);
     expect(cards[1]!.querySelectorAll('span')[0]!.textContent).toBe('Breaking news');
     expect(cards[1]!.disabled).toBe(false);
+  });
+
+  it('rehearses a standalone candidate and keeps native data, actions and Take targeted to its deck', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const initialPreview = nativePlayer('red');
+    const blue = nativePlayer('blue', 5);
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(initialPreview)
+      .mockResolvedValueOnce(blue);
+    fetchState.mockResolvedValue({
+      ok: true,
+      json: () => ({ publicationId: 'native-set', revision: 2 }),
+    });
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(node('#dock-template-list').querySelectorAll('button')).toHaveLength(2);
+    expect(nativeTake().disabled).toBe(true);
+    expect(initialPreview.play).not.toHaveBeenCalled();
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    expect(blue.play).toHaveBeenCalledExactlyOnceWith({ delta: 1 });
+    expect(red.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(initialPreview.dispose).toHaveBeenCalledOnce();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#preview-state').textContent).toBe('Step 1 of 5');
+    expect(node('#program-state').textContent).toBe('Step 1 of 3');
+    const previewFields = nativeDeck('preview').querySelectorAll('input');
+    const programFields = nativeDeck('program').querySelectorAll('input');
+    expect(previewFields[0]!.value).toBe('blue default');
+    expect(programFields[0]!.value).toBe('red default');
+    expect(nativeDeck('preview').querySelectorAll('select')[0]!.value).toBe('blue-only');
+    expect(nativeDeck('program').querySelectorAll('select')[0]!.value).toBe('red-only');
+    previewFields[0]!.value = 'Blue edited for Take';
+    previewFields[0]!.emit('input');
+    nativeTake().click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(blue.update).toHaveBeenCalledWith({ blueText: 'Blue edited for Take' });
+    expect(fetchState.mock.calls[0]![0]).toBe('./take-template');
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body)).toEqual({
+      publicationId: 'native-set',
+      expectedRevision: 1,
+      templateId: 'blue',
+      data: { blueText: 'Blue edited for Take' },
+    });
+    expect(red.update).not.toHaveBeenCalled();
+    expect(red.stop).not.toHaveBeenCalled();
+    expect(nativeTake().disabled).toBe(true);
+  });
+
+  it('retains local Preview while a stable publication switches Program at a new manifest revision', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const bluePreview = nativePlayer('blue');
+    const blueProgram = nativePlayer('blue');
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(bluePreview);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    const load = Promise.withResolvers<ReturnType<typeof nativePlayer>>();
+    mountGraphic.mockReturnValueOnce(load.promise);
+    source.emit('snapshot', nativeSnapshot('blue', 7));
+    await vi.waitFor(() => expect(mountGraphic).toHaveBeenCalledTimes(4));
+    expect(red.dispose).not.toHaveBeenCalled();
+    expect(bluePreview.dispose).not.toHaveBeenCalled();
+    expect(node('#stage').children).toHaveLength(1); // hidden replacement sits beside the old runtime
+    load.resolve(blueProgram);
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('7'));
+    expect(red.dispose).toHaveBeenCalledOnce();
+    expect(blueProgram.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(bluePreview.dispose).not.toHaveBeenCalled();
+    expect(bluePreview.play).toHaveBeenCalledTimes(1);
+    expect(mountGraphic).toHaveBeenCalledTimes(4);
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[1]!.dataset.preview).toBe('true');
+    expect(cards[1]!.dataset.program).toBe('true');
+    source.emit('command', { publicationId: 'native-set', revision: 8, command: { kind: 'stop' } });
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('8'));
+    expect(blueProgram.stop).toHaveBeenCalledOnce();
+    expect(bluePreview.stop).not.toHaveBeenCalled();
+    expect(cards[1]!.dataset.preview).toBe('true');
+    expect(cards[1]!.dataset.program).toBe('false');
+  });
+
+  it('keeps authoritative Program and the last Preview after a candidate decode failure', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const previous = nativePlayer('red');
+    const broken = undecodableNativePlayer('blue');
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce(broken);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(node('#error').textContent).toContain('could not be decoded'));
+    expect(red.dispose).not.toHaveBeenCalled();
+    expect(red.stop).not.toHaveBeenCalled();
+    expect(previous.dispose).not.toHaveBeenCalled();
+    expect(broken.dispose).toHaveBeenCalledOnce();
+    expect(broken.play).not.toHaveBeenCalled();
+    expect(nativeTake().disabled).toBe(true);
+    nativeTake().click();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#layout').dataset.revision).toBe('1');
+  });
+
+  it('refuses Take before a failed prepared-data update can replace Program', async () => {
+    dom.documentElement.dataset.dock = '';
+    const blue = nativePlayer('blue');
+    blue.update.mockRejectedValueOnce(new Error('Replacement image could not be decoded'));
+    mountGraphic
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(blue);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    const input = nativeDeck('preview').querySelectorAll('input')[0]!;
+    input.value = 'Broken image source';
+    input.emit('input');
+    nativeTake().click();
+    await vi.waitFor(() =>
+      expect(node('#error').textContent).toContain('Replacement image could not be decoded'),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#layout').dataset.revision).toBe('1');
+  });
+
+  it('ignores stale rapid candidate loads and only prepares the latest selected template', async () => {
+    dom.documentElement.dataset.dock = '';
+    const stale = nativePlayer('blue');
+    const latest = nativePlayer('red');
+    const firstLoad = Promise.withResolvers<ReturnType<typeof nativePlayer>>();
+    mountGraphic
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockResolvedValueOnce(latest);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    cards[0]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    firstLoad.resolve(stale);
+    await vi.waitFor(() => expect(stale.dispose).toHaveBeenCalledOnce());
+    expect(stale.play).not.toHaveBeenCalled();
+    expect(latest.play).toHaveBeenCalledOnce();
+    expect(nativeDeck('preview').querySelectorAll('input')[0]!.value).toBe('red default');
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each(['viewer', 'output'])(
+    'stages same-URL retakes by manifest revision in the %s without a dock catalog',
+    async (role) => {
+      if (role === 'output') dom.documentElement.dataset.output = '';
+      const first = nativePlayer('red');
+      const replacement = nativePlayer('red');
+      mountGraphic.mockResolvedValueOnce(first).mockResolvedValueOnce(replacement);
+      await import('./shared-playout.js');
+      const initial = { ...nativeSnapshot(), canControl: false, dockTemplates: undefined };
+      source.emit('snapshot', initial);
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      source.emit('snapshot', {
+        ...initial,
+        ...nativeSnapshot('red', 9),
+        canControl: false,
+        dockTemplates: undefined,
+      });
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('9'));
+      expect(first.dispose).toHaveBeenCalledOnce();
+      expect(replacement.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+      expect(node('#dock-template-list').children).toEqual([]);
+      expect(node('#controls').hidden).toBe(true);
+      expect(fetchState).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retains the old Program visual if the authoritative replacement image fails to decode', async () => {
+    const first = nativePlayer('red');
+    const broken = undecodableNativePlayer('blue');
+    mountGraphic.mockResolvedValueOnce(first).mockResolvedValueOnce(broken);
+    await import('./shared-playout.js');
+    source.emit('snapshot', { ...nativeSnapshot(), canControl: false, dockTemplates: undefined });
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    source.emit('snapshot', {
+      ...nativeSnapshot('blue', 4),
+      canControl: false,
+      dockTemplates: undefined,
+    });
+    await vi.waitFor(() => expect(node('#error').textContent).toContain('could not be decoded'));
+    expect(first.dispose).not.toHaveBeenCalled();
+    expect(first.stop).not.toHaveBeenCalled();
+    expect(node('#retry-preview').hidden).toBe(false);
   });
 
   it('blocks duplicate preview clicks and retires old cards as soon as a publication changes', async () => {

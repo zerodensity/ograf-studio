@@ -65,6 +65,16 @@ async function pngBase64(blob: Blob, signal: AbortSignal): Promise<string> {
   return btoa(binary);
 }
 
+export async function capturePublishedTemplateThumbnail(
+  set: ProjectSetDocument,
+  templateId: string,
+  signal: AbortSignal,
+): Promise<string | undefined> {
+  signal.throwIfAborted();
+  const blob = await capture(set, templateId, signal);
+  return blob ? pngBase64(blob, signal) : undefined;
+}
+
 /** Add static previews to this exact compiled publication without changing its runtime or source. */
 export async function withSharedPlayoutDockThumbnails(
   set: ProjectSetDocument,
