@@ -615,10 +615,13 @@ export function SingleTemplatePreviewExportPanel() {
     () => compileDescriptor(resolveStudioRendererComposition(composition, installedPlugins)),
     [composition, installedPlugins],
   );
+  const sharedStepCount = sharedLive.manifest?.stepCount;
   const previewStepCount = behaviorActive
     ? 1
     : sharedLiveEnabled
-      ? (sharedLive.manifest?.stepCount ?? programDescriptor?.stepCount ?? descriptor.stepCount)
+      ? typeof sharedStepCount === 'number' && Number.isFinite(sharedStepCount)
+        ? sharedStepCount
+        : (programDescriptor?.stepCount ?? descriptor.stepCount)
       : descriptor.stepCount;
   const previewCustomActions = programDescriptor?.customActions ?? descriptor.customActions;
   const previewDescriptorRef = useRef({
