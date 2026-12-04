@@ -11,6 +11,11 @@ import { inheritTickerPlayback, tickerReadinessScope } from './tickerRendering';
 import { LoopPlaybackController } from './loopPlayback';
 import { RealtimeImageSequenceClock } from './imageSequencePlayback';
 import { compositionHasBackdropBlur, setCompositionBackdropRoot } from './backdropEffectRendering';
+import {
+  imageNeedsAnonymousRequest,
+  prepareDecodedImage,
+  waitForDecodedImage,
+} from './decodedImage';
 import { waitForLayerEffectsReady } from './effectCompositing';
 import { expandRuntimeCollections, isRuntimeCollectionLayerActive } from './runtimeCollections';
 import { associateRuntimeImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
@@ -120,35 +125,10 @@ interface MountedClock {
 }
 const mountedClocks = new WeakMap<TransitionLogicMount, Map<string, MountedClock>>();
 
-async function waitForImage(image: HTMLImageElement, signal: AbortSignal): Promise<void> {
-  if (!image.complete)
-    await new Promise<void>((resolve, reject) => {
-      const cleanup = () => {
-        image.removeEventListener('load', loaded);
-        image.removeEventListener('error', failed);
-        signal.removeEventListener('abort', failed);
-      };
-      const loaded = () => {
-        cleanup();
-        resolve();
-      };
-      const failed = () => {
-        cleanup();
-        reject(new Error('An image failed to load or was disposed.'));
-      };
-      image.addEventListener('load', loaded, { once: true });
-      image.addEventListener('error', failed, { once: true });
-      signal.addEventListener('abort', failed, { once: true });
-      if (signal.aborted) failed();
-    });
-  if (!image.naturalWidth) throw new Error('An image failed to decode.');
-  await image.decode?.();
-}
-
 async function waitForImages(root: ParentNode, signal: AbortSignal): Promise<void> {
   await Promise.all(
     [...root.querySelectorAll('img')].map(async (image) => {
-      if (image.getAttribute('src')) await waitForImage(image, signal);
+      if (image.getAttribute('src')) await waitForDecodedImage(image, signal);
     }),
   );
 }
@@ -1402,10 +1382,14 @@ export function mountTransitionLogicComposition(options: {
         const key = stagedImageKey(layer.id, after.src);
         let staged = stagedImages.get(key);
         if (!staged) {
-          const image = host.ownerDocument.createElement('img');
-          image.src = after.src;
-          const entry = { src: after.src, image, loaded: false, ready: Promise.resolve() };
-          entry.ready = waitForImage(image, abort.signal).then(
+          const pending = prepareDecodedImage(
+            host.ownerDocument,
+            after.src,
+            abort.signal,
+            imageNeedsAnonymousRequest(layer, after, descriptor.layers) ? 'anonymous' : undefined,
+          );
+          const entry = { ...pending, loaded: false };
+          entry.ready = pending.ready.then(
             () => {
               entry.loaded = true;
             },

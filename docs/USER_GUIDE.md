@@ -2022,6 +2022,12 @@ creates a data field named after the layer, starting with its current text or im
 so the graphic doesn't change until playout sends a value. Turning it off removes the binding and
 the field, unless another layer or rule still uses it.
 
+In **Playout Controls** and an exported HTML preview, use **Choose image…** beside an image field to
+pick a local file, or paste an image URL. A picked file is decoded before it is submitted. The
+current image stays on air while the replacement loads and stays visible if the replacement fails.
+A template-set lane uses its existing Take or Update controls for staged edits. A server-backed
+playout session applies its command size limit to the selected file.
+
 The **Data** pane has tabs: **Fields** (with Test Data), **Lists** (repeating lists), **Actions**
 (custom actions), **Connections**, and **Schema** (what playout sees). Counts show what each holds.
 

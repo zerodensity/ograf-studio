@@ -57,6 +57,7 @@ import {
 } from '../state/previewSlotDataStore';
 import { resolvePreviewDataRecord, resolveStatePresetPreviewData } from '../state/previewData';
 import { PreviewDataFields } from './PreviewDataFields';
+import { MAX_PLAYOUT_DATA_BYTES } from '@ograf-editor/agent-tools/playout';
 
 type SlotFieldChange = (stateId: string, field: string, value: FieldValue) => void;
 
@@ -70,6 +71,7 @@ function SlotDataFields({
   disabled,
   action,
   onChange,
+  imageScopeKey,
 }: {
   source: ProjectSetDocument;
   definition: TransitionLogicDefinition;
@@ -80,6 +82,7 @@ function SlotDataFields({
   disabled: boolean;
   action: (operation: () => void | Promise<void>) => void;
   onChange?: SlotFieldChange;
+  imageScopeKey?: string;
 }) {
   // This component is keyed by the selected state. Switching reveals the new form,
   // while ordinary runtime snapshots keep its disclosure and focused controls intact.
@@ -151,6 +154,9 @@ function SlotDataFields({
         }
       >
         <PreviewDataFields
+          scopeKey={JSON.stringify([imageScopeKey, key])}
+          disabled={disabled}
+          maxDataBytes={shared ? MAX_PLAYOUT_DATA_BYTES : undefined}
           fields={form.fields}
           values={form.values}
           changeHint={
@@ -188,6 +194,7 @@ export function SlotControls({
   onCustomAction,
   action,
   onFieldChange,
+  imageScopeKey,
 }: {
   selectionKey: string;
   source: ProjectSetDocument | null;
@@ -205,6 +212,7 @@ export function SlotControls({
   onCustomAction: (actionId: string) => void;
   action: (operation: () => void | Promise<void>) => void;
   onFieldChange?: SlotFieldChange;
+  imageScopeKey?: string;
 }) {
   const choice = usePreviewSlotSelectionStore((state) => state.choices[selectionKey]);
   const onScreen = status?.incoming ?? status?.current;
@@ -312,6 +320,7 @@ export function SlotControls({
           disabled={fieldsDisabled}
           action={action}
           onChange={onFieldChange}
+          imageScopeKey={imageScopeKey}
         />
       )}
       {status?.error && <PreviewError message={status.error} />}
@@ -552,6 +561,7 @@ function SharedTransitionLogicControls({
             onCustomAction={(actionId) => run('template.action', { slotId: slot.id, actionId })}
             action={action}
             onFieldChange={edit}
+            imageScopeKey={session.imageScopeKey}
           />
         );
       })}
@@ -711,6 +721,7 @@ function LocalTransitionLogicControls({
             status={sessionHere ? behavior.snapshot?.slots[slot.id] : undefined}
             activeTemplateId={activeTemplateId}
             requestedStateId={sessionHere ? behavior.stateId : null}
+            imageScopeKey={behavior.requestId ?? ''}
             disabled={disabled}
             fieldsDisabled={fieldsDisabled}
             onTake={(stateId) => take(slot.id, stateId)}

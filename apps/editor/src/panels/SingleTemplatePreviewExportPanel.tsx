@@ -81,6 +81,7 @@ import {
 import { measureAgentText } from '../state/agentCapture';
 import { Panel } from './Panel';
 import { PreviewDataFields } from './PreviewDataFields';
+import { MAX_PLAYOUT_DATA_BYTES } from '@ograf-editor/agent-tools/playout';
 import { PreviewPlayoutControls } from './PreviewPlayoutControls';
 import { SyncViewersControl } from './SyncViewersControl';
 import { FrameCueLog, type FrameCueLogEntry } from './FrameCueLog';
@@ -1541,10 +1542,13 @@ export function SingleTemplatePreviewExportPanel() {
     data: previewData,
     fields: previewFields,
     values: dataForm,
+    imageDataLimit: sharedLiveEnabled ? MAX_PLAYOUT_DATA_BYTES : undefined,
+    imageScopeKey: JSON.stringify([dataSessionKey, livePublicationId, syncEditorPreview]),
     customActions: syncEditorPreview ? [] : descriptor.customActions,
     sharedTransition:
       sharedSet && livePublicationId
         ? {
+            imageScopeKey: JSON.stringify([dataSessionKey, livePublicationId]),
             source: sharedSet,
             snapshot: sharedLive.snapshot,
             manifest: sharedLive.manifest,
@@ -2086,6 +2090,13 @@ export function SingleTemplatePreviewExportPanel() {
 
                 {previewFields.length > 0 && (
                   <PreviewDataFields
+                    scopeKey={JSON.stringify([
+                      dataSessionKey,
+                      livePublicationId,
+                      syncEditorPreview,
+                    ])}
+                    disabled={!canControlPreview}
+                    maxDataBytes={sharedLiveEnabled ? MAX_PLAYOUT_DATA_BYTES : undefined}
                     fields={previewFields}
                     values={dataForm}
                     onChange={updateDataField}

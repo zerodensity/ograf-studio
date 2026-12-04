@@ -104,6 +104,7 @@ import {
 } from './runtimeCollections';
 import { associateRuntimeImageNames } from './runtimeImageNames';
 import { registerDocumentFonts } from './documentFonts';
+import { imageNeedsAnonymousRequest, prepareDecodedImage, type DecodedImage } from './decodedImage';
 import {
   bindRuntimePointerPosition,
   runtimePointerInComposition,
@@ -470,6 +471,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #runningUpdate: Promise<ReturnPayload | undefined> | null = null;
   /** The data of that update until it has gone on air. */
   #unappliedUpdateData: Record<string, unknown> | null = null;
+  /** Only decoded images may accompany data which a replaced fade can settle immediately. */
+  #unappliedUpdateImages: Map<string, DecodedImage> | undefined;
+  #preparingUpdateData: Record<string, unknown> | null = null;
+  #imageUpdateEpoch = 0;
+  #imagePreparations = new Set<AbortController>();
+  #imageContentAdoption: ReadonlyMap<string, DecodedImage> | undefined;
   #updateGeneration = 0;
 
   private get descriptor(): CompiledGraphicDescriptor {
@@ -738,6 +745,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   disconnectedCallback(): void {
     queueMicrotask(() => {
       if (this.isConnected) return;
+      this.#cancelImagePreparations();
       this.#keyboardOnAir = false;
       this.#loaded = false;
       this.#sharedInput.set(null);
@@ -2080,6 +2088,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           renderElementContent(el, element, 0, {
             ...compiledLayerContentOptions(this.activeDescriptor, layer),
             timestampMs: this.#contentElapsedMs,
+            ...(this.#imageContentAdoption?.get(layer.id)
+              ? { stagedImage: this.#imageContentAdoption.get(layer.id) }
+              : {}),
           });
           setLottieDeterministicRendering(el, this.#renderType === 'non-realtime');
         }
@@ -2474,6 +2485,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async load(params: LoadParams): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     return this.#serializeOperation(() => this.#loadUnlocked(params));
   }
 
@@ -2553,6 +2565,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async dispose(): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     return this.#serializeOperation(() => this.#disposeUnlocked());
   }
 
@@ -2591,12 +2604,83 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async updateAction(params: UpdateActionParams): Promise<ReturnPayload | undefined> {
+    const imageEpoch = this.#imageUpdateEpoch;
     if ((this.descriptor.updateInterruption ?? 'queue') === 'replace') {
-      return this.#replaceRunningUpdate(params);
+      return this.#replaceRunningUpdate(params, imageEpoch);
     }
     return this.#serializeUpdate(() =>
-      this.#updateActionUnlocked(params, ++this.#updateGeneration),
+      this.#updateActionUnlocked(params, ++this.#updateGeneration, imageEpoch),
     );
+  }
+
+  /** Out/Load/Dispose cannot wait behind a network image request they supersede. */
+  #cancelImagePreparations(): void {
+    this.#imageUpdateEpoch++;
+    for (const pending of this.#imagePreparations) pending.abort();
+    this.#imagePreparations.clear();
+    this.#preparingUpdateData = null;
+  }
+
+  #commitPreparedData(data: unknown, images?: ReadonlyMap<string, DecodedImage>): void {
+    const previous = this.#imageContentAdoption;
+    this.#imageContentAdoption = images;
+    try {
+      this.#applyData(data);
+    } finally {
+      this.#imageContentAdoption = previous;
+    }
+  }
+
+  /** Direct image bindings prepare as one batch without firing Rules or replacing on-air DOM. */
+  async #prepareUpdatedImages(
+    data: unknown,
+    imageEpoch: number,
+    generation: number,
+  ): Promise<Map<string, DecodedImage>> {
+    const next = {
+      ...this.#lastData,
+      ...(data && typeof data === 'object' ? (data as Record<string, unknown>) : {}),
+    };
+    const changed = changedDataKeys(data, this.#lastData);
+    const images = this.activeDescriptor.layers.flatMap((layer) => {
+      if (
+        !(layer.bindings ?? (layer.binding ? [layer.binding] : [])).some(
+          (binding) => binding.targetProperty === 'src' && changed.has(binding.dataKey),
+        )
+      )
+        return [];
+      const before = this.#resolveLayerElement(layer);
+      const after = this.#resolveLayerElement(layer, next);
+      return after.type === 'image' &&
+        after.src &&
+        (before.type !== 'image' || before.src !== after.src)
+        ? [{ layer, after, src: after.src }]
+        : [];
+    });
+    if (!images.length) return new Map();
+    if (imageEpoch !== this.#imageUpdateEpoch || generation !== this.#updateGeneration)
+      throw new Error('Image preparation was superseded.');
+    const pending = new AbortController();
+    this.#imagePreparations.add(pending);
+    try {
+      const staged = images.map(({ layer, after, src }) => {
+        const needsAlpha = imageNeedsAnonymousRequest(layer, after, this.activeDescriptor.layers);
+        return {
+          id: layer.id,
+          ...prepareDecodedImage(
+            this.ownerDocument,
+            src,
+            pending.signal,
+            needsAlpha ? 'anonymous' : undefined,
+          ),
+        };
+      });
+      await Promise.all(staged.map((entry) => entry.ready));
+      return new Map(staged.map((entry) => [entry.id, entry]));
+    } finally {
+      pending.abort();
+      this.#imagePreparations.delete(pending);
+    }
   }
 
   /**
@@ -2604,9 +2688,13 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
    * a real change ends that fade with its data on air before starting the next one. Discarding the
    * older data instead would hold every value back while updates arrive faster than the fade.
    */
-  async #replaceRunningUpdate(params: UpdateActionParams): Promise<ReturnPayload | undefined> {
+  async #replaceRunningUpdate(
+    params: UpdateActionParams,
+    imageEpoch: number,
+  ): Promise<ReturnPayload | undefined> {
     try {
-      const target = { ...this.#lastData, ...this.#unappliedUpdateData };
+      const preparing = this.#preparingUpdateData;
+      const target = { ...this.#lastData, ...this.#unappliedUpdateData, ...preparing };
       const data = this.resolveExternalData(params.data, target);
       if (data && typeof data === 'object') {
         this.#validateShaderData({ ...target, ...(data as Record<string, unknown>) });
@@ -2619,10 +2707,21 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         return this.#runningUpdate;
       }
       const generation = ++this.#updateGeneration;
+      for (const pending of this.#imagePreparations) pending.abort();
       this.#settleRunningUpdate();
-      this.#unappliedUpdateData = data && typeof data === 'object' ? (data as typeof target) : null;
-      const update = this.#updateActionUnlocked({ ...params, data }, generation).finally(() => {
+      const requested =
+        data && typeof data === 'object'
+          ? { ...preparing, ...(data as Record<string, unknown>) }
+          : data;
+      this.#preparingUpdateData =
+        requested && typeof requested === 'object' ? (requested as Record<string, unknown>) : null;
+      const update = this.#updateActionUnlocked(
+        { ...params, data: requested },
+        generation,
+        imageEpoch,
+      ).finally(() => {
         if (this.#runningUpdate === update) this.#runningUpdate = null;
+        if (generation === this.#updateGeneration) this.#preparingUpdateData = null;
       });
       this.#runningUpdate = update;
       return update;
@@ -2635,10 +2734,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #settleRunningUpdate(): void {
     this.#cancelUpdateAnimations();
     const data = this.#unappliedUpdateData;
+    const images = this.#unappliedUpdateImages;
     this.#unappliedUpdateData = null;
+    this.#unappliedUpdateImages = undefined;
     if (!data) return;
     const changedKeys = changedDataKeys(data, this.#lastData);
-    this.#applyData(data);
+    this.#commitPreparedData(data, images);
     this.#settleUpdatedText(changedKeys);
     this.#startChartAnimations(true, changedKeys);
   }
@@ -2648,13 +2749,18 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     this.#updateGeneration++;
     this.#runningUpdate = null;
     this.#unappliedUpdateData = null;
+    this.#unappliedUpdateImages = undefined;
+    this.#preparingUpdateData = null;
+    for (const pending of this.#imagePreparations) pending.abort();
     this.#cancelUpdateAnimations();
   }
 
   async #updateActionUnlocked(
     params: UpdateActionParams,
     generation = this.#updateGeneration,
+    imageEpoch = this.#imageUpdateEpoch,
   ): Promise<ReturnPayload | undefined> {
+    let images: Map<string, DecodedImage> | undefined;
     try {
       await this.#awaitContentReady();
       if (generation !== this.#updateGeneration) return { statusCode: 200 };
@@ -2664,6 +2770,20 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           ...this.#lastData,
           ...(params.data as Record<string, unknown>),
         });
+      }
+      images = await this.#prepareUpdatedImages(params.data, imageEpoch, generation);
+      if (
+        generation !== this.#updateGeneration ||
+        (images.size && imageEpoch !== this.#imageUpdateEpoch)
+      )
+        return { statusCode: 200 };
+      this.#preparingUpdateData = null;
+      if ((this.descriptor.updateInterruption ?? 'queue') === 'replace') {
+        this.#unappliedUpdateData =
+          params.data && typeof params.data === 'object'
+            ? (params.data as Record<string, unknown>)
+            : null;
+        this.#unappliedUpdateImages = images;
       }
       this.#cancelUpdateAnimations();
       const changedKeys = changedDataKeys(params.data, this.#lastData);
@@ -2678,8 +2798,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       });
       if (params.skipAnimation || !hasTransition || keys.size === 0) {
         this.#unappliedUpdateData = null;
+        this.#unappliedUpdateImages = undefined;
         const previousText = this.#captureTextAnimationElements();
-        this.#applyData(params.data);
+        this.#commitPreparedData(params.data, images);
         if (!params.skipAnimation) this.#replayUpdatedText(changedKeys, previousText);
         else this.#settleUpdatedText(changedKeys);
         this.#startChartAnimations(Boolean(params.skipAnimation), changedKeys);
@@ -2689,8 +2810,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       await this.#animateBoundContent(keys, 'out');
       if (generation !== this.#updateGeneration) return { statusCode: 200 };
       this.#unappliedUpdateData = null;
+      this.#unappliedUpdateImages = undefined;
       const previousText = this.#captureTextAnimationElements();
-      this.#applyData(params.data);
+      this.#commitPreparedData(params.data, images);
       this.#replayUpdatedText(changedKeys, previousText);
       this.#startChartAnimations(false, changedKeys);
       // A re-render replaces the content node, so the fade-out's hold no longer hides the new value.
@@ -2702,9 +2824,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       await this.#awaitContentReady();
       return { statusCode: 200 };
     } catch (err) {
+      if (generation !== this.#updateGeneration || imageEpoch !== this.#imageUpdateEpoch)
+        return { statusCode: 200 };
       // Whoever replaced this update has already dealt with its data and its fades.
       if (generation === this.#updateGeneration) {
         this.#unappliedUpdateData = null;
+        this.#unappliedUpdateImages = undefined;
         // A failure between the two phases must not leave its layers held invisible.
         if (this.#updateAnimations.length) this.#cancelUpdateAnimations();
       }
@@ -2826,6 +2951,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async stopAction(params: StopActionParams): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     // A Take out does not wait for a Take in or a Step change to finish animating: it cuts that short
     // and goes out from the picture it stopped at. It still waits for whatever else was asked first.
     this.#takeOutsWaiting++;

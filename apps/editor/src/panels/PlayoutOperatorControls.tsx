@@ -8,6 +8,8 @@ import type {
 } from '@ograf-editor/scene-model';
 import { resolvePreviewFormValue } from '../state/previewData';
 import { ColorInput } from '../components/ColorInput';
+import { PlayoutImageInput } from '../components/PlayoutImageInput';
+import { playoutImageValueBudget } from '../components/playoutImageRequest';
 
 export interface PlayoutOperatorTemplate {
   id: string;
@@ -22,11 +24,17 @@ function DataField({
   value,
   onChange,
   onValidity,
+  scopeKey,
+  disabled,
+  imageDataLimit,
 }: {
   field: FieldDefinition;
   value: FieldValue;
   onChange(value: FieldValue): void;
   onValidity(error: string): void;
+  scopeKey: string;
+  disabled: boolean;
+  imageDataLimit?: number;
 }) {
   const structured = ['object', 'array', 'gradient'].includes(field.type);
   const numeric = ['number', 'integer', 'duration-ms', 'percentage'].includes(field.type);
@@ -74,7 +82,19 @@ function DataField({
     <label className="playout-data-field" title={field.description}>
       <span>{field.label || field.key}</span>
       <div>
-        {field.type === 'boolean' ? (
+        {field.type === 'image-url' ? (
+          <PlayoutImageInput
+            label={field.label || field.key}
+            value={String(value ?? '')}
+            scopeKey={scopeKey}
+            disabled={disabled}
+            maxDataBytes={imageDataLimit}
+            onPendingChange={(pending) =>
+              onValidity(pending ? 'Wait for the selected image to load.' : '')
+            }
+            onChange={change}
+          />
+        ) : field.type === 'boolean' ? (
           <input
             type="checkbox"
             checked={value === true}
@@ -147,6 +167,7 @@ function OperatorSlot({
   snapshot,
   onCommand,
   disabled,
+  imageDataLimit,
 }: {
   slot: TransitionLogicDefinition['slots'][number];
   definition: TransitionLogicDefinition;
@@ -154,6 +175,7 @@ function OperatorSlot({
   snapshot: CoordinatedPlayoutSnapshot | null;
   onCommand(command: PlayoutOperatorCommand): Promise<unknown>;
   disabled: boolean;
+  imageDataLimit?: number;
 }) {
   const states = definition.states.filter((state) => state.slotId === slot.id);
   const [selected, setSelected] = useState(states[0]?.id ?? '');
@@ -393,6 +415,17 @@ function OperatorSlot({
                 key={field.id}
                 field={field}
                 value={data[field.key]!}
+                scopeKey={JSON.stringify([
+                  definition.id,
+                  slot.id,
+                  state?.id,
+                  state?.templateId,
+                  formRevision,
+                  field.id,
+                  field.key,
+                ])}
+                disabled={disabled}
+                imageDataLimit={playoutImageValueBudget(data, field.key, imageDataLimit)}
                 onChange={(value) =>
                   state &&
                   setValues((current) => ({
@@ -427,12 +460,14 @@ export function PlayoutOperatorControls({
   snapshot,
   onCommand,
   disabled = false,
+  imageDataLimit,
 }: {
   definition: TransitionLogicDefinition;
   templates: PlayoutOperatorTemplate[];
   snapshot: CoordinatedPlayoutSnapshot | null;
   onCommand(command: PlayoutOperatorCommand): Promise<unknown>;
   disabled?: boolean;
+  imageDataLimit?: number;
 }) {
   return (
     <div className="playout-slots">
@@ -445,6 +480,7 @@ export function PlayoutOperatorControls({
           snapshot={snapshot}
           onCommand={onCommand}
           disabled={disabled}
+          imageDataLimit={imageDataLimit}
         />
       ))}
     </div>

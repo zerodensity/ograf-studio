@@ -91,6 +91,7 @@ import {
 import { applyTextClipMargins, getTextClipMargins } from './textClipMargins';
 import { rememberBackdropElement } from './backdropEffectRendering';
 import { prepareModifierTextElement } from './modifierTextRendering';
+import type { DecodedImage } from './decodedImage';
 import {
   disposeTextCrawl,
   mountTextCrawl,
@@ -181,7 +182,7 @@ export interface ElementContentRenderOptions {
   rendererPlugins?: readonly RuntimeRendererPluginSnapshot[] | undefined;
   chartMarkAnimations?: CompiledChartMarkAnimations | undefined;
   /** An image already loaded and decoded for this source, used instead of fetching it again. */
-  stagedImage?: { src: string; image: HTMLImageElement } | undefined;
+  stagedImage?: DecodedImage | undefined;
 }
 
 export function compiledLayerContentOptions(

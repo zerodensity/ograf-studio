@@ -10,6 +10,10 @@
     ".": "./src/index.ts",
     "./dock-model": "./src/dockModel.ts",
     "./workspace-model": "./src/workspaceModel.ts",
+    "./playout-image-file": {
+      "types": "./src/playoutImageFile.d.ts",
+      "default": "./src/playoutImageFile.js"
+    },
     "./preview-fps": {
       "types": "./src/previewFps.d.ts",
       "default": "./src/previewFps.js"
