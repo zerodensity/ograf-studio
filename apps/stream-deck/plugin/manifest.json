@@ -5,9 +5,9 @@
   "Category": "OGraf Studio",
   "CategoryIcon": "icons/studio",
   "Author": "Zero Density",
-  "Description": "Control a single OGraf Studio Shared Live graphic from Stream Deck.",
+  "Description": "Control OGraf Studio Shared Live graphics and Transition Logic lanes from Stream Deck.",
   "Icon": "icons/plugin",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "CodePath": "plugin.js",
   "PropertyInspectorPath": "settings.html",
   "SDKVersion": 2,
@@ -38,6 +38,22 @@
       "Tooltip": "Run the published graphic’s authored exit.",
       "SupportedInMultiActions": false,
       "States": [{ "Image": "icons/out", "Title": "TAKE OUT", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.take-template",
+      "Name": "Take Template",
+      "Icon": "icons/next",
+      "Tooltip": "Take the selected template in its Transition Logic lane.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/next", "Title": "TAKE TEMPLATE", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.take-lane-out",
+      "Name": "Take Lane Out",
+      "Icon": "icons/out",
+      "Tooltip": "Run the selected Transition Logic lane’s authored exit.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/out", "Title": "LANE OUT", "TitleAlignment": "bottom" }]
     }
   ]
 }

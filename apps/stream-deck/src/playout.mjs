@@ -8,7 +8,12 @@ const commands = {
   out: { kind: 'stop' },
 };
 
-export async function runTransport(action, port = defaultStudioPort) {
+const transitionActions = {
+  'take-template': 'transition.take',
+  'take-lane-out': 'transition.out',
+};
+
+async function readPublication(port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error('Set the Studio port to a number from 1 to 65535.');
   }
@@ -28,7 +33,12 @@ export async function runTransport(action, port = defaultStudioPort) {
   const { publicationId, revision, manifestUrl } = await stateResponse.json();
   if (!publicationId || !manifestUrl)
     throw new Error('Open a graphic in Studio to publish Shared Live.');
-  if (typeof publicationId !== 'string' || !Number.isSafeInteger(revision) || revision < 1) {
+  if (
+    typeof publicationId !== 'string' ||
+    typeof manifestUrl !== 'string' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 1
+  ) {
     throw new Error('Studio returned an invalid playout state.');
   }
 
@@ -42,13 +52,103 @@ export async function runTransport(action, port = defaultStudioPort) {
   const manifestResponse = await fetch(manifestAddress, options);
   if (!manifestResponse.ok) throw new Error('Could not read the published graphic manifest.');
   const manifest = await manifestResponse.json();
-  if (
-    manifest.customActions?.some(({ id }) => id === 'transition.take') &&
-    Object.keys(manifest.schema?.properties?.slots?.properties ?? {}).length > 0
-  ) {
-    throw new Error('These keys require a single graphic. Open a single template in Studio.');
-  }
+  if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest))
+    throw new Error('Studio returned an invalid Shared Live manifest.');
+  return { api, options, publicationId, revision, manifest };
+}
 
+function exposesAction(manifest, id) {
+  return (
+    Array.isArray(manifest.customActions) &&
+    manifest.customActions.some((action) => action?.id === id)
+  );
+}
+
+function publishedLanes(manifest) {
+  const properties = manifest.schema?.properties?.slots?.properties;
+  return properties && typeof properties === 'object' && !Array.isArray(properties)
+    ? Object.entries(properties)
+    : [];
+}
+
+function coordinated(manifest) {
+  return (
+    Boolean(manifest.v_ografTransitionLogic) ||
+    (publishedLanes(manifest).length > 0 &&
+      Object.values(transitionActions).some((id) => exposesAction(manifest, id)))
+  );
+}
+
+function displayLabel(value, fallback) {
+  return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
+function transitionTargets(manifest) {
+  if (!coordinated(manifest)) throw new Error('Publish a Transition Logic template set in Studio.');
+  if (typeof manifest.id !== 'string' || !manifest.id)
+    throw new Error('The published template set has no graphic ID.');
+
+  return {
+    graphicId: manifest.id,
+    graphicName: displayLabel(manifest.name, manifest.id),
+    lanes: publishedLanes(manifest)
+      .filter(([id, schema]) => id && schema?.type === 'object')
+      .map(([id, schema]) => {
+        const state = schema.properties?.stateId;
+        const ids = Array.isArray(state?.enum) ? state.enum : [];
+        const labels = state?.gddOptions?.labels;
+        return {
+          id,
+          label: displayLabel(schema.title, id),
+          templates: [...new Set(ids)]
+            .filter((stateId) => typeof stateId === 'string' && stateId !== '')
+            .map((stateId) => ({
+              id: stateId,
+              label: displayLabel(
+                labels && Object.hasOwn(labels, stateId) ? labels[stateId] : undefined,
+                stateId,
+              ),
+            })),
+        };
+      }),
+  };
+}
+
+export async function loadTransitionTargets(port = defaultStudioPort) {
+  return transitionTargets((await readPublication(port)).manifest);
+}
+
+function commandFor(manifest, action, settings) {
+  if (Object.hasOwn(commands, action)) {
+    if (coordinated(manifest))
+      throw new Error('These keys require a single graphic. Use Take Template or Take Lane Out.');
+    return commands[action];
+  }
+  if (!Object.hasOwn(transitionActions, action))
+    throw new Error('Unknown OGraf Studio Stream Deck action.');
+
+  const { graphicId, lanes } = transitionTargets(manifest);
+  const actionId = transitionActions[action];
+  if (!exposesAction(manifest, actionId))
+    throw new Error('The published template set does not expose this transition action.');
+  if (settings?.graphicId !== graphicId)
+    throw new Error(
+      'Select a target for the current template set in the Stream Deck key settings.',
+    );
+  const lane = lanes.find(({ id }) => id === settings.slotId);
+  if (!lane) throw new Error('Select a lane available in the current template set.');
+  const payload = { slotId: lane.id };
+  if (action === 'take-template') {
+    const template = lane.templates.find(({ id }) => id === settings.stateId);
+    if (!template) throw new Error('Select a template available in the chosen lane.');
+    payload.stateId = template.id;
+  }
+  return { kind: 'action', actionId, payload };
+}
+
+export async function runTransport(action, port = defaultStudioPort, settings) {
+  const { api, options, publicationId, revision, manifest } = await readPublication(port);
+  const command = commandFor(manifest, action, settings);
   let response;
   try {
     response = await fetch(`${api}/command`, {
@@ -59,7 +159,7 @@ export async function runTransport(action, port = defaultStudioPort) {
         publicationId,
         expectedRevision: revision,
         requestId: randomUUID(),
-        command: commands[action],
+        command,
       }),
     });
   } catch {

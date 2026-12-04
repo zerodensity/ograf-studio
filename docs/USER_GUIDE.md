@@ -634,6 +634,14 @@ A set with Transitions groups the cards by lane and displays its playable states
 it in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to give the
 monitors more room. A card remains selectable by name when a thumbnail is unavailable.
 
+### Control Shared Live from Stream Deck
+
+Install the OGraf Studio plug-in in the Windows Stream Deck app and enter the Studio editor port
+for each key. Use **Take In / Next**, **Previous Step**, and **Take Out** for a single template.
+For a set with Transition Logic, assign **Take Template** and choose a lane and template. Assign
+**Take Lane Out** and choose the lane to take out. The keys use the same authored transitions and
+lane dependencies as Studio. [Stream Deck setup](../apps/stream-deck/README.md)
+
 ### Load an exported graphic in Nodos
 
 Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to

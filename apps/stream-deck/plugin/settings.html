@@ -12,7 +12,10 @@
           sans-serif;
         padding: 8px;
       }
-      input {
+      input,
+      select,
+      button {
+        font: inherit;
         color: inherit;
         background: #222;
         border: 1px solid #666;
@@ -22,6 +25,16 @@
       p {
         margin: 8px 0 0;
       }
+      .target-field {
+        margin: 8px 0;
+      }
+      .target-field label {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .target-field select {
+        width: 100%;
+      }
     </style>
     <script defer src="settings.js"></script>
   </head>
@@ -29,6 +42,18 @@
     <label for="port">Studio port</label>
     <input id="port" type="number" min="1" max="65535" step="1" value="4318" required disabled />
     <p>Use the port in the Studio editor URL. The default is 4318.</p>
-    <p>Open a single graphic in Studio with Shared Live enabled.</p>
+    <p id="single-help">Open a single graphic in Studio with Shared Live enabled.</p>
+    <section id="transition-settings" aria-label="Transition Logic target" hidden>
+      <div class="target-field">
+        <label for="lane">Lane</label>
+        <select id="lane" disabled></select>
+      </div>
+      <div class="target-field" id="template-field" hidden>
+        <label for="template">Template</label>
+        <select id="template" disabled></select>
+      </div>
+      <button id="refresh-targets" type="button" disabled>Refresh targets</button>
+      <p id="target-status" role="status">Connecting to Stream Deck…</p>
+    </section>
   </body>
 </html>
