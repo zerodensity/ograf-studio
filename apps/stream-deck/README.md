@@ -27,6 +27,7 @@ from off air.
    Use **Browse Page** for more choices and **Browse Back** to return to lanes.
    A lane shows a thumbnail when all its choices share the same image. Template choices and
    **Take Template** show their own thumbnail when the published set includes one.
+   **Take Lane Out** shows the selected lane's thumbnail when it has one.
 4. Press **Take Template** to put the selection on air or **Take Lane Out** to run the selected
    lane's exit. Takes and Outs follow the set's authored transitions and lane dependencies.
 

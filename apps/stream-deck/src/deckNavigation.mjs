@@ -73,6 +73,7 @@ export function createDeckNavigation() {
         takeTitle: template ? `Take\n${templateTitle(lane, template)}` : 'Take',
         takeThumbnailUrl: template?.thumbnailUrl,
         outTitle: lane ? `Out\n${lane.label}` : 'Out',
+        outThumbnailUrl: lane?.thumbnailUrl,
       };
     },
 

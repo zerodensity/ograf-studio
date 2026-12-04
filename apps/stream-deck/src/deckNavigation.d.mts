@@ -9,6 +9,7 @@ export function createDeckNavigation(): {
     takeTitle: string;
     takeThumbnailUrl?: string;
     outTitle: string;
+    outThumbnailUrl?: string;
   };
   choose(index: number, choiceCount: number): void;
   nextPage(choiceCount: number): void;

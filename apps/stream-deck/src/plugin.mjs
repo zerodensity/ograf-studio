@@ -238,6 +238,7 @@ class DeckBrowser {
         void key.action.setTitle(title).catch(warn);
       }
       if (key.kind === 'take-template') this.renderThumbnail(key, view.takeThumbnailUrl);
+      if (key.kind === 'take-lane-out') this.renderThumbnail(key, view.outThumbnailUrl);
       if (key.kind === 'browse-choice') this.renderThumbnail(key, choice?.thumbnailUrl);
     }
   }

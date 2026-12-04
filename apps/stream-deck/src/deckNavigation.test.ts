@@ -25,7 +25,7 @@ const titles = (browser: ReturnType<typeof createDeckNavigation>) =>
   browser.getView(2).choices.map((choice) => choice?.title ?? null);
 
 describe('Stream Deck navigation', () => {
-  it('shows the current choice and armed template thumbnails, clearing them on Back', () => {
+  it('shows the Take template and Out lane thumbnails, clearing them on Back', () => {
     const locator = '/locator.png';
     const studio = '/studio.png';
     const browser = createDeckNavigation();
@@ -54,17 +54,45 @@ describe('Stream Deck navigation', () => {
       undefined,
     ]);
     expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    expect(browser.getView(2).outThumbnailUrl).toBeUndefined();
     browser.choose(0, 2);
     expect(browser.getView(2).takeThumbnailUrl).toBe(locator);
+    expect(browser.getView(2).outThumbnailUrl).toBe(locator);
     browser.back();
     expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    expect(browser.getView(2).outThumbnailUrl).toBeUndefined();
     browser.choose(1, 2);
     expect(browser.getView(2).choices[0]?.thumbnailUrl).toBe(studio);
     expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
     browser.choose(0, 2);
     expect(browser.getView(2).takeThumbnailUrl).toBe(studio);
+    expect(browser.getView(2).outThumbnailUrl).toBeUndefined();
     browser.choose(1, 2);
     expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+  });
+
+  it('shows shared Out art for a lane before a template is armed', () => {
+    const headline = '/headline.png';
+    const browser = createDeckNavigation();
+    browser.setTargets({
+      ...targets,
+      lanes: [
+        {
+          id: 'headline',
+          label: 'Headline',
+          thumbnailUrl: headline,
+          templates: [
+            { id: 'news', label: 'News', thumbnailUrl: headline },
+            { id: 'sport', label: 'Sport', thumbnailUrl: headline },
+          ],
+        },
+      ],
+    });
+    browser.choose(0, 2);
+    expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    expect(browser.getView(2).outThumbnailUrl).toBe(headline);
+    browser.setTargets({ ...targets, publicationId: 'replacement' });
+    expect(browser.getView(2).outThumbnailUrl).toBeUndefined();
   });
 
   it('arms Take immediately when a selected lane has one template', () => {

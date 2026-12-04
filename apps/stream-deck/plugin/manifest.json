@@ -7,7 +7,7 @@
   "Author": "Zero Density",
   "Description": "Control OGraf Studio Shared Live graphics and Transition Logic lanes from Stream Deck.",
   "Icon": "icons/plugin",
-  "Version": "0.3.3.0",
+  "Version": "0.3.4.0",
   "CodePath": "plugin.js",
   "PropertyInspectorPath": "settings.html",
   "SDKVersion": 2,
@@ -21,7 +21,14 @@
       "Icon": "icons/next",
       "Tooltip": "Take in the published graphic or advance one Step.",
       "SupportedInMultiActions": false,
-      "States": [{ "Image": "icons/next", "Title": "IN / NEXT", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "icons/next",
+          "Title": "IN / NEXT",
+          "TitleAlignment": "middle",
+          "TitleColor": "#60e58c"
+        }
+      ]
     },
     {
       "UUID": "com.zerodensity.ograf-studio.previous",
@@ -37,7 +44,14 @@
       "Icon": "icons/out",
       "Tooltip": "Run the published graphic’s authored exit.",
       "SupportedInMultiActions": false,
-      "States": [{ "Image": "icons/out", "Title": "TAKE OUT", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "icons/out",
+          "Title": "TAKE OUT",
+          "TitleAlignment": "middle",
+          "TitleColor": "#ff6470"
+        }
+      ]
     },
     {
       "UUID": "com.zerodensity.ograf-studio.browse-choice",
@@ -69,7 +83,14 @@
       "Icon": "icons/next",
       "Tooltip": "Take the template selected with the Browse Choice keys.",
       "SupportedInMultiActions": false,
-      "States": [{ "Image": "icons/next", "Title": "TAKE TEMPLATE", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "icons/next",
+          "Title": "TAKE TEMPLATE",
+          "TitleAlignment": "middle",
+          "TitleColor": "#60e58c"
+        }
+      ]
     },
     {
       "UUID": "com.zerodensity.ograf-studio.take-lane-out",
@@ -77,7 +98,14 @@
       "Icon": "icons/out",
       "Tooltip": "Run the authored exit for the lane selected with the Browse Choice keys.",
       "SupportedInMultiActions": false,
-      "States": [{ "Image": "icons/out", "Title": "LANE OUT", "TitleAlignment": "middle" }]
+      "States": [
+        {
+          "Image": "icons/out",
+          "Title": "LANE OUT",
+          "TitleAlignment": "middle",
+          "TitleColor": "#ff6470"
+        }
+      ]
     }
   ]
 }
