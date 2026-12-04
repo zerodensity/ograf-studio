@@ -24,6 +24,7 @@ const mock = vi.hoisted(() => {
     textContent = '';
     complete = true;
     naturalWidth = 20;
+    naturalHeight = 20;
     attributes = new Map<string, string>();
     hasAttribute(name: string) {
       return this.attributes.has(name);

@@ -181,6 +181,7 @@ describe('coordinated mount named images', () => {
         src: '',
         complete: true,
         naturalWidth: 20,
+        naturalHeight: 20,
         decode() {
           requested(this.src);
           return Promise.resolve();
