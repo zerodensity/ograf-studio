@@ -110,6 +110,24 @@ function usedFamilies(root: HTMLElement, view: Window, inherited: boolean): Set<
   return families;
 }
 
+function computedFontUsage(root: HTMLElement, view: Window) {
+  const families = new Set<string>();
+  const shadows = new Set<ShadowRoot>();
+  function visit(node: Element | ShadowRoot) {
+    if ('tagName' in node) {
+      for (const family of splitList(view.getComputedStyle(node).fontFamily))
+        families.add(normalizeFamily(family));
+      if (node.shadowRoot) {
+        shadows.add(node.shadowRoot);
+        visit(node.shadowRoot);
+      }
+    }
+    for (const child of node.children) visit(child);
+  }
+  visit(root);
+  return { families, shadows };
+}
+
 /** Whether a face that covers only `unicodeRange` has a glyph for any character of `text`. */
 export function unicodeRangeCovers(unicodeRange: string, text: string): boolean {
   const ranges = splitList(unicodeRange)
@@ -139,24 +157,36 @@ export function unicodeRangeCovers(unicodeRange: string, text: string): boolean 
  * Faces come from the stylesheets of the document and of the shadow tree `root` is in, and from
  * `declareFontFaces`. A face the text has no character for is left out, and so is one whose file
  * cannot be read, such as any file of a graphic opened from disk. A tree that is a whole picture
- * takes no font from the page around it: pass `inherited` as false for it.
+ * takes no font from the page around it: pass `inherited` as false for it. A viewport capture can
+ * use computed styles to include fonts supplied by classes, controls and shadow trees.
  */
-export async function usedFontFaceCss(root: HTMLElement, inherited = true): Promise<string> {
+export async function usedFontFaceCss(
+  root: HTMLElement,
+  inherited = true,
+  styleSource?: 'computed',
+): Promise<string> {
   const owner = root.ownerDocument;
   const view = owner.defaultView;
   if (!view) return '';
-  const families = usedFamilies(root, view, inherited);
+  const computed = styleSource === 'computed' ? computedFontUsage(root, view) : undefined;
+  const families = computed?.families ?? usedFamilies(root, view, inherited);
   const text = root.textContent ?? '';
   const scope = root.getRootNode() as Document | ShadowRoot;
   const sheets = [
     ...(scope !== owner && 'styleSheets' in scope ? scope.styleSheets : []),
     ...owner.styleSheets,
+    ...(computed ? (owner.adoptedStyleSheets ?? []) : []),
+    ...[...(computed?.shadows ?? [])].flatMap((shadow) => [
+      ...shadow.styleSheets,
+      ...(shadow.adoptedStyleSheets ?? []),
+    ]),
   ];
   const sources = [
     ...sheets.flatMap((sheet) => fontFaceSources(sheet, sheet.href ?? owner.baseURI)),
     ...[...(declaredFaces.get(owner)?.values() ?? [])].flat(),
   ].filter(
-    (source) => families.has(source.family) && unicodeRangeCovers(source.unicodeRange, text),
+    (source) =>
+      families.has(source.family) && (computed || unicodeRangeCovers(source.unicodeRange, text)),
   );
   if (!sources.length) return '';
 

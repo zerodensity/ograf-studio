@@ -3,7 +3,6 @@ import {
   type CaptureComparison,
   type CaptureReference,
 } from './captureComparison';
-import { getFontEmbedCSS, toCanvas } from 'html-to-image';
 import { declareFontFaces, usedFontFaceCss } from '@ograf-editor/ograf-runtime/src/fontEmbedding';
 import {
   acquireProjectFonts,
@@ -15,6 +14,7 @@ import { picturesFromCopies, type FrameCopy } from './frameCopies';
 import { createLiveElementCapture } from './liveElementCapture';
 import { selfStyledCapture, selfStyledCaptureObstacle } from './selfStyledCapture';
 import { awaitExportOperation } from './exportAbort';
+import { captureViewportCanvas } from './viewportCapture';
 import {
   assertStudioRendererPluginsAllowed,
   useRendererPluginSettingsStore,
@@ -437,6 +437,7 @@ async function captureFontCss(
   root: HTMLElement,
   fontAssets: readonly Asset[],
   signal?: AbortSignal,
+  source?: 'computed',
 ): Promise<string> {
   // A project's faces are registered by script, so they are declared while this reads them.
   const withdraw = declareFontFaces(
@@ -445,7 +446,12 @@ async function captureFontCss(
     projectFontFaceCss(fontAssets),
   );
   try {
-    return await awaitExportOperation(usedFontFaceCss(root, false), signal);
+    return await awaitExportOperation(
+      source === 'computed'
+        ? usedFontFaceCss(root, true, 'computed')
+        : usedFontFaceCss(root, false),
+      signal,
+    );
   } finally {
     withdraw();
   }
@@ -523,7 +529,7 @@ export async function rasterize(
 
 /**
  * A picture of Studio's own window. Its look comes from the application's stylesheets, not from
- * its markup, so every element's computed style is copied, which html-to-image does.
+ * its markup, so its viewport adapter retains computed styles rather than the composition drawer.
  */
 async function rasterizeViewport(
   root: HTMLElement,
@@ -535,23 +541,19 @@ async function rasterizeViewport(
 ) {
   signal?.throwIfAborted();
   const output = captureDimensions(originalWidth, originalHeight, maxDimension);
-  const fontEmbedCSS = [
-    await awaitExportOperation(getFontEmbedCSS(root), signal),
-    projectFontFaceCss(fontAssets),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const fontEmbedCSS = await captureFontCss(root, fontAssets, signal, 'computed');
   const canvas = await awaitExportOperation(
-    toCanvas(root, {
-      width: originalWidth,
-      height: originalHeight,
-      canvasWidth: output.width,
-      canvasHeight: output.height,
-      pixelRatio: 1,
-      cacheBust: true,
-      skipAutoScale: true,
-      fontEmbedCSS,
-    }),
+    captureViewportCanvas(
+      root,
+      {
+        width: originalWidth,
+        height: originalHeight,
+        canvasWidth: output.width,
+        canvasHeight: output.height,
+        fontEmbedCSS,
+      },
+      signal,
+    ),
     signal,
   );
   signal?.throwIfAborted();
