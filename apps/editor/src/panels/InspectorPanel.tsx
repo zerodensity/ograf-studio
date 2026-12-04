@@ -2807,6 +2807,7 @@ export function InspectorPanel() {
                     <span>Field</span>
                     <select
                       aria-label={`Binding ${index + 1} field`}
+                      title={isImageSource ? field?.key : undefined}
                       value={binding.fieldId}
                       onChange={(event) => {
                         const nextField = composition.dataFields.find(
@@ -2839,7 +2840,7 @@ export function InspectorPanel() {
                       {composition.dataFields.map((field) => (
                         <option key={field.id} value={field.id}>
                           {isImageSource && field.label && field.label !== field.key
-                            ? `${field.label} · ${field.key}`
+                            ? `${field.key} · ${field.label}`
                             : field.label || field.key}
                         </option>
                       ))}

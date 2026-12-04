@@ -290,7 +290,7 @@ controls can reference a shared asset slot.
 
 For a binding to an image layer's **Image URL** or a Rule that sets its source, turn on
 **Match by name** to use a Resources name or imported filename such as `Macau.png`. An image
-binding shows the field label and its key, for example **Home logo · homeLogo**. Send the key in
+binding shows the field key and its label, for example **homeLogo · Home logo**. Send the key in
 playout data, as in `{"homeLogo":"Macau.png"}`. The target template uses the first exact match in its
 saved image order in Studio and exported playback, including during a Take between templates that use
 the same field key.
