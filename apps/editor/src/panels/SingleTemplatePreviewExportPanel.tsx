@@ -191,28 +191,18 @@ export function SingleTemplatePreviewExportPanel() {
     composition.id,
   );
   const availableSharedPublication = targetKey === publicationKey ? publishedId : null;
-  const viewingPublishedCopy =
-    availableSharedPublication !== null &&
-    requestedSharedPublication === availableSharedPublication;
   const publishedSet = publishedSource && 'set' in publishedSource ? publishedSource.set : null;
   const sharedTemplate = publishedSet?.templates.find(
     (template) => template.id === activeTemplateId,
   );
-  const sharedSourceMatches = publishedSet
-    ? Boolean(sharedTemplate)
-    : Boolean(
-        publishedSource &&
-        'composition' in publishedSource &&
-        publishedSource.composition === composition,
-      );
-  // Standalone edits and new set members use the current composition. The operator can still
-  // monitor and control the published copy from Shared Live.
   const sharedPlaybackAllowed =
     availableSharedPublication !== null &&
     !syncEditorPreview &&
     !behaviorActive &&
     renderType === 'realtime';
-  const sharedLiveEnabled = sharedPlaybackAllowed && (viewingPublishedCopy || sharedSourceMatches);
+  // Bind the toggle to one publication so opening a different graphic disarms it.
+  const sharedLiveEnabled =
+    sharedPlaybackAllowed && requestedSharedPublication === availableSharedPublication;
   // A coordinated publication still supplies lane state for live data while a new child is edited.
   const mountedSharedPublication =
     sharedPlaybackAllowed && (sharedLiveEnabled || publishedSet)
@@ -1953,25 +1943,42 @@ export function SingleTemplatePreviewExportPanel() {
                   </button>
                   <select
                     aria-label="Playback mode"
-                    title="Live previews the current template. Shared Live controls the published viewer session. Rendered steps through time exactly."
-                    value={
-                      behaviorActive ? 'realtime' : viewingPublishedCopy ? 'shared' : renderType
-                    }
+                    title="Live plays in real time. Rendered steps through time exactly."
+                    value={behaviorActive ? 'realtime' : renderType}
                     disabled={behaviorActive}
                     onChange={(e) => {
-                      const mode = e.target.value;
-                      setRequestedSharedPublication(
-                        mode === 'shared' ? availableSharedPublication : null,
-                      );
-                      setRenderType(mode === 'non-realtime' ? 'non-realtime' : 'realtime');
+                      const nextRenderType =
+                        e.target.value === 'non-realtime' ? 'non-realtime' : 'realtime';
+                      if (nextRenderType === 'non-realtime') {
+                        setRequestedSharedPublication(null);
+                        setSharedEdits(null);
+                      }
+                      setRenderType(nextRenderType);
                     }}
                   >
                     <option value="realtime">Live</option>
-                    {availableSharedPublication && <option value="shared">Shared Live</option>}
                     <option value="non-realtime" disabled={usesMediaPaint}>
                       Rendered
                     </option>
                   </select>
+                  <label
+                    className="preview-shared-live-toggle"
+                    title="Control the published session from this pane while in Live mode."
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label="Shared Live"
+                      checked={sharedLiveEnabled}
+                      disabled={!sharedPlaybackAllowed}
+                      onChange={(event) => {
+                        setRequestedSharedPublication(
+                          event.target.checked ? availableSharedPublication : null,
+                        );
+                        if (!event.target.checked) setSharedEdits(null);
+                      }}
+                    />
+                    Shared Live
+                  </label>
                   <button
                     type="button"
                     onClick={() => handlePlayAction({ delta: -1 })}

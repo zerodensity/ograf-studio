@@ -2227,9 +2227,11 @@ and edit its templates in Studio.
 
 The preview plays the exported graphic the way playout does: **Take In ▶** plays it in,
 **Next ⏭** continues to the next Step (or out after the last one), **⏮ Back** returns one Step,
-and **Take Out** plays it out. **Live** plays in real time; **Rendered** steps through time exactly,
-like a video renderer. The raw OGraf call log and the scheduled-action tester are under
-**Developer**; the log's heading shows **error** when a call fails.
+and **Take Out** plays it out. **Live** plays the local preview in real time. Turn on **Shared Live**
+to control the published session from this pane. The viewer and external operator controls stay
+available when the toggle is off. **Rendered** clears the toggle and lets you inspect exact times
+locally. The raw OGraf call log and scheduled-action tester are under **Developer**. The log's
+heading shows **error** when a call fails.
 
 A **Take Out** does not wait for a Take In or a Step change that is still animating. That animation
 stops where it is, and the graphic goes out from that picture over the Out's own length, without
