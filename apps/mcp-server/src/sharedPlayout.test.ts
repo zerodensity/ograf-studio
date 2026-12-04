@@ -1,7 +1,12 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { runTransport } from '../../stream-deck/src/playout.mjs';
+import {
+  loadTransitionTargets,
+  runTransport,
+  watchTransitionTargets,
+  type TransitionTargetUpdate,
+} from '../../stream-deck/src/playout.mjs';
 import { createOGrafAuthoringHost } from './index';
 import { createSharedPlayoutHost, SHARED_PLAYOUT_ASSET_FILES } from './sharedPlayout';
 
@@ -43,6 +48,45 @@ const coordinatedPkg = {
       id: `transition.${name}`,
       name,
     })),
+  },
+};
+
+function streamDeckLane(title: string, labels: Record<string, string>) {
+  return {
+    type: 'object',
+    title,
+    properties: {
+      stateId: {
+        type: 'string',
+        enum: ['', ...Object.keys(labels)],
+        gddOptions: { labels: { '': 'Off', ...labels } },
+      },
+    },
+  };
+}
+
+const streamDeckSet = {
+  ...coordinatedPkg,
+  manifest: {
+    ...coordinatedPkg.manifest,
+    id: 'news-package',
+    name: 'News Package',
+    schema: {
+      type: 'object',
+      properties: {
+        slots: {
+          type: 'object',
+          properties: {
+            headline: streamDeckLane('Headline', {
+              'regular-headline': 'Regular Headline',
+              'breaking-headline': 'Breaking Headline',
+            }),
+            bug: streamDeckLane('Channel Bug', { 'channel-logo': 'Channel Logo' }),
+            dependency: streamDeckLane('Dependency', {}),
+          },
+        },
+      },
+    },
   },
 };
 
@@ -120,15 +164,279 @@ describe('Stream Deck transport over Shared Live', () => {
     ]);
   });
 
-  it('rejects an empty publication and a coordinated set', async () => {
+  it('keeps standalone keys separate from coordinated keys', async () => {
     const { editor, host } = await setup();
     const port = Number(new URL(editor).port);
     await expect(runTransport('next', port)).rejects.toThrow('Open a graphic');
+    await expect(loadTransitionTargets(port)).rejects.toThrow('Open a graphic');
+
+    await publish(editor);
+    await expect(loadTransitionTargets(port)).rejects.toThrow('Transition Logic template set');
 
     await publish(editor, coordinatedPkg);
     const revision = host.readStudioState().revision;
     await expect(runTransport('out', port)).rejects.toThrow('single graphic');
     expect(host.readStudioState().revision).toBe(revision);
+  });
+
+  it('discovers labeled lane templates and sends scoped Take and Out cues', async () => {
+    const { editor, host } = await setup();
+    const { publicationId } = await publish(editor, streamDeckSet);
+    const port = Number(new URL(editor).port);
+    expect(await loadTransitionTargets(port)).toEqual({
+      publicationId,
+      manifestUrl: expect.stringContaining(editor + 'api/shared-playout/packages/'),
+      graphicId: 'news-package',
+      graphicName: 'News Package',
+      lanes: [
+        {
+          id: 'headline',
+          label: 'Headline',
+          templates: [
+            { id: 'regular-headline', label: 'Regular Headline' },
+            { id: 'breaking-headline', label: 'Breaking Headline' },
+          ],
+        },
+        {
+          id: 'bug',
+          label: 'Channel Bug',
+          templates: [{ id: 'channel-logo', label: 'Channel Logo' }],
+        },
+        { id: 'dependency', label: 'Dependency', templates: [] },
+      ],
+    });
+    expect(host.readStudioState().commands).toEqual([autoplay]);
+
+    const graphicId = 'news-package';
+    await runTransport('take-template', port, {
+      graphicId,
+      slotId: 'headline',
+      stateId: 'breaking-headline',
+    });
+    await runTransport('take-template', port, {
+      graphicId,
+      slotId: 'bug',
+      stateId: 'channel-logo',
+    });
+    await runTransport('take-lane-out', port, { graphicId, slotId: 'headline' });
+
+    expect(host.readStudioState().commands).toEqual([
+      autoplay,
+      {
+        revision: 2,
+        command: {
+          kind: 'action',
+          actionId: 'transition.take',
+          payload: { slotId: 'headline', stateId: 'breaking-headline' },
+        },
+      },
+      {
+        revision: 3,
+        command: {
+          kind: 'action',
+          actionId: 'transition.take',
+          payload: { slotId: 'bug', stateId: 'channel-logo' },
+        },
+      },
+      {
+        revision: 4,
+        command: {
+          kind: 'action',
+          actionId: 'transition.out',
+          payload: { slotId: 'headline' },
+        },
+      },
+    ]);
+  });
+
+  it('rejects an incorrect graphic, lane, template or missing action without appending a cue', async () => {
+    const { editor, host } = await setup();
+    await publish(editor, streamDeckSet);
+    const port = Number(new URL(editor).port);
+    const headline = {
+      graphicId: 'news-package',
+      slotId: 'headline',
+      stateId: 'regular-headline',
+    };
+    await expect(runTransport('take-template', port)).rejects.toThrow('Select a target');
+    await expect(
+      runTransport('take-lane-out', port, { ...headline, graphicId: 'other-news-package' }),
+    ).rejects.toThrow('Select a target');
+    await expect(
+      runTransport('take-lane-out', port, { ...headline, slotId: 'removed-lane' }),
+    ).rejects.toThrow('Select a lane');
+    for (const stateId of [undefined, '', 'channel-logo', 'removed-template']) {
+      await expect(runTransport('take-template', port, { ...headline, stateId })).rejects.toThrow(
+        'Select a template',
+      );
+    }
+    expect(host.readStudioState().commands).toEqual([autoplay]);
+
+    await publish(editor, {
+      ...streamDeckSet,
+      manifest: {
+        ...streamDeckSet.manifest,
+        customActions: streamDeckSet.manifest.customActions.filter(
+          ({ id }) => id !== 'transition.out',
+        ),
+      },
+    });
+    await expect(runTransport('take-lane-out', port, headline)).rejects.toThrow(
+      'does not expose this transition action',
+    );
+    expect(host.readStudioState().commands).toEqual([autoplay]);
+    await runTransport('take-template', port, headline);
+    expect(host.readStudioState().revision).toBe(2);
+  });
+
+  it('rejects stale hardware selections after the same set publishes a replacement package', async () => {
+    const { editor, host } = await setup();
+    await publish(editor, streamDeckSet);
+    const port = Number(new URL(editor).port);
+    const { graphicId, publicationId, manifestUrl } = await loadTransitionTargets(port);
+    const selection = { graphicId, publicationId, manifestUrl, slotId: 'headline' };
+    const replacement = await publish(editor, {
+      ...streamDeckSet,
+      mainJs: `${streamDeckSet.mainJs}\n// Updated package for the same set.`,
+    });
+    expect(replacement.publicationId).not.toBe(publicationId);
+
+    await expect(runTransport('take-lane-out', port, selection)).rejects.toThrow(
+      'The published graphic changed.',
+    );
+    await expect(
+      runTransport('take-lane-out', port, {
+        ...selection,
+        publicationId: replacement.publicationId,
+      }),
+    ).rejects.toThrow('The published graphic changed.');
+    expect(host.readStudioState().commands).toEqual([autoplay]);
+
+    const { manifestUrl: freshUrl } = await loadTransitionTargets(port);
+    await runTransport('take-lane-out', port, {
+      ...selection,
+      publicationId: replacement.publicationId,
+      manifestUrl: freshUrl,
+    });
+    expect(host.readStudioState().revision).toBe(2);
+  });
+
+  it('updates discovered choices on publication changes without reacting to mode and cue events', async () => {
+    const { editor } = await setup();
+    const port = Number(new URL(editor).port);
+    const controller = new AbortController();
+    const updates: TransitionTargetUpdate[] = [];
+    const watch = watchTransitionTargets(port, (update) => updates.push(update), controller.signal);
+    try {
+      await vi.waitFor(() =>
+        expect(updates.map(({ status }) => status)).toEqual(['loading', 'unavailable']),
+      );
+      const first = await publish(editor, streamDeckSet);
+      await vi.waitFor(() =>
+        expect(updates.at(-1)).toMatchObject({
+          status: 'ready',
+          targets: { publicationId: first.publicationId, graphicName: 'News Package' },
+        }),
+      );
+
+      expect((await post(editor + 'api/shared-playout/mode', { syncViewers: false })).status).toBe(
+        200,
+      );
+      await runTransport('take-lane-out', port, { graphicId: 'news-package', slotId: 'headline' });
+      const second = await publish(editor, {
+        ...streamDeckSet,
+        manifest: { ...streamDeckSet.manifest, name: 'Updated News Package' },
+      });
+      await vi.waitFor(() =>
+        expect(updates.at(-1)).toMatchObject({
+          status: 'ready',
+          targets: { publicationId: second.publicationId, graphicName: 'Updated News Package' },
+        }),
+      );
+      expect(updates.map(({ status }) => status)).toEqual([
+        'loading',
+        'unavailable',
+        'loading',
+        'ready',
+        'loading',
+        'ready',
+      ]);
+    } finally {
+      controller.abort();
+      await watch;
+    }
+  });
+
+  it('reconnects after a lost publication stream and stops cleanly on abort', async () => {
+    const { editor, host } = await setup();
+    const { publicationId } = await publish(editor, streamDeckSet);
+    const port = Number(new URL(editor).port);
+    const controller = new AbortController();
+    const updates: TransitionTargetUpdate[] = [];
+    const watch = watchTransitionTargets(port, (update) => updates.push(update), controller.signal);
+    try {
+      await vi.waitFor(() => expect(updates.at(-1)).toMatchObject({ status: 'ready' }));
+      host.disconnectClients();
+      await vi.waitFor(() => expect(updates.at(-1)).toEqual({ status: 'offline' }));
+      await vi.waitFor(
+        () => expect(updates.at(-1)).toMatchObject({ status: 'ready', targets: { publicationId } }),
+        { timeout: 3000 },
+      );
+      expect(updates.map(({ status }) => status)).toEqual([
+        'loading',
+        'ready',
+        'offline',
+        'loading',
+        'ready',
+      ]);
+    } finally {
+      controller.abort();
+      await watch;
+    }
+    expect(updates.at(-1)?.status).toBe('ready');
+  });
+
+  it('rejects a lane cue if another command advanced the revision without resending it', async () => {
+    const { editor, host } = await setup();
+    const { publicationId } = await publish(editor, streamDeckSet);
+    const realFetch = globalThis.fetch;
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      if (options?.method === 'POST') {
+        const response = await realFetch(editor + 'api/shared-playout/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            publicationId,
+            requestId: 'other-operator',
+            expectedRevision: 1,
+            command: { kind: 'action', actionId: 'transition.out', payload: { slotId: 'bug' } },
+          }),
+        });
+        expect(response.status).toBe(200);
+      }
+      return realFetch(input, options);
+    });
+    try {
+      await expect(
+        runTransport('take-template', Number(new URL(editor).port), {
+          graphicId: 'news-package',
+          slotId: 'headline',
+          stateId: 'regular-headline',
+        }),
+      ).rejects.toThrow('Playout revision changed.');
+      expect(requests.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(
+        1,
+      );
+      expect(host.readStudioState().commands).toEqual([
+        autoplay,
+        {
+          revision: 2,
+          command: { kind: 'action', actionId: 'transition.out', payload: { slotId: 'bug' } },
+        },
+      ]);
+    } finally {
+      requests.mockRestore();
+    }
   });
 
   it('does not resend a cue if Studio replaces the publication while the cue is sent', async () => {

@@ -13,6 +13,7 @@
         padding: 8px;
       }
       input {
+        font: inherit;
         color: inherit;
         background: #222;
         border: 1px solid #666;
@@ -29,6 +30,11 @@
     <label for="port">Studio port</label>
     <input id="port" type="number" min="1" max="65535" step="1" value="4318" required disabled />
     <p>Use the port in the Studio editor URL. The default is 4318.</p>
-    <p>Open a single graphic in Studio with Shared Live enabled.</p>
+    <p id="single-help">Open a single graphic in Studio with Shared Live enabled.</p>
+    <section id="browser-help" hidden>
+      <p>This port applies to the template set controls on this device.</p>
+      <p>Use Browse Choice keys to pick a lane and template directly on your Stream Deck.</p>
+      <p id="browser-status" role="status">Connecting to Stream Deck…</p>
+    </section>
   </body>
 </html>
