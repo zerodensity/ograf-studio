@@ -618,6 +618,11 @@ as changed; **Update data** then sends them to the Live session. In a template s
 the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
 receive live data from Data Connections.
 
+For a published template set with several states, open **Templates** on the left of the OBS dock.
+Cards are grouped by lane and show a still image and the state name. Select a card to cue that
+state in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to
+give the monitors more room. A card remains selectable by name when a thumbnail is unavailable.
+
 ### Load an exported graphic in Nodos
 
 Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to

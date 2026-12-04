@@ -20,6 +20,10 @@ const sharedPointer = document.querySelector('#shared-pointer');
 const previewStage = document.querySelector('#preview-stage');
 const previewState = document.querySelector('#preview-state');
 const programState = document.querySelector('#program-state');
+const dockTemplates = document.querySelector('#dock-templates');
+const dockTemplatesToggle = document.querySelector('#dock-templates-toggle');
+const dockTemplatesChevron = document.querySelector('#dock-templates-chevron');
+const dockTemplateList = document.querySelector('#dock-template-list');
 
 if (new URLSearchParams(location.search).get('embedded') === '1')
   document.documentElement.dataset.embedded = '';
@@ -56,6 +60,9 @@ let controlsOpen = false;
 let controlsPosition;
 let drag;
 let pointerPosition;
+let manifestLocation;
+let templatesCollapsed = window.innerWidth <= 600;
+let refreshDockTemplates = () => {};
 
 const sharedInput = createSharedInput({
   url: './input',
@@ -147,6 +154,7 @@ function refreshStatus() {
   }
   for (const input of operatorFields.querySelectorAll('input, select, textarea'))
     input.disabled = Boolean(sending);
+  refreshDockTemplates();
 }
 
 function showError(error) {
@@ -164,10 +172,139 @@ function fitStage() {
   }
   // A dock leaves most of its height to the controls; its two monitors share the width.
   const height = dock ? window.innerHeight * 0.4 : window.innerHeight;
-  const room = preview ? window.innerWidth / 2 : window.innerWidth;
+  const room = dock
+    ? stage.getBoundingClientRect().width || (preview ? window.innerWidth / 2 : window.innerWidth)
+    : window.innerWidth;
   const width = Math.min(room, (height * resolution.width) / resolution.height);
   for (const monitor of [stage, previewStage])
     monitor.style.setProperty('--graphic-width', `${width}px`);
+}
+
+function clearDockTemplates() {
+  refreshDockTemplates = () => {};
+  dockTemplateList.replaceChildren();
+  dockTemplates.hidden = true;
+  delete layout.dataset.templates;
+}
+
+function setTemplatesCollapsed(collapsed) {
+  templatesCollapsed = collapsed;
+  layout.dataset.templates = collapsed ? 'collapsed' : 'expanded';
+  dockTemplatesToggle.setAttribute('aria-expanded', String(!collapsed));
+  dockTemplatesToggle.title = collapsed ? 'Show templates' : 'Collapse templates';
+  dockTemplatesToggle.setAttribute('aria-label', dockTemplatesToggle.title);
+  dockTemplatesChevron.textContent = collapsed ? '▶' : '◀';
+  fitStage();
+}
+
+/** Only generated, package-local static PNGs are accepted, never an arbitrary image URL. */
+function dockThumbnailUrl(templateId) {
+  const thumbnails = player.manifest.v_ografDockThumbnails;
+  const path = thumbnails && Object.hasOwn(thumbnails, templateId) && thumbnails[templateId];
+  if (
+    typeof path !== 'string' ||
+    !/^assets\/dock-thumbnails\/[a-z0-9][a-z0-9_-]*\.png$/i.test(path)
+  )
+    return undefined;
+  return new URL(path, new URL(manifestLocation, location.href)).href;
+}
+
+/** The cards select existing public states and rehearse them on the local Preview copy only. */
+function mountDockTemplates(lanes, selected, cue) {
+  const catalog = player.manifest.v_ografDiscovery?.catalog;
+  if (!dock || !canControl || !Array.isArray(catalog?.slots) || !Array.isArray(catalog.states))
+    return;
+  const expectedPublication = publicationId;
+  const cards = [];
+  for (const slot of catalog.slots) {
+    const lane = lanes[slot.id];
+    if (!lane) continue;
+    const states = catalog.states.filter(
+      (state) => state.slotId === slot.id && lane.properties.stateId.enum?.includes(state.id),
+    );
+    if (!states.length) continue;
+    const group = element('section');
+    group.className = 'dock-template-lane';
+    group.dataset.slotId = slot.id;
+    group.append(element('h2', slot.name || slot.id));
+    for (const state of states) {
+      const name = state.name || state.id;
+      const card = button(undefined, () => {
+        if (
+          publicationId !== expectedPublication ||
+          !activePreview() ||
+          !canControl ||
+          !preview ||
+          preview.busy
+        )
+          return;
+        cue(slot.id, state.id);
+      });
+      card.className = 'dock-template-card';
+      Object.assign(card.dataset, {
+        slotId: slot.id,
+        stateId: state.id,
+        templateId: state.templateId,
+      });
+      card.title = `Preview ${name}`;
+      const imageUrl = dockThumbnailUrl(state.templateId);
+      if (imageUrl) {
+        const image = element('img');
+        image.className = 'dock-template-image';
+        image.alt = '';
+        image.loading = 'lazy';
+        image.decoding = 'async';
+        image.addEventListener('error', () => {
+          image.hidden = true;
+        });
+        image.src = imageUrl;
+        card.append(image);
+      }
+      const caption = element('span', name);
+      caption.className = 'dock-template-name';
+      const indicators = element('span');
+      indicators.className = 'dock-template-status';
+      card.append(caption, indicators);
+      group.append(card);
+      cards.push({ card, indicators, state });
+    }
+    dockTemplateList.append(group);
+  }
+  if (!cards.length) return;
+  dockTemplates.hidden = false;
+  setTemplatesCollapsed(templatesCollapsed);
+  refreshDockTemplates = () => {
+    const active = activePreview() && canControl && publicationId === expectedPublication;
+    dockTemplates.hidden = !active;
+    if (!active) delete layout.dataset.templates;
+    else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
+    const selection = selected();
+    const previewSlots = preview?.player.element?.getPlayoutSnapshot?.()?.slots;
+    const programSlots = player?.element?.getPlayoutSnapshot?.()?.slots;
+    for (const { card, indicators, state } of cards) {
+      const chosen = selection.slotId === state.slotId && selection.stateId === state.id;
+      const shown = (slots) => {
+        const slot = slots?.[state.slotId];
+        return (slot?.incoming ?? slot?.current)?.stateId === state.id;
+      };
+      card.dataset.selected = String(chosen);
+      card.dataset.preview = String(shown(previewSlots));
+      card.dataset.program = String(shown(programSlots));
+      card.setAttribute('aria-pressed', String(chosen));
+      card.disabled = !active || !preview || preview.busy;
+      indicators.replaceChildren();
+      if (chosen) indicators.append(element('span', 'Selected'));
+      for (const [deck, slots] of [
+        ['preview', previewSlots],
+        ['program', programSlots],
+      ]) {
+        if (!shown(slots)) continue;
+        const badge = element('span', deck === 'preview' ? 'Preview' : 'Program');
+        badge.dataset.deck = deck;
+        indicators.append(badge);
+      }
+    }
+  };
 }
 
 function placeSharedPointer() {
@@ -718,12 +855,16 @@ function mountLaneControls(lanes, actions) {
     );
     refresh();
   }
-  function showStates() {
+  function showStates(requestedState) {
     const schema = lanes[lane.select.value].properties.stateId;
     state = selectField(
       'Template state',
       schema,
-      active()?.stateId || schema.default || schema.enum?.find(Boolean) || '',
+      (typeof requestedState === 'string' ? requestedState : undefined) ||
+        active()?.stateId ||
+        schema.default ||
+        schema.enum?.find(Boolean) ||
+        '',
     );
     stateHost.replaceChildren(state.field);
     state.select.addEventListener('change', showFields);
@@ -731,6 +872,23 @@ function mountLaneControls(lanes, actions) {
   }
   lane.select.addEventListener('change', showStates);
   showStates();
+  mountDockTemplates(
+    lanes,
+    () => ({ slotId: lane.select.value, stateId: state.select.value }),
+    (slotId, stateId) => {
+      if (lane.select.value !== slotId || state.select.value !== stateId) {
+        lane.select.value = slotId;
+        showStates(stateId);
+      }
+      const values = previewDeck.values(form);
+      previewDeck.run({
+        kind: 'action',
+        actionId: 'transition.take',
+        payload: { slotId, stateId, ...(Object.keys(values).length ? { data: values } : {}) },
+      });
+    },
+  );
+  refreshDockTemplates();
   return refresh;
 }
 
@@ -815,6 +973,7 @@ function mountCustomActions(actions) {
 }
 
 function mountControls() {
+  clearDockTemplates();
   operatorFields.replaceChildren();
   refreshForms = () => {};
   if (!canControl && !independentPreview()) return;
@@ -959,6 +1118,8 @@ async function discardPlayer(expectedPublication) {
   player = undefined;
   preview = undefined;
   publicationId = undefined;
+  manifestLocation = undefined;
+  clearDockTemplates();
   operatorFields.replaceChildren();
   refreshForms = () => {};
   currentStep = undefined;
@@ -1022,6 +1183,7 @@ async function applySnapshot(snapshot) {
           return false;
         }
         player = next;
+        manifestLocation = snapshot.manifestUrl;
         fitStage();
       } catch (error) {
         if (abort.signal.aborted) return false;
@@ -1176,5 +1338,13 @@ function start() {
   });
 }
 
+if (dock) {
+  dockTemplatesToggle.addEventListener('click', () => setTemplatesCollapsed(!templatesCollapsed));
+  if (typeof ResizeObserver === 'function')
+    new ResizeObserver(() => {
+      fitStage();
+      placeSharedPointer();
+    }).observe(stage);
+}
 installPopup();
 start();

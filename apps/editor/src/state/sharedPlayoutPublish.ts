@@ -8,6 +8,7 @@ import {
   useRendererPluginSettingsStore,
 } from './pluginSettingsStore';
 import type { ProjectSetDocument } from './projectSet';
+import { withSharedPlayoutDockThumbnails } from './sharedPlayoutThumbnails';
 
 export type SharedPlayoutSource =
   { project: Project; composition: Composition } | { set: ProjectSetDocument };
@@ -92,6 +93,7 @@ export async function buildSharedPlayoutPreview(
     if (plugins.length) await useRendererPluginSettingsStore.getState().initialize();
     signal.throwIfAborted();
     assertStudioRendererPluginsAllowed(plugins);
+    artifacts = await withSharedPlayoutDockThumbnails(snapshot, artifacts, signal);
   } else {
     if (source.composition.rendererPlugins?.length) {
       await awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal);

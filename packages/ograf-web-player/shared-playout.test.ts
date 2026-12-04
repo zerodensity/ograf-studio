@@ -12,12 +12,17 @@ class TestNode {
   className = '';
   disabled = false;
   checked = false;
+  value = '';
+  src = '';
+  title = '';
+  boundsWidth = 0;
   offsetWidth = 330;
   offsetHeight = 200;
   dataset: Record<string, string> = {};
   children: unknown[] = [];
   classList = { add: vi.fn(), remove: vi.fn() };
   private properties = new Map<string, string>();
+  private attributes = new Map<string, string>();
   style = {
     left: '',
     top: '',
@@ -41,6 +46,16 @@ class TestNode {
   }
   append(...children: TestNode[]) {
     this.children.push(...children);
+  }
+  add(option: TestNode) {
+    if (!this.children.length) this.value = option.value;
+    this.append(option);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
   }
   contains(target: unknown): boolean {
     return (
@@ -66,10 +81,14 @@ class TestNode {
     this.capturedPointer = undefined;
   }
   getBoundingClientRect() {
-    return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0 };
+    return {
+      left: parseFloat(this.style.left) || 0,
+      top: parseFloat(this.style.top) || 0,
+      width: this.boundsWidth,
+    };
   }
-  replaceChildren() {
-    this.children = [];
+  replaceChildren(...children: TestNode[]) {
+    this.children = children;
   }
 }
 
@@ -114,8 +133,75 @@ function testPlayer() {
     stop: vi.fn(),
     update: vi.fn(),
     action: vi.fn(),
-    dispose: vi.fn(),
+    dispose: vi.fn(async () => {}),
   };
+}
+
+function coordinatedPlayer() {
+  const catalog = {
+    version: 1,
+    templates: [
+      { id: 'lower', name: 'Lower third' },
+      { id: 'breaking', name: 'Breaking news' },
+      { id: 'bug', name: 'Corner logo' },
+    ],
+    slots: [
+      { id: 'headline', name: 'Headlines', stateIds: ['standard', 'breaking'] },
+      { id: 'corner', name: 'Corner logo', stateIds: ['logo'] },
+    ],
+    states: [
+      {
+        id: 'standard',
+        name: 'Regular lower third with the full template name',
+        slotId: 'headline',
+        templateId: 'lower',
+      },
+      { id: 'breaking', name: 'Breaking news', slotId: 'headline', templateId: 'breaking' },
+      { id: 'logo', name: 'Station logo', slotId: 'corner', templateId: 'bug' },
+    ],
+  };
+  const slots: Record<string, { current?: { stateId: string }; incoming?: { stateId: string } }> =
+    {};
+  const copy = {
+    ...testPlayer(),
+    manifest: {
+      name: 'Broadcast set',
+      v_ografDiscovery: { version: 1, kind: 'package', catalog },
+      v_ografDockThumbnails: {
+        lower: 'assets/dock-thumbnails/template-1.png',
+        breaking: 'assets/dock-thumbnails/template-2.png',
+        bug: 'assets/dock-thumbnails/template-3.png',
+      } as Record<string, string>,
+      schema: {
+        properties: {
+          slots: {
+            properties: Object.fromEntries(
+              catalog.slots.map((slot) => [
+                slot.id,
+                {
+                  title: slot.name,
+                  properties: {
+                    stateId: { enum: ['', ...slot.stateIds] },
+                    data: { properties: {} },
+                  },
+                },
+              ]),
+            ),
+          },
+        },
+      },
+      customActions: ['transition.take', 'transition.patch', 'transition.out'].map((id) => ({
+        id,
+      })),
+    },
+    element: { getPlayoutSnapshot: () => ({ slots }) },
+    renderCharacteristics: { resolution: { width: 1920, height: 1080 } },
+  };
+  copy.action.mockImplementation(async (id, payload) => {
+    if (id === 'transition.take') slots[payload.slotId] = { current: { stateId: payload.stateId } };
+    if (id === 'transition.out') delete slots[payload.slotId];
+  });
+  return { copy, slots };
 }
 
 describe('shared playout startup recovery', () => {
@@ -149,6 +235,10 @@ describe('shared playout startup recovery', () => {
         '#preview-stage',
         '#preview-state',
         '#program-state',
+        '#dock-templates',
+        '#dock-templates-toggle',
+        '#dock-templates-chevron',
+        '#dock-template-list',
       ].map((selector) => [selector, new TestNode()]),
     );
     node('#controls').append(
@@ -172,7 +262,20 @@ describe('shared playout startup recovery', () => {
       'window',
       Object.assign(new TestNode('window'), { innerWidth: 1200, innerHeight: 600 }),
     );
-    vi.stubGlobal('location', { search: '' });
+    vi.stubGlobal('location', {
+      search: '',
+      href: 'http://127.0.0.1:4321/control/operator/?dock=1',
+    });
+    vi.stubGlobal(
+      'Option',
+      class extends TestNode {
+        constructor(text: string, value: string) {
+          super('option');
+          this.textContent = text;
+          this.value = value;
+        }
+      },
+    );
     vi.stubGlobal(
       'EventSource',
       Object.assign(
@@ -467,6 +570,206 @@ describe('shared playout startup recovery', () => {
       ['program', 'Take Out'],
     ]);
   });
+
+  it('groups full-name cards by lane and previews a chosen state without taking Program', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    program.slots.headline = { current: { stateId: 'standard' } };
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 1 }) });
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+
+    expect(node('#dock-templates').hidden).toBe(false);
+    const groups = node('#dock-template-list').children as TestNode[];
+    expect(groups.map((group) => group.dataset.slotId)).toEqual(['headline', 'corner']);
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards.map((card) => card.dataset.stateId)).toEqual(['standard', 'breaking', 'logo']);
+    expect(cards[0]!.querySelectorAll('span')[0]!.textContent).toBe(
+      'Regular lower third with the full template name',
+    );
+    expect(cards[0]!.querySelectorAll('img')[0]!.src).toBe(
+      'http://127.0.0.1:4321/package/assets/dock-thumbnails/template-1.png',
+    );
+    expect(cards[0]!.dataset.program).toBe('true');
+
+    cards[1]!.click();
+    await vi.waitFor(() => expect(cards[1]!.dataset.preview).toBe('true'));
+    expect(local.copy.action).toHaveBeenCalledExactlyOnceWith(
+      'transition.take',
+      { slotId: 'headline', stateId: 'breaking' },
+      {},
+    );
+    expect(program.copy.action).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(cards[1]!.getAttribute('aria-pressed')).toBe('true');
+    expect(cards[0]!.dataset.program).toBe('true');
+    expect(node('#operator-fields').querySelectorAll('select')[1]!.value).toBe('breaking');
+
+    const take = node('#operator-fields')
+      .querySelectorAll('button')
+      .find((item) => item.textContent === 'Take' && item.dataset.deck !== 'preview')!;
+    take.click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body).command).toEqual({
+      kind: 'action',
+      actionId: 'transition.take',
+      payload: { slotId: 'headline', stateId: 'breaking' },
+    });
+  });
+
+  it('keeps cards and lane/state dropdowns synchronized without making dropdown changes a Take', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[2]!.click();
+    await vi.waitFor(() => expect(cards[2]!.dataset.preview).toBe('true'));
+    expect(local.copy.action).toHaveBeenCalledExactlyOnceWith(
+      'transition.take',
+      { slotId: 'corner', stateId: 'logo' },
+      {},
+    );
+    const lane = node('#operator-fields').querySelectorAll('select')[0]!;
+    expect(lane.value).toBe('corner');
+    lane.value = 'headline';
+    lane.emit('change');
+    const state = node('#operator-fields').querySelectorAll('select')[1]!;
+    state.value = 'standard';
+    state.emit('change');
+    expect(cards[0]!.dataset.selected).toBe('true');
+    expect(cards[2]!.dataset.selected).toBe('false');
+    expect(cards[2]!.dataset.preview).toBe('true');
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('collapses the dock rail accessibly and sizes monitors to the remaining dock width', async () => {
+    dom.documentElement.dataset.dock = '';
+    Object.assign(window, { innerWidth: 400 });
+    node('#stage').boundsWidth = 175;
+    const program = coordinatedPlayer();
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    expect(node('#layout').dataset.templates).toBe('collapsed');
+    expect(node('#dock-templates-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(node('#stage').style.getPropertyValue('--graphic-width')).toBe('175px');
+    node('#dock-templates-toggle').click();
+    expect(node('#layout').dataset.templates).toBe('expanded');
+    expect(node('#dock-templates-toggle').getAttribute('aria-expanded')).toBe('true');
+    node('#stage').boundsWidth = 155;
+    (window as unknown as TestNode).emit('resize');
+    expect(node('#stage').style.getPropertyValue('--graphic-width')).toBe('155px');
+    node('#dock-templates-toggle').click();
+    expect(node('#layout').dataset.templates).toBe('collapsed');
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://example.com/image.png',
+    '//example.com/image.png',
+    'data:image/png;base64,abc',
+    '../image.png',
+    'assets/dock-thumbnails/../image.png',
+    'assets/dock-thumbnails/%2e%2e/image.png',
+    'assets/dock-thumbnails/image.png?redirect=other',
+    'assets/dock-thumbnails/image.svg',
+  ])('ignores a thumbnail outside the generated PNG paths: %s', async (path) => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    program.copy.manifest.v_ografDockThumbnails.lower = path;
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[0]!.querySelectorAll('img')).toEqual([]);
+    expect(cards[0]!.querySelectorAll('span')[0]!.textContent).toBe(
+      'Regular lower third with the full template name',
+    );
+    expect(cards[1]!.querySelectorAll('img')).toHaveLength(1);
+  });
+
+  it('keeps names usable when thumbnails are missing or fail to load', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    delete program.copy.manifest.v_ografDockThumbnails.lower;
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[0]!.querySelectorAll('img')).toEqual([]);
+    const image = cards[1]!.querySelectorAll('img')[0]!;
+    image.hidden = false;
+    image.emit('error');
+    expect(image.hidden).toBe(true);
+    expect(cards[1]!.querySelectorAll('span')[0]!.textContent).toBe('Breaking news');
+    expect(cards[1]!.disabled).toBe(false);
+  });
+
+  it('blocks duplicate preview clicks and retires old cards as soon as a publication changes', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    const pending = Promise.withResolvers<void>();
+    local.copy.action.mockReturnValueOnce(pending.promise);
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('old', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    cards[2]!.click();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(cards.every((card) => card.disabled)).toBe(true);
+    const next = coordinatedPlayer();
+    mountGraphic.mockResolvedValueOnce(next.copy).mockResolvedValueOnce(coordinatedPlayer().copy);
+    source.emit('snapshot', { ...snapshot('new', [], true), manifestUrl: '/new/set.ograf.json' });
+    expect(node('#dock-templates').hidden).toBe(true);
+    cards[0]!.click();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    await vi.waitFor(() => expect(program.copy.dispose).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(node('#dock-templates').hidden).toBe(false));
+    const newCards = node('#dock-template-list').querySelectorAll('button');
+    expect(newCards[0]).not.toBe(cards[0]);
+    expect(newCards[0]!.querySelectorAll('img')[0]!.src).toBe(
+      'http://127.0.0.1:4321/new/assets/dock-thumbnails/template-1.png',
+    );
+    cards[0]!.click();
+    expect(next.copy.action).not.toHaveBeenCalled();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each(['viewer', 'operator', 'output'])(
+    'does not show a thumbnail rail in the %s page',
+    async (role) => {
+      if (role === 'output') dom.documentElement.dataset.output = '';
+      mountGraphic.mockResolvedValueOnce(coordinatedPlayer().copy);
+      await import('./shared-playout.js');
+      source.emit('snapshot', snapshot('set', [], role === 'operator'));
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+      expect(node('#dock-templates').hidden).toBe(true);
+      expect(node('#dock-template-list').children).toEqual([]);
+      expect(mountGraphic).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it('shows a dock viewer the shared session alone', async () => {
     dom.documentElement.dataset.dock = '';
