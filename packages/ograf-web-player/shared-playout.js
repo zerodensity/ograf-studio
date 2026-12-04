@@ -20,6 +20,7 @@ const sharedPointer = document.querySelector('#shared-pointer');
 const previewStage = document.querySelector('#preview-stage');
 const previewState = document.querySelector('#preview-state');
 const programState = document.querySelector('#program-state');
+const dockWorkflow = document.querySelector('#dock-workflow');
 const dockTemplates = document.querySelector('#dock-templates');
 const dockTemplatesToggle = document.querySelector('#dock-templates-toggle');
 const dockTemplatesChevron = document.querySelector('#dock-templates-chevron');
@@ -95,6 +96,19 @@ function independentPreview() {
   return !canControl && !syncViewers;
 }
 
+function singleDockWorkflow() {
+  return dock && layout.dataset.dockWorkflow === 'single';
+}
+
+function showDockWorkflow(value) {
+  const mode = value === 'single' ? 'single' : 'dual';
+  layout.dataset.dockWorkflow = dockWorkflow.value = mode;
+  if (singleDockWorkflow()) stopPreviewRehearsal(preview);
+  fitStage();
+  refreshForms();
+  refreshStatus();
+}
+
 function refreshFeedback() {
   const ready = activePreview() && (synchronized || independentPreview());
   title.hidden = status.hidden = ready;
@@ -163,7 +177,12 @@ function refreshStatus() {
     button.disabled =
       button.dataset.unavailable === 'true' ||
       (button.dataset.deck === 'preview'
-        ? !preview || preview.busy || Boolean(nativeCue) || Boolean(templateTake)
+        ? singleDockWorkflow() ||
+          !preview ||
+          preview.busy ||
+          Boolean(preview.workflowStop) ||
+          Boolean(nativeCue) ||
+          Boolean(templateTake)
         : !ready ||
           Boolean(sending) ||
           Boolean(templateTake) ||
@@ -194,7 +213,7 @@ function fitStage() {
     const height = dock ? window.innerHeight * 0.4 : window.innerHeight;
     const room = dock
       ? monitor.getBoundingClientRect().width ||
-        (preview ? window.innerWidth / 2 : window.innerWidth)
+        (preview && !singleDockWorkflow() ? window.innerWidth / 2 : window.innerWidth)
       : window.innerWidth;
     const width = Math.min(room, (height * resolution.width) / resolution.height);
     monitor.style.setProperty('--graphic-width', `${width}px`);
@@ -230,7 +249,7 @@ function dockThumbnailUrl(templateId) {
   return new URL(path, new URL(manifestLocation, location.href)).href;
 }
 
-/** The cards select existing public states and rehearse them on the local Preview copy only. */
+/** Cards select public states. The dual-monitor workflow also rehearses them locally. */
 function mountDockTemplates(lanes, selected, cue) {
   const catalog = player.manifest.v_ografDiscovery?.catalog;
   if (!dock || !canControl || !Array.isArray(catalog?.slots) || !Array.isArray(catalog.states))
@@ -255,8 +274,7 @@ function mountDockTemplates(lanes, selected, cue) {
           publicationId !== expectedPublication ||
           !activePreview() ||
           !canControl ||
-          !preview ||
-          preview.busy
+          (!singleDockWorkflow() && (!preview || preview.busy || preview.workflowStop))
         )
           return;
         cue(slot.id, state.id);
@@ -300,7 +318,10 @@ function mountDockTemplates(lanes, selected, cue) {
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
     const selection = selected();
-    const previewSlots = preview?.player.element?.getPlayoutSnapshot?.()?.slots;
+    const single = singleDockWorkflow();
+    const previewSlots = single
+      ? undefined
+      : preview?.player.element?.getPlayoutSnapshot?.()?.slots;
     const programSlots = player?.element?.getPlayoutSnapshot?.()?.slots;
     for (const { card, indicators, state } of cards) {
       const chosen = selection.slotId === state.slotId && selection.stateId === state.id;
@@ -312,7 +333,9 @@ function mountDockTemplates(lanes, selected, cue) {
       card.dataset.preview = String(shown(previewSlots));
       card.dataset.program = String(shown(programSlots));
       card.setAttribute('aria-pressed', String(chosen));
-      card.disabled = !active || !preview || preview.busy;
+      card.disabled =
+        !active || (!single && (!preview || preview.busy || Boolean(preview.workflowStop)));
+      card.title = `${single ? 'Select' : 'Preview'} ${state.name || state.id}`;
       indicators.replaceChildren();
       if (chosen) indicators.append(element('span', 'Selected'));
       for (const [deck, slots] of [
@@ -439,6 +462,7 @@ function nativeCandidateReady() {
   return (
     preview?.prepared &&
     !preview.busy &&
+    !preview.workflowStop &&
     !nativeCue &&
     preview.catalogId === dockInventory?.id &&
     dockInventory?.id === announcedDockCatalogId &&
@@ -495,9 +519,11 @@ function mountNativeDockTemplates() {
     dockTemplates.hidden = !active;
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
+    const single = singleDockWorkflow();
     for (const { card, indicators, template } of cards) {
       const selected = selectedTemplateId === template.id;
       const rehearsed =
+        !single &&
         preview?.catalogId === catalogId &&
         preview.templateId === template.id &&
         preview.currentStep !== undefined;
@@ -507,6 +533,7 @@ function mountNativeDockTemplates() {
       card.dataset.program = String(onAir);
       card.setAttribute('aria-pressed', String(selected));
       card.disabled = !active || Boolean(templateTake);
+      card.title = `${single ? 'Select' : 'Preview'} ${template.name}`;
       indicators.replaceChildren();
       if (selected) indicators.append(element('span', nativeCue ? 'Loading…' : 'Selected'));
       for (const [deck, showing] of [
@@ -525,8 +552,32 @@ function mountNativeDockTemplates() {
 async function disposePreview(copy) {
   if (!copy) return;
   // Stop a native Play before disposal so a superseded rehearsal cannot keep sounding.
-  if (copy.busy) await copy.player.stop({ skipAnimation: true }).catch(() => undefined);
+  if (copy.workflowStop) await copy.workflowStop;
+  else if (copy.busy) await copy.player.stop({ skipAnimation: true }).catch(() => undefined);
   await copy.player.dispose();
+}
+
+function stopPreviewRehearsal(copy) {
+  if (!copy?.rehearsing || copy.workflowStop) return;
+  copy.workflowStop = copy.player
+    .stop({ skipAnimation: true })
+    .then(
+      () => {
+        copy.currentStep = undefined;
+        copy.rehearsing = false;
+      },
+      (error) => {
+        if (preview === copy)
+          showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
+      },
+    )
+    .finally(() => {
+      copy.workflowStop = undefined;
+      if (preview === copy) {
+        refreshForms();
+        refreshStatus();
+      }
+    });
 }
 
 /** Decode/load on a hidden host first; a failed rehearsal never changes the shared Program. */
@@ -580,10 +631,15 @@ async function cueNativeTemplate(template) {
     fitStage();
     mountControls();
     refreshStatus();
+    if (singleDockWorkflow()) {
+      copy.prepared = true;
+      return;
+    }
+    copy.rehearsing = true;
     const change = await runCommandOn(next, { kind: 'play', delta: 1 }, {});
     await waitForGraphicImages(next, request.abort.signal);
     if (!current() || preview !== copy) return;
-    copy.currentStep = change.currentStep;
+    if (copy.rehearsing && !copy.workflowStop) copy.currentStep = change.currentStep;
     copy.prepared = true;
   } catch (error) {
     if (current() && !request.abort.signal.aborted)
@@ -1335,6 +1391,7 @@ function decks() {
 /** A row of buttons for one deck, named when the page has two. */
 function deckRow(deck) {
   const group = row();
+  if (deck === previewDeck) group.dataset.deck = 'preview';
   if (preview) {
     const caption = element('span', deck === previewDeck ? 'Preview' : 'Program');
     caption.className = 'deck-caption';
@@ -1484,6 +1541,7 @@ function mountLaneControls(lanes, actions) {
         lane.select.value = slotId;
         showStates(stateId);
       }
+      if (singleDockWorkflow()) return;
       const values = previewDeck.values(form);
       previewDeck.run({
         kind: 'action',
@@ -1581,6 +1639,7 @@ function mountNativeDeckControls(kind, copy) {
   const graphic = local ? copy?.player : copy;
   const name = graphic?.manifest.name || (local ? 'Select a template' : 'Program');
   const group = panel(`${local ? 'Preview' : 'Program'} · ${name}`);
+  const legend = group.firstElementChild;
   group.className = 'dock-native-deck';
   group.dataset.deck = kind;
   if (!graphic) {
@@ -1599,6 +1658,7 @@ function mountNativeDeckControls(kind, copy) {
   };
   const transport = row();
   transport.className += ' deck-row';
+  transport.dataset.deck = kind;
   const back = deckButton(local ? previewDeck : programDeck, '⏮ Back', () =>
     deck.run({ kind: 'play', delta: -1 }),
   );
@@ -1654,7 +1714,10 @@ function mountNativeDeckControls(kind, copy) {
       );
     }
     choice.select.addEventListener('change', () => showFields());
-    group.append(
+    const actionFields = element('div');
+    actionFields.className = 'dock-native-action-fields';
+    actionFields.dataset.deck = kind;
+    actionFields.append(
       choice.field,
       actionHost,
       deckButton(local ? previewDeck : programDeck, local ? 'Preview action' : 'Run action', () =>
@@ -1664,12 +1727,19 @@ function mountNativeDeckControls(kind, copy) {
         ),
       ),
     );
+    group.append(actionFields);
     showFields();
   }
   return () => {
     back.dataset.unavailable = String(deck.step() === undefined);
     next.textContent = deck.step() === undefined ? 'Take In ▶' : 'Next ⏭';
-    if (take) take.dataset.unavailable = String(!nativeCandidateReady());
+    if (take) {
+      const ready = nativeCandidateReady();
+      take.dataset.unavailable = String(!ready);
+      group.dataset.nextTemplate = String(ready);
+      const label = `${singleDockWorkflow() ? 'Next template' : 'Preview'} · ${name}`;
+      if (legend.textContent !== label) legend.textContent = label;
+    }
     form.refresh(local ? copy.data : data);
   };
 }
@@ -1738,13 +1808,20 @@ async function runGraphicCommand(command, options, currentPublication) {
 /** Runs a Preview button's command on this page's own copy only. */
 async function sendPreviewCommand(command) {
   const copy = preview;
-  if (!copy || copy.busy || templateTake) return;
+  if (singleDockWorkflow() || !copy || copy.busy || copy.workflowStop || templateTake) return;
+  if (command.kind !== 'stop') copy.rehearsing = true;
   copy.busy = true;
   showError();
   refreshStatus();
   try {
     const change = await runCommandOn(copy.player, command, {});
-    if ('currentStep' in change) copy.currentStep = change.currentStep;
+    if (
+      'currentStep' in change &&
+      !copy.workflowStop &&
+      (copy.rehearsing || command.kind === 'stop')
+    )
+      copy.currentStep = change.currentStep;
+    if (command.kind === 'stop') copy.rehearsing = false;
     if (change.data) copy.data = { ...copy.data, ...change.data };
   } catch (error) {
     if (preview === copy)
@@ -2191,6 +2268,22 @@ function start() {
 }
 
 if (dock) {
+  let savedWorkflow;
+  try {
+    savedWorkflow = window.localStorage.getItem('ograf-dock-workflow');
+  } catch {
+    // Browser docks with storage disabled use the default and can still switch views.
+  }
+  showDockWorkflow(savedWorkflow);
+  dockWorkflow.addEventListener('change', () => {
+    if (!canControl) return;
+    showDockWorkflow(dockWorkflow.value);
+    try {
+      window.localStorage.setItem('ograf-dock-workflow', dockWorkflow.value);
+    } catch {
+      // The current dock can still use the selected view.
+    }
+  });
   dockTemplatesToggle.addEventListener('click', () => setTemplatesCollapsed(!templatesCollapsed));
   if (typeof ResizeObserver === 'function')
     new ResizeObserver(() => {

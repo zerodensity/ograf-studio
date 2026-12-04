@@ -59,6 +59,7 @@
       /* The dock's own preview copy and the two monitor names show only beside it. */
       #preview-stage,
       #dock-templates,
+      #dock-workflow-toolbar,
       .monitor-caption {
         display: none;
       }
@@ -111,20 +112,20 @@
         resize: vertical;
       }
       /*
-       * In a dock: the controls always open below the monitors. An operator gets two monitors,
-       * the local preview copy beside the shared session; a viewer gets the session alone.
+       * In a dock: the controls stay below the monitors. Operators choose a single Program
+       * monitor or Preview beside Program; viewers see the shared session alone.
        */
       :root[data-dock] #layout {
         display: grid;
         grid-template-columns: var(--dock-rail-width, 0px) minmax(0, 1fr) minmax(0, 1fr);
-        grid-template-rows: auto auto auto minmax(0, 1fr);
+        grid-template-rows: auto auto auto auto minmax(0, 1fr);
         align-items: stretch;
         justify-items: stretch;
       }
       :root[data-dock] #stage {
         position: relative;
         inset: auto;
-        grid-area: 2 / 2 / auto / -1;
+        grid-area: 3 / 2 / auto / -1;
       }
       :root[data-dock] #layout[data-preview] #stage {
         grid-column: 3;
@@ -135,9 +136,10 @@
         display: grid;
         place-content: center;
         overflow: hidden;
-        grid-area: 2 / 2;
+        grid-area: 3 / 2;
       }
-      :root[data-dock] #layout[data-preview] .monitor-caption {
+      :root[data-dock] #layout[data-preview] .monitor-caption,
+      :root[data-dock] #layout[data-dock-workflow='single'] #program-caption {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
@@ -159,7 +161,8 @@
         white-space: nowrap;
       }
       /* The monitor names carry each copy's state, so the pop-up's own heading is not needed. */
-      :root[data-dock] #layout[data-preview] .preview-fullscreen-data-heading {
+      :root[data-dock] #layout[data-preview] .preview-fullscreen-data-heading,
+      :root[data-dock] #layout[data-dock-workflow='single'] .preview-fullscreen-data-heading {
         display: none;
       }
       /* A deck's buttons share the width under its name, so every deck's row lines up. */
@@ -173,11 +176,11 @@
         white-space: normal;
       }
       #preview-caption {
-        grid-area: 1 / 2;
+        grid-area: 2 / 2;
         color: #7fdc97;
       }
       #program-caption {
-        grid-area: 1 / 3;
+        grid-area: 2 / 3;
         color: #ff8f8f;
       }
       .deck-caption {
@@ -194,12 +197,12 @@
         color: #ff8f8f;
       }
       :root[data-dock] #feedback {
-        grid-area: 3 / 2 / auto / -1;
+        grid-area: 4 / 2 / auto / -1;
         margin: 12px;
       }
       :root[data-dock] #controls {
         position: static;
-        grid-area: 4 / 2 / auto / -1;
+        grid-area: 5 / 2 / auto / -1;
         min-height: 0;
         width: auto;
         max-height: none;
@@ -220,6 +223,56 @@
         pointer-events: none;
       }
       :root[data-dock] :is(#move-controls > span, #fullscreen, #controls-hint) {
+        display: none !important;
+      }
+      :root[data-dock] #layout[data-role='operator'] #dock-workflow-toolbar {
+        display: flex;
+        grid-area: 1 / 2 / auto / -1;
+        align-items: center;
+        min-width: 0;
+        padding: 3px 6px;
+        border-bottom: 1px solid #343c49;
+        background: #1b2028;
+        font-size: 11px;
+      }
+      #dock-workflow-toolbar > label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      #dock-workflow {
+        box-sizing: border-box;
+        width: 152px;
+        max-width: 100%;
+        min-width: 0;
+        height: 22px;
+        padding: 1px 4px;
+        border: 1px solid #58616d;
+        border-radius: 2px;
+        background: #252d38;
+        color: inherit;
+        font: inherit;
+      }
+      #dock-workflow:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'] :is(#stage, #program-caption) {
+        grid-column: 2 / -1;
+        border-left: 0;
+      }
+      :root[data-dock]
+        #layout[data-dock-workflow='single']
+        :is(
+          #preview-stage,
+          #preview-caption,
+          .dock-native-deck[data-deck='preview']:not([data-next-template='true'])
+        ),
+      :root[data-dock]
+        #layout[data-dock-workflow='single']
+        #operator-fields
+        [data-deck='preview']:not(.dock-native-deck) {
         display: none !important;
       }
       :root[data-dock] #layout[data-templates='expanded'] {
@@ -332,6 +385,9 @@
       .dock-native-deck > legend {
         overflow-wrap: anywhere;
       }
+      .dock-native-action-fields {
+        display: contents;
+      }
       #dock-program-take {
         width: 100%;
         border-color: #bc6767;
@@ -415,6 +471,15 @@
     <script type="module" src="./shared-playout.js"></script>
   </head>
   <body id="layout" class="preview-stage-wrap" data-preview-overlay>
+    <div id="dock-workflow-toolbar" role="toolbar" aria-label="Dock view">
+      <label>
+        <span>View</span>
+        <select id="dock-workflow">
+          <option value="dual">Preview + Program</option>
+          <option value="single">Single monitor</option>
+        </select>
+      </label>
+    </div>
     <aside id="dock-templates" aria-label="Templates" hidden>
       <button
         id="dock-templates-toggle"

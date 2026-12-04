@@ -613,6 +613,11 @@ open below them. Every command has a button in each of two sets:
 - **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
   them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
 
+Use **View** at the top of the dock to switch between **Preview + Program** and **Single monitor**.
+Single monitor shows what's on air with the Program controls below it. Selecting a template still
+requires a **Take** before it goes live. The dock remembers your choice in this browser, and changing
+views leaves the live graphic running.
+
 **Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
 as changed; **Update data** then sends them to the Live session. In a template set, each lane has
 the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
