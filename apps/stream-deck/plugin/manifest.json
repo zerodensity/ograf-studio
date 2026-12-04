@@ -1,0 +1,43 @@
+{
+  "$schema": "https://schemas.elgato.com/streamdeck/plugins/manifest.json",
+  "UUID": "com.zerodensity.ograf-studio",
+  "Name": "OGraf Studio",
+  "Category": "OGraf Studio",
+  "CategoryIcon": "icons/studio",
+  "Author": "Zero Density",
+  "Description": "Control a single OGraf Studio Shared Live graphic from Stream Deck.",
+  "Icon": "icons/plugin",
+  "Version": "0.1.0.0",
+  "CodePath": "plugin.js",
+  "PropertyInspectorPath": "settings.html",
+  "SDKVersion": 2,
+  "Software": { "MinimumVersion": "6.6" },
+  "Nodejs": { "Version": "20" },
+  "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Actions": [
+    {
+      "UUID": "com.zerodensity.ograf-studio.next",
+      "Name": "Take In / Next",
+      "Icon": "icons/next",
+      "Tooltip": "Take in the published graphic or advance one Step.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/next", "Title": "IN / NEXT", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.previous",
+      "Name": "Previous Step",
+      "Icon": "icons/previous",
+      "Tooltip": "Return to the previous Step of the published graphic.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/previous", "Title": "PREVIOUS", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.out",
+      "Name": "Take Out",
+      "Icon": "icons/out",
+      "Tooltip": "Run the published graphic’s authored exit.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/out", "Title": "TAKE OUT", "TitleAlignment": "bottom" }]
+    }
+  ]
+}
