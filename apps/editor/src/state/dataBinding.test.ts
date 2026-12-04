@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildEmbeddedImageNameSources,
+  createAsset,
   createFieldDefinition,
+  createImageLayer,
   createRectangleLayer,
   createTextLayer,
   createLayerVisualRule,
@@ -85,6 +88,89 @@ describe('designer binding values', () => {
 });
 
 describe('resolveEffectiveElement', () => {
+  it('looks up exact embedded names in asset order and preserves explicit mappings', () => {
+    const assets = [
+      createAsset({
+        id: 'other-kind',
+        name: 'Home.png',
+        kind: 'source',
+        dataUri: 'data:application/octet-stream;base64,YQ==',
+      }),
+      createAsset({
+        id: 'home',
+        name: 'Home logo',
+        originalFileName: 'Home.png',
+        dataUri: 'data:image/png;base64,Yg==',
+      }),
+      createAsset({ id: 'later', name: 'Home.png', dataUri: 'data:image/png;base64,Yw==' }),
+      createAsset({ id: 'prototype', name: '__proto__', dataUri: 'data:image/png;base64,ZA==' }),
+    ];
+    const layer = createImageLayer();
+    if (layer.element.type !== 'image') throw new Error('Expected image layer.');
+    layer.element.src = '/fallback.png';
+    const field = createFieldDefinition('image-url', { defaultValue: 'Home.png' });
+    const sources = buildEmbeddedImageNameSources(assets);
+    expect(sources['Home.png']).toBe('asset:home');
+    expect(sources['Home logo']).toBe('asset:home');
+    expect(Object.hasOwn(sources, '__proto__')).toBe(true);
+    expect(sources['__proto__']).toBe('asset:prototype');
+
+    layer.bindings = [{ fieldId: field.id, targetProperty: 'src', imageLookup: 'embedded-name' }];
+    expect(resolveEffectiveElement(layer, {}, assets, [field])).toMatchObject({
+      src: assets[1]!.dataUri,
+    });
+    expect(
+      resolveEffectiveElement(layer, { [field.id]: 'home.png' }, assets, [field]),
+    ).toMatchObject({ src: '/fallback.png' });
+    expect(
+      resolveEffectiveElement(layer, { [field.id]: 'https://example.test/explicit.png' }, assets, [
+        field,
+      ]),
+    ).toMatchObject({ src: 'https://example.test/explicit.png' });
+    layer.bindings[0]!.valueMap = { 'Home.png': 'asset:later' };
+    expect(resolveEffectiveElement(layer, {}, assets, [field])).toMatchObject({
+      src: assets[2]!.dataUri,
+    });
+  });
+
+  it('evaluates Rules against raw field names and applies opted-in image assignments', () => {
+    const assets = [
+      createAsset({ id: 'home', name: 'Home.png', dataUri: 'data:image/png;base64,YQ==' }),
+      createAsset({ id: 'away', name: 'Away.png', dataUri: 'data:image/png;base64,Yg==' }),
+    ];
+    const layer = createImageLayer();
+    const field = createFieldDefinition('image-url', { defaultValue: 'Home.png' });
+    layer.bindings = [{ fieldId: field.id, targetProperty: 'src', imageLookup: 'embedded-name' }];
+    layer.visualRules = [
+      createLayerVisualRule({
+        fieldId: field.id,
+        operator: 'equals',
+        value: 'Home.png',
+        actions: [
+          {
+            type: 'property',
+            targetProperty: 'src',
+            value: 'Away.png',
+            imageLookup: 'embedded-name',
+          },
+        ],
+      }),
+    ];
+    expect(resolveEffectiveElement(layer, {}, assets, [field])).toMatchObject({
+      src: assets[1]!.dataUri,
+    });
+    const action = layer.visualRules[0]!.actions[0]!;
+    if (action.type !== 'property') throw new Error('Expected property rule.');
+    action.value = 'Missing.png';
+    expect(resolveEffectiveElement(layer, {}, assets, [field])).toMatchObject({
+      src: assets[0]!.dataUri,
+    });
+    delete action.imageLookup;
+    expect(resolveEffectiveElement(layer, {}, assets, [field])).toMatchObject({
+      src: 'Missing.png',
+    });
+  });
+
   it('uses the declared field default when no explicit test value exists', () => {
     const layer = createRectangleLayer();
     const field = createFieldDefinition('color', {

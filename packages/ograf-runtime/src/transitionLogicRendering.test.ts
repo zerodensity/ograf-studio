@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CompiledGraphicDescriptor, CompiledLayer } from '@ograf-editor/ograf-types';
 import {
   createDefaultTransform,
+  createImageElement,
   createLayerEffects,
   createLayerLoopClip,
   createImageSequenceElement,
@@ -169,6 +170,73 @@ function mount(
   });
 }
 beforeEach(() => vi.clearAllMocks());
+
+describe('coordinated mount named images', () => {
+  it('decodes bound images and the next named Rule result before changing the picture', async () => {
+    const parent = new mock.Host();
+    const requested = vi.fn();
+    vi.spyOn(parent.ownerDocument, 'createElement').mockImplementation(() =>
+      Object.assign(new mock.Host(), {
+        ownerDocument: parent.ownerDocument,
+        src: '',
+        complete: true,
+        naturalWidth: 20,
+        decode() {
+          requested(this.src);
+          return Promise.resolve();
+        },
+      }),
+    );
+    const bound = layer(createImageElement({ src: '/fallback.png' }));
+    bound.bindings = [
+      { dataKey: 'logo', sourcePath: [], targetProperty: 'src', imageLookup: 'embedded-name' },
+    ];
+    const ruled = { ...layer(createImageElement({ src: '/old.png' })), id: 'rule-image' };
+    ruled.visualRules = [
+      {
+        id: 'matching-name',
+        name: 'Matching name',
+        enabled: true,
+        dataKey: 'logo',
+        sourcePath: [],
+        operator: 'equals',
+        value: 'Macau.png',
+        actions: [
+          {
+            type: 'property',
+            targetProperty: 'src',
+            value: 'Override image',
+            imageLookup: 'embedded-name',
+          },
+        ],
+      },
+    ];
+    const scene = descriptor([bound, ruled]);
+    scene.imageNameSources = {
+      'Macau.png': '/assets/macau.png',
+      'Override image': '/assets/alternate.png',
+    };
+    const mounted = mount([bound, ruled], {
+      parent: parent as unknown as HTMLElement,
+      descriptor: scene,
+      data: { logo: 'Unknown.png' },
+    });
+    const next = { logo: 'Macau.png' };
+    const stage = mounted.stageData!(next);
+    expect(stage).toMatchObject({ loading: true, takeRequired: false });
+    await stage.ready;
+    expect(requested.mock.calls).toEqual([['/assets/macau.png'], ['/assets/alternate.png']]);
+    expect(mock.render.mock.calls.flatMap(([, element]) => element.src ?? [])).not.toContain(
+      '/assets/alternate.png',
+    );
+    mounted.setData(next, 25, true);
+    mounted.render(25, [], false);
+    expect(mock.render.mock.calls.flatMap(([, element]) => element.src ?? [])).toContain(
+      '/assets/alternate.png',
+    );
+    mounted.dispose();
+  });
+});
 
 describe('coordinated mount keyboard Rules', () => {
   function keyboardLayer() {

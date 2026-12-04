@@ -69,8 +69,12 @@ export function resolveCaptureElement(
   layer: CompiledLayer,
   data: Record<string, unknown>,
   composition: Composition,
+  imageNameSources?: Readonly<Record<string, string>>,
 ): Element {
-  return resolveElementAssetReferences(resolveBoundElement(layer, data), composition.assets);
+  return resolveElementAssetReferences(
+    resolveBoundElement(layer, data, undefined, imageNameSources),
+    composition.assets,
+  );
 }
 
 export interface AgentCaptureRequest {
@@ -619,7 +623,7 @@ function buildCompositionDom(
         transform: `translate(${transform.x}px, ${transform.y}px) rotate(${transform.rotation}deg)`,
         transformOrigin: `${transform.transformOriginX * 100}% ${transform.transformOriginY * 100}%`,
       });
-      const element = resolveCaptureElement(layer, data, composition);
+      const element = resolveCaptureElement(layer, data, composition, descriptor.imageNameSources);
       compositionRoot.appendChild(layerRoot);
       renderElementContent(
         layerRoot,
@@ -931,7 +935,12 @@ async function measureTextWithRegisteredFonts(
     compiledLoopElapsedFrames(descriptor, compiled, frame),
     data,
   ).transform;
-  const renderedElement = resolveCaptureElement(compiled, data, measuredComposition);
+  const renderedElement = resolveCaptureElement(
+    compiled,
+    data,
+    measuredComposition,
+    descriptor.imageNameSources,
+  );
   const host = document.createElement('div');
   Object.assign(host.style, {
     position: 'fixed',

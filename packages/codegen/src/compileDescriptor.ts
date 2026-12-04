@@ -26,6 +26,8 @@ import {
   textPathReferenceErrors,
   rendererPluginKey,
   validateRendererPluginSnapshot,
+  buildEmbeddedImageNameSources,
+  isElementImageSourceBinding,
   resolveElementAssetReferences,
   resolveAssetValue,
   assetReference,
@@ -70,6 +72,9 @@ export function compileDescriptor(
   const assetUrls = new Map(
     composition.assets.map((asset) => [assetReference(asset.id), asset.dataUri]),
   );
+  let imageNameSources: Record<string, string> | undefined;
+  const embeddedImageSources = () =>
+    (imageNameSources ??= buildEmbeddedImageNameSources(composition.assets));
   const dataExposure = compileDataExposure(composition.dataFields);
   const modifierGroups = new Set(
     composition.layers.flatMap((layer) =>
@@ -267,6 +272,10 @@ export function compileDescriptor(
                 targetProperty: migrateShaderBindingTarget(binding.targetProperty),
                 ...(binding.sourcePath?.length ? { sourcePath: [...binding.sourcePath] } : {}),
                 ...(binding.valueMap ? { valueMap: structuredClone(binding.valueMap) } : {}),
+                ...(binding.imageLookup === 'embedded-name' &&
+                isElementImageSourceBinding(element, binding.targetProperty)
+                  ? { imageLookup: binding.imageLookup }
+                  : {}),
               },
             ];
       }),
@@ -289,7 +298,9 @@ export function compileDescriptor(
           if (
             action.type === 'property' &&
             action.targetProperty === 'src' &&
-            typeof action.value === 'string'
+            typeof action.value === 'string' &&
+            (action.imageLookup !== 'embedded-name' ||
+              !Object.hasOwn(embeddedImageSources(), action.value))
           )
             action.value = assetUrls.get(action.value) ?? action.value;
           if (
@@ -416,9 +427,36 @@ export function compileDescriptor(
     }
   }
 
+  const usesImageNameLookup = [
+    ...layers,
+    ...collections.flatMap(({ prototypeLayers }) => prototypeLayers),
+  ].some(
+    (layer) =>
+      layer.bindings?.some((binding) => binding.imageLookup === 'embedded-name') ||
+      layer.visualRules?.some(
+        (rule) =>
+          rule.enabled &&
+          rule.actions.some(
+            (action) =>
+              action.type === 'property' &&
+              action.targetProperty === 'src' &&
+              action.imageLookup === 'embedded-name',
+          ),
+      ),
+  );
   return {
     width: composition.width,
     height: composition.height,
+    ...(usesImageNameLookup
+      ? {
+          imageNameSources: Object.fromEntries(
+            Object.entries(embeddedImageSources()).map(([name, source]) => [
+              name,
+              assetUrls.get(source) ?? source,
+            ]),
+          ),
+        }
+      : {}),
     ...(composition.crop ? { crop: { ...composition.crop } } : {}),
     backgroundColor:
       composition.backgroundPaint === undefined ? composition.backgroundColor : 'transparent',

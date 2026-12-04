@@ -25,6 +25,7 @@ import {
   type RuntimeVisualRuleEffect,
 } from './runtimeVisualRules';
 import { resolveLayerBindingEffects, resolveLayerBindingElement } from './runtimeBindings';
+import type { RuntimeImageNameSources } from './runtimeImageNames';
 import lottie, { type AnimationItem } from 'lottie-web/build/player/lottie_light_canvas.js';
 import { mountPattern, applyPatternPaint } from './patternRendering';
 import { disposeLayerEffects, waitForLayerEffectsReady, type GpuWork } from './effectCompositing';
@@ -1526,9 +1527,16 @@ export function resolveBoundElement(
   layer: CompiledLayer,
   data: Record<string, unknown>,
   effect?: RuntimeVisualRuleEffect | null,
+  imageNameSources?: RuntimeImageNameSources,
 ): Element {
   const resolved = prepareModifierTextElement(
-    resolveVisualRuleElement(layer, data, resolveLayerBindingElement(layer, data), effect),
+    resolveVisualRuleElement(
+      layer,
+      data,
+      resolveLayerBindingElement(layer, data, imageNameSources),
+      effect,
+      imageNameSources,
+    ),
     layer.modifiers,
   );
   if (layer.textPath && resolved.type === 'text') {

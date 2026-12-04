@@ -1898,7 +1898,12 @@ export const useProjectStore = create<ProjectStore>()(
           const authored = current(layer);
           try {
             return {
-              element: resolveDesignerElement(authored, values, fields),
+              element: resolveDesignerElement(
+                authored,
+                values,
+                fields,
+                current(composition.assets),
+              ),
               effects: resolveDesignerEffects(authored, authored.effects, values, fields),
             };
           } catch {

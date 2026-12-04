@@ -22,6 +22,7 @@ import type {
   FrameCue,
   RendererPluginSnapshot,
   FieldDefinition,
+  ImageLookupMode,
 } from '@ograf-editor/scene-model';
 
 export interface CompiledLayerBinding {
@@ -31,6 +32,9 @@ export interface CompiledLayerBinding {
   /** Runtime-expanded collection item index; absent for ordinary/object bindings. */
   itemIndex?: number;
   valueMap?: Record<string, string | number | boolean | GradientPaint>;
+  imageLookup?: ImageLookupMode;
+  /** A shared component's placement override resolves names in the owning template. */
+  imageLookupTemplateId?: string;
 }
 
 /** A data comparison with field ids resolved to the runtime data keys. */
@@ -225,6 +229,8 @@ export interface CompiledGraphicDescriptor {
   dataExposure?: Record<string, CompiledDataExposure>;
   /** Includes internal defaults omitted from the public OGraf controller schema. */
   dataDefaults?: Record<string, unknown>;
+  /** Embedded image names in this composition and their runtime sources. */
+  imageNameSources?: Record<string, string>;
   /** Editable field identity/ownership retained for package recovery, outside public GDD. */
   sourceDataFields?: FieldDefinition[];
   /** Studio import metadata. Absent preserves legacy selection; an empty list selects no fields. */

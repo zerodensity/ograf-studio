@@ -1,6 +1,8 @@
 import {
   applyElementDataValues,
+  isElementImageSourceBinding,
   parseEffectProperty,
+  resolveEmbeddedImageNameSource,
   valueAtSourcePath,
   withEffectParameter,
   type Element,
@@ -10,6 +12,7 @@ import {
 } from '@ograf-editor/scene-model';
 import type { CompiledLayer } from '@ograf-editor/ograf-types';
 import { runtimeCollectionItemSelection } from './runtimeCollections';
+import { runtimeBindingImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
 
 export function resolveLayerBindingTransform(
   layer: CompiledLayer,
@@ -42,6 +45,7 @@ export function resolveLayerBindingTransform(
 export function resolveLayerBindingElement(
   layer: CompiledLayer,
   data: Record<string, unknown>,
+  imageNameSources?: RuntimeImageNameSources,
 ): Element {
   const bindings = layer.bindings ?? (layer.binding ? [layer.binding] : []);
   if (bindings.length === 0) return layer.element;
@@ -56,7 +60,21 @@ export function resolveLayerBindingElement(
         itemIndex === undefined ? root : Array.isArray(root) ? root[itemIndex] : undefined;
       const value = valueAtSourcePath(itemValue, binding.sourcePath);
       if (value === undefined) continue;
-      yield [binding.targetProperty, binding.valueMap?.[String(value)] ?? value] as const;
+      let mapped;
+      if (binding.valueMap) {
+        const valueKey = String(value);
+        if (Object.hasOwn(binding.valueMap, valueKey)) mapped = binding.valueMap[valueKey];
+      }
+      const resolved =
+        mapped ??
+        (binding.imageLookup === 'embedded-name' &&
+        isElementImageSourceBinding(layer.element, binding.targetProperty)
+          ? resolveEmbeddedImageNameSource(
+              value,
+              runtimeBindingImageNames(layer, binding, imageNameSources),
+            )
+          : value);
+      if (resolved !== undefined) yield [binding.targetProperty, resolved] as const;
     }
   }
   return applyElementDataValues(layer.element, values());
