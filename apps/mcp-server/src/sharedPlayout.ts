@@ -9,6 +9,7 @@ import {
   MAX_PLAYOUT_REQUEST_BYTES,
 } from '@ograf-editor/agent-tools/playout';
 import { validateManifest } from '@ograf-editor/validation';
+import { createSharedPlayoutOperatorKey } from './sharedPlayoutOperatorKey';
 
 export const SHARED_PLAYOUT_ASSET_FILES = [
   'shared-playout.html',
@@ -169,7 +170,8 @@ type JournalEntry = { revision: number; command: Command };
 type FeedTarget = z.infer<typeof feedTargetSchema>;
 type FeedEntry = z.infer<typeof feedSchema> & { sequence: number };
 type RetainedFeed = { entry: FeedEntry; bytes: number };
-type Audience = 'viewer' | 'operator' | 'studio';
+/** `output` is the on-air page for a browser source: view-only, and it never leaves the shared session. */
+type Audience = 'viewer' | 'output' | 'operator' | 'studio';
 type Publication = {
   id: string;
   assetToken: string;
@@ -345,16 +347,19 @@ function inputLimiter(perSecond: number, burst: number) {
   };
 }
 
-/** The listener serves one live preview and the immutable packages it references. */
+/**
+ * The listener serves one live preview and the immutable packages it references. `operatorToken` is
+ * the secret in the operator and dock links; pass a stored one to keep those links across restarts.
+ */
 export function createSharedPlayoutHost(
   host: string,
   assets: Assets,
   limits: Partial<typeof defaults> = {},
+  operatorToken = createSharedPlayoutOperatorKey(),
 ) {
   const cap = { ...defaults, ...limits };
   const packages = new Map<string, Publication>();
   const subscribers = new Map<Response, Audience>();
-  const operatorToken = randomBytes(24).toString('base64url');
   const operatorPath = `/control/${operatorToken}/`;
   const inputReceipts = new Map<string, { sequence: number; fingerprint: string }>();
   const acceptMovement = inputLimiter(cap.inputMoveRate, cap.inputMoveBurst);
@@ -376,13 +381,24 @@ export function createSharedPlayoutHost(
   };
 
   const viewerEntryUrl = (): URL => new URL('/preview/', origin());
+  const outputEntryUrl = (): URL => new URL('/output/', origin());
   const operatorEntryUrl = (): URL => new URL(operatorPath, origin());
+  // The operator page laid out as a panel: its controls stay open under a small preview.
+  const dockEntryUrl = (): URL => new URL(`${operatorPath}?dock=1`, origin());
+  const entryLinks = () => ({
+    viewerUrl: viewerEntryUrl().href,
+    outputUrl: outputEntryUrl().href,
+    operatorUrl: operatorEntryUrl().href,
+    dockUrl: dockEntryUrl().href,
+  });
   const snapshot = (audience: Audience) => ({
     publicationId: current?.id ?? null,
     manifestUrl:
       (audience === 'studio' ? current?.studioManifestUrl : current?.manifestUrl) ?? null,
-    canControl: audience !== 'viewer',
+    canControl: audience === 'operator' || audience === 'studio',
     ...mode,
+    // Independent viewers get their own controls; the output has none, so it keeps following.
+    ...(audience === 'output' ? { syncViewers: true } : {}),
     revision: current?.commands.length ?? 0,
     commands: current?.commands ?? [],
     feeds: current
@@ -439,13 +455,13 @@ export function createSharedPlayoutHost(
     next();
   });
 
-  function mountView(path: string, audience: 'viewer' | 'operator') {
+  function mountView(path: string, audience: 'viewer' | 'output' | 'operator') {
     const canControl = audience === 'operator';
     const authorize = canControl
       ? requireOperator
       : (_request: Request, _response: Response, next: NextFunction) => next();
     app.get(path, authorize, (_request, response) => {
-      response.redirect(307, canControl ? operatorPath : '/preview/');
+      response.redirect(307, canControl ? operatorPath : `${path}/`);
     });
     app.get(`${path}/`, authorize, (_request, response) => {
       response.type('html').send(assets.get('shared-playout.html'));
@@ -464,6 +480,7 @@ export function createSharedPlayoutHost(
     });
   }
   mountView('/preview', 'viewer');
+  mountView('/output', 'output');
   mountView('/control/:token', 'operator');
 
   function servePackage(request: Request, response: Response) {
@@ -499,9 +516,14 @@ export function createSharedPlayoutHost(
     response.send(file);
   }
   app.get('/s/:token/package/*path', servePackage);
-  app.post(['/preview/command', '/preview/mode', '/preview/input'], () => {
-    throw new PlayoutError(403, 'This link is view-only.');
-  });
+  app.post(
+    ['/preview', '/output'].flatMap((path) =>
+      ['command', 'mode', 'input'].map((action) => `${path}/${action}`),
+    ),
+    () => {
+      throw new PlayoutError(403, 'This link is view-only.');
+    },
+  );
 
   app.post(
     '/control/:token/command',
@@ -702,7 +724,7 @@ export function createSharedPlayoutHost(
     addFile('main.js', mainJs);
     for (const resource of resources) addFile(resource.path, resource.data, resource.base64);
 
-    const links = { viewerUrl: viewerEntryUrl().href, operatorUrl: operatorEntryUrl().href };
+    const links = entryLinks();
     const previous = current;
     if (
       previous &&
@@ -772,7 +794,9 @@ export function createSharedPlayoutHost(
     disconnectClients,
     origin,
     viewerEntryUrl,
+    outputEntryUrl,
     operatorEntryUrl,
+    entryLinks,
     readStudioState: () => snapshot('studio'),
     subscribeStudio: (response: Response) => subscribe(response, 'studio'),
     servePackage,
@@ -807,11 +831,7 @@ export function installSharedPlayoutPublishing(app: Express, host?: SharedPlayou
   }
   router.get('/status', (_request, response) => {
     if (!host?.httpServer.listening) return response.json({ enabled: false });
-    response.json({
-      enabled: true,
-      viewerUrl: host.viewerEntryUrl().href,
-      operatorUrl: host.operatorEntryUrl().href,
-    });
+    response.json({ enabled: true, ...host.entryLinks() });
   });
   router.get('/state', (_request, response) => {
     response.json(activeHost().readStudioState());

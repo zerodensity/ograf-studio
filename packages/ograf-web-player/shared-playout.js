@@ -17,11 +17,23 @@ const viewerSyncControl = document.querySelector('#viewer-sync-control');
 const viewerSync = document.querySelector('#sync-viewers');
 const independentStatus = document.querySelector('#independent-status');
 const sharedPointer = document.querySelector('#shared-pointer');
+const previewStage = document.querySelector('#preview-stage');
+const previewState = document.querySelector('#preview-state');
+const programState = document.querySelector('#program-state');
 
 if (new URLSearchParams(location.search).get('embedded') === '1')
   document.documentElement.dataset.embedded = '';
+/** The on-air output link: the page shows the graphic alone, so faults go to the console. */
+const output = 'output' in document.documentElement.dataset;
+/** The dock link: the controls stay open below a small preview, as a panel in OBS. */
+const dock = 'dock' in document.documentElement.dataset;
 
 let player;
+/**
+ * In a dock, this page's own copy of the graphic: { player, currentStep, busy }. It starts off air
+ * and only the Preview buttons act on it; the shared session never hears of it.
+ */
+let preview;
 let publicationId;
 let announcedPublicationId;
 let mounting;
@@ -68,6 +80,22 @@ function refreshFeedback() {
   feedback.hidden = ready && errorOutput.hidden && retryPreview.hidden;
 }
 
+/**
+ * What a copy of the graphic is showing, for its step indicator. The preview copy is never on
+ * air, so it names its two lane states differently.
+ */
+function stepText(copy, step, shown = 'On air', empty = 'Off air') {
+  const slots = copy?.element?.getPlayoutSnapshot?.()?.slots;
+  const laneOnAir =
+    slots && Object.values(slots).some((slot) => slot.current || slot.incoming || slot.outgoing);
+  const stepCount = copy?.manifest.stepCount ?? 0;
+  return step === undefined || (slots && !laneOnAir)
+    ? laneOnAir
+      ? shown
+      : empty
+    : `Step ${step + 1}${stepCount > 0 ? ` of ${stepCount}` : ''}`;
+}
+
 function refreshStatus() {
   const active = activePreview();
   const independent = active && independentPreview();
@@ -89,18 +117,12 @@ function refreshStatus() {
     controlsOpen = false;
     endDrag();
   }
-  controls.hidden = !active || !controlsOpen;
+  controls.hidden = !active || !(dock || controlsOpen);
   if (!controls.hidden && controlsPosition) placeControls(controlsPosition);
-  const slots = player?.element?.getPlayoutSnapshot?.()?.slots;
-  const laneOnAir =
-    slots && Object.values(slots).some((slot) => slot.current || slot.incoming || slot.outgoing);
-  const stepCount = player?.manifest.stepCount ?? 0;
-  previewStep.textContent =
-    currentStep === undefined || (slots && !laneOnAir)
-      ? laneOnAir
-        ? 'On air'
-        : 'Off air'
-      : `Step ${currentStep + 1}${stepCount > 0 ? ` of ${stepCount}` : ''}`;
+  previewStep.textContent = programState.textContent = stepText(player, currentStep);
+  previewState.textContent = stepText(preview?.player, preview?.currentStep, 'Showing', 'Empty');
+  if (preview) layout.dataset.preview = '';
+  else delete layout.dataset.preview;
   stage.dataset.switching = String(publicationId !== announcedPublicationId);
   const failed = Boolean(failedPublicationId) && failedPublicationId === announcedPublicationId;
   retryPreview.hidden = !failed || Boolean(retrying);
@@ -118,10 +140,10 @@ function refreshStatus() {
   refreshFeedback();
   for (const button of operatorFields.querySelectorAll('button')) {
     button.disabled =
-      !ready ||
-      Boolean(sending) ||
-      (!independent && appliedRevision < serverRevision) ||
-      button.dataset.unavailable === 'true';
+      button.dataset.unavailable === 'true' ||
+      (button.dataset.deck === 'preview'
+        ? !preview || preview.busy
+        : !ready || Boolean(sending) || (!independent && appliedRevision < serverRevision));
   }
   for (const input of operatorFields.querySelectorAll('input, select, textarea'))
     input.disabled = Boolean(sending);
@@ -130,20 +152,22 @@ function refreshStatus() {
 function showError(error) {
   errorOutput.textContent = error instanceof Error ? error.message : String(error ?? '');
   errorOutput.hidden = !errorOutput.textContent;
+  if (output && errorOutput.textContent) console.error('OGraf Live output:', error);
   refreshFeedback();
 }
 
 function fitStage() {
   const resolution = player?.renderCharacteristics?.resolution;
   if (!resolution?.width || !resolution?.height) {
-    stage.style.removeProperty('--graphic-width');
+    for (const monitor of [stage, previewStage]) monitor.style.removeProperty('--graphic-width');
     return;
   }
-  const width = Math.min(
-    window.innerWidth,
-    (window.innerHeight * resolution.width) / resolution.height,
-  );
-  stage.style.setProperty('--graphic-width', `${width}px`);
+  // A dock leaves most of its height to the controls; its two monitors share the width.
+  const height = dock ? window.innerHeight * 0.4 : window.innerHeight;
+  const room = preview ? window.innerWidth / 2 : window.innerWidth;
+  const width = Math.min(room, (height * resolution.width) / resolution.height);
+  for (const monitor of [stage, previewStage])
+    monitor.style.setProperty('--graphic-width', `${width}px`);
 }
 
 function placeSharedPointer() {
@@ -180,7 +204,7 @@ function endDrag() {
 }
 
 function showControls(open) {
-  controlsOpen = open;
+  controlsOpen = open && !output;
   if (!open) endDrag();
   refreshStatus();
 }
@@ -189,7 +213,7 @@ function installPopup() {
   layout.addEventListener('contextmenu', (event) => {
     if (!activePreview()) return;
     event.preventDefault();
-    if (controls.contains(event.target)) return;
+    if (dock || controls.contains(event.target)) return;
     endDrag();
     controlsPosition = { left: event.clientX, top: event.clientY };
     showControls(true);
@@ -221,7 +245,7 @@ function installPopup() {
   });
 
   moveControls.addEventListener('pointerdown', (event) => {
-    if (controls.hidden || event.button !== 0 || !event.isPrimary) return;
+    if (dock || controls.hidden || event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     const { left, top } = controls.getBoundingClientRect();
     drag = { pointerId: event.pointerId, left, top, x: event.clientX, y: event.clientY };
@@ -544,6 +568,48 @@ async function sendCommand(command, form) {
   }
 }
 
+/**
+ * A deck is one copy of the graphic that a set of buttons acts on: the shared session, or in a
+ * dock this page's own preview copy.
+ */
+const programDeck = {
+  step: () => currentStep,
+  slots: () => player.element.getPlayoutSnapshot?.()?.slots,
+  // The shared session takes the fields that changed and then counts them as sent.
+  values: (form) => form.read(true),
+  run: (command, form) => void sendCommand(command, form),
+};
+const previewDeck = {
+  step: () => preview?.currentStep,
+  slots: () => preview?.player.element?.getPlayoutSnapshot?.()?.slots,
+  // The preview shows the form as it stands and leaves its changes for the shared session.
+  values: (form) => form.read(false),
+  run: (command) => void sendPreviewCommand(command),
+};
+
+function decks() {
+  return preview ? [previewDeck, programDeck] : [programDeck];
+}
+
+/** A row of buttons for one deck, named when the page has two. */
+function deckRow(deck) {
+  const group = row();
+  if (preview) {
+    const caption = element('span', deck === previewDeck ? 'Preview' : 'Program');
+    caption.className = 'deck-caption';
+    caption.dataset.deck = deck === previewDeck ? 'preview' : 'program';
+    group.className += ' deck-row';
+    group.append(caption);
+  }
+  return group;
+}
+
+function deckButton(deck, label, run) {
+  const result = button(label, run);
+  if (deck === previewDeck) result.dataset.deck = 'preview';
+  return result;
+}
+
 function mountLaneControls(lanes, actions) {
   const group = panel('Transition lanes');
   const slots = Object.keys(lanes);
@@ -560,58 +626,77 @@ function mountLaneControls(lanes, actions) {
   fieldsHost.className = 'preview-data-form';
   const laneStatus = element('p');
   laneStatus.id = 'lane-status';
-  const buttons = row();
   let state;
   let form;
-  const current = () => player.element.getPlayoutSnapshot?.()?.slots?.[lane.select.value];
-  const active = () => current()?.incoming ?? current()?.current;
-  const take = button('Take', () => {
-    const values = form.read(true);
-    void sendCommand(
-      {
-        kind: 'action',
-        actionId: 'transition.take',
-        payload: {
-          slotId: lane.select.value,
-          stateId: state.select.value,
-          ...(Object.keys(values).length ? { data: values } : {}),
-        },
-      },
-      form,
-    );
-  });
-  buttons.append(take);
-  const patch = actions.has('transition.patch')
-    ? button('Update on air', () => {
-        const values = form.read(true);
-        if (!Object.keys(values).length) {
-          showError('Change a data field first.');
-          return;
-        }
-        void sendCommand(
-          {
-            kind: 'action',
-            actionId: 'transition.patch',
-            payload: { slotId: lane.select.value, stateId: state.select.value, data: values },
+  const slot = (deck) => deck.slots()?.[lane.select.value];
+  const onAir = (deck) => slot(deck)?.incoming ?? slot(deck)?.current;
+  const active = () => onAir(programDeck);
+  const transports = decks().map((deck) => {
+    const buttons = deckRow(deck);
+    const take = deckButton(deck, 'Take', () => {
+      const values = deck.values(form);
+      deck.run(
+        {
+          kind: 'action',
+          actionId: 'transition.take',
+          payload: {
+            slotId: lane.select.value,
+            stateId: state.select.value,
+            ...(Object.keys(values).length ? { data: values } : {}),
           },
-          form,
-        );
-      })
-    : null;
-  if (patch) buttons.append(patch);
-  const out = actions.has('transition.out')
-    ? button(
-        'Take Out',
-        () =>
-          void sendCommand({
+        },
+        form,
+      );
+    });
+    buttons.append(take);
+    const patch = actions.has('transition.patch')
+      ? deckButton(deck, deck === previewDeck ? 'Update' : 'Update on air', () => {
+          const values = deck.values(form);
+          if (!Object.keys(values).length) {
+            showError('Change a data field first.');
+            return;
+          }
+          deck.run(
+            {
+              kind: 'action',
+              actionId: 'transition.patch',
+              payload: { slotId: lane.select.value, stateId: state.select.value, data: values },
+            },
+            form,
+          );
+        })
+      : null;
+    if (patch) buttons.append(patch);
+    const out = actions.has('transition.out')
+      ? deckButton(deck, 'Take Out', () =>
+          deck.run({
             kind: 'action',
             actionId: 'transition.out',
             payload: { slotId: lane.select.value },
           }),
-      )
-    : null;
-  if (out) buttons.append(out);
-  group.append(lane.field, stateHost, laneStatus, fieldsHost, buttons);
+        )
+      : null;
+    if (out) buttons.append(out);
+    return {
+      buttons,
+      refresh() {
+        const selection = onAir(deck);
+        take.dataset.unavailable = String(!state.select.value);
+        if (patch)
+          patch.dataset.unavailable = String(
+            !selection || state.select.value !== selection.stateId,
+          );
+        if (out) out.dataset.unavailable = String(!selection && !slot(deck)?.pending);
+      },
+    };
+  });
+  group.append(
+    lane.field,
+    stateHost,
+    laneStatus,
+    fieldsHost,
+    ...transports.map(({ buttons }) => buttons),
+  );
 
   const refresh = () => {
     const selection = active();
@@ -619,10 +704,7 @@ function mountLaneControls(lanes, actions) {
     laneStatus.textContent = selection
       ? `On air: ${labels?.[selection.stateId] ?? selection.stateId}`
       : 'Off air';
-    take.dataset.unavailable = String(!state.select.value);
-    if (patch)
-      patch.dataset.unavailable = String(!selection || state.select.value !== selection.stateId);
-    if (out) out.dataset.unavailable = String(!selection && !current()?.pending);
+    for (const transport of transports) transport.refresh();
     if (selection?.stateId === state.select.value) form.refresh(selection.data ?? {});
     refreshStatus();
   };
@@ -653,19 +735,24 @@ function mountLaneControls(lanes, actions) {
 }
 
 function mountSingleControls(schema) {
-  const buttons = row();
-  const back = button('⏮ Back', () => void sendCommand({ kind: 'play', delta: -1 }));
-  back.title = 'Go back one step';
-  const take = button('Take In ▶', () => void sendCommand({ kind: 'play', delta: 1 }));
-  buttons.append(
-    back,
-    take,
-    button('Take Out', () => void sendCommand({ kind: 'stop' })),
-  );
-  operatorFields.append(buttons);
+  const transports = decks().map((deck) => {
+    const buttons = deckRow(deck);
+    const back = deckButton(deck, '⏮ Back', () => deck.run({ kind: 'play', delta: -1 }));
+    back.title = 'Go back one step';
+    const take = deckButton(deck, 'Take In ▶', () => deck.run({ kind: 'play', delta: 1 }));
+    buttons.append(
+      back,
+      take,
+      deckButton(deck, 'Take Out', () => deck.run({ kind: 'stop' })),
+    );
+    operatorFields.append(buttons);
+    return () => {
+      back.dataset.unavailable = String(deck.step() === undefined);
+      take.textContent = deck.step() === undefined ? 'Take In ▶' : 'Next ⏭';
+    };
+  });
   const refreshTransport = () => {
-    back.dataset.unavailable = String(currentStep === undefined);
-    take.textContent = currentStep === undefined ? 'Take In ▶' : 'Next ⏭';
+    for (const refresh of transports) refresh();
   };
   if (!Object.keys(schema?.properties ?? {}).length) return refreshTransport;
   const fields = panel('Data');
@@ -674,11 +761,13 @@ function mountSingleControls(schema) {
   const form = dataFields(fieldHost, schema, data);
   fields.append(
     fieldHost,
-    button('Update data', () => {
-      const values = form.read(true);
-      if (Object.keys(values).length) void sendCommand({ kind: 'update', data: values }, form);
-      else showError('Change a data field first.');
-    }),
+    ...decks().map((deck) =>
+      deckButton(deck, deck === previewDeck ? 'Preview data' : 'Update data', () => {
+        const values = deck.values(form);
+        if (Object.keys(values).length) deck.run({ kind: 'update', data: values }, form);
+        else showError('Change a data field first.');
+      }),
+    ),
   );
   return () => {
     refreshTransport();
@@ -713,12 +802,14 @@ function mountCustomActions(actions) {
   group.append(
     choice.field,
     fieldsHost,
-    button('Run action', () => {
-      void sendCommand(
-        { kind: 'action', actionId: choice.select.value, payload: form.read(false) },
-        form,
-      );
-    }),
+    ...decks().map((deck) =>
+      deckButton(deck, deck === previewDeck ? 'Preview action' : 'Run action', () => {
+        deck.run(
+          { kind: 'action', actionId: choice.select.value, payload: form.read(false) },
+          form,
+        );
+      }),
+    ),
   );
   showFields();
 }
@@ -738,29 +829,77 @@ function mountControls() {
   );
 }
 
-async function runGraphicCommand(command, options, currentPublication) {
+/** Runs one command on a copy of the graphic and returns what it changes in that copy's controls. */
+async function runCommandOn(copy, command, options) {
   switch (command.kind) {
     case 'play': {
-      const result = await player.play({
+      const result = await copy.play({
         ...options,
         ...(command.goto === undefined ? { delta: command.delta ?? 1 } : { goto: command.goto }),
       });
-      if (currentPublication === announcedPublicationId) currentStep = result?.currentStep;
-      break;
+      return { currentStep: result?.currentStep };
     }
     case 'stop':
-      await player.stop(options);
-      if (currentPublication === announcedPublicationId) currentStep = undefined;
-      break;
+      await copy.stop(options);
+      return { currentStep: undefined };
     case 'update':
-      await player.update(command.data, options);
-      if (currentPublication === announcedPublicationId) data = { ...data, ...command.data };
-      break;
+      await copy.update(command.data, options);
+      return { data: command.data };
     case 'action':
-      await player.action(command.actionId, command.payload, options);
-      break;
+      await copy.action(command.actionId, command.payload, options);
+      return {};
     default:
       throw new Error('Unsupported shared playout command.');
+  }
+}
+
+async function runGraphicCommand(command, options, currentPublication) {
+  const change = await runCommandOn(player, command, options);
+  if (currentPublication !== announcedPublicationId) return;
+  if ('currentStep' in change) currentStep = change.currentStep;
+  if (change.data) data = { ...data, ...change.data };
+}
+
+/** Runs a Preview button's command on this page's own copy only. */
+async function sendPreviewCommand(command) {
+  const copy = preview;
+  if (!copy || copy.busy) return;
+  copy.busy = true;
+  showError();
+  refreshStatus();
+  try {
+    const change = await runCommandOn(copy.player, command, {});
+    if ('currentStep' in change) copy.currentStep = change.currentStep;
+  } catch (error) {
+    if (preview === copy)
+      showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    copy.busy = false;
+    if (preview === copy) {
+      refreshForms();
+      refreshStatus();
+    }
+  }
+}
+
+/** Mounts the dock's preview copy, loaded and off air. A fault here leaves the shared controls working. */
+async function mountPreviewCopy(manifestUrl) {
+  const abort = new AbortController();
+  mounting = abort;
+  try {
+    const copy = await mountOGrafGraphic({
+      container: previewStage,
+      manifestUrl,
+      signal: abort.signal,
+    });
+    return { player: copy, currentStep: undefined, busy: false };
+  } catch (error) {
+    previewStage.replaceChildren();
+    if (!abort.signal.aborted)
+      showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  } finally {
+    if (mounting === abort) mounting = undefined;
   }
 }
 
@@ -816,7 +955,9 @@ async function applyFeed(entry, replay) {
 async function discardPlayer(expectedPublication) {
   synchronized = false;
   const previous = player;
+  const previousPreview = preview;
   player = undefined;
+  preview = undefined;
   publicationId = undefined;
   operatorFields.replaceChildren();
   refreshForms = () => {};
@@ -833,6 +974,10 @@ async function discardPlayer(expectedPublication) {
     if (expectedPublication === announcedPublicationId) showError(error);
   } finally {
     stage.replaceChildren();
+    await previousPreview?.player.dispose().catch((error) => {
+      if (expectedPublication === announcedPublicationId) showError(error);
+    });
+    previewStage.replaceChildren();
   }
 }
 
@@ -897,6 +1042,11 @@ async function applySnapshot(snapshot) {
       for (const entry of snapshot.feeds ?? []) await applyFeed(entry, true);
     }
     if (nextPublication !== announcedPublicationId) return false;
+    if (remount && dock && canControl) {
+      preview = await mountPreviewCopy(snapshot.manifestUrl);
+      fitStage();
+      if (nextPublication !== announcedPublicationId) return false;
+    }
     if (rebuildControls) mountControls();
     refreshForms();
     refreshStatus();

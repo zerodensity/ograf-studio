@@ -20,7 +20,9 @@ vi.mock('./sharedPlayoutPublish', () => ({
 
 const links = {
   viewerUrl: 'http://127.0.0.1:4320/preview/',
+  outputUrl: 'http://127.0.0.1:4320/output/',
   operatorUrl: 'http://127.0.0.1:4320/control/test/',
+  dockUrl: 'http://127.0.0.1:4320/control/test/?dock=1',
 };
 
 // The controller schedules work through queueMicrotask and settled mock promises.

@@ -14,7 +14,11 @@ export type SharedPlayoutSource =
 
 export interface SharedPlayoutLinks {
   viewerUrl: string;
+  /** The graphic alone on a transparent page, for a browser source in OBS or a vision mixer. */
+  outputUrl: string;
   operatorUrl: string;
+  /** The operator controls laid out as a panel, for a custom browser dock in OBS. */
+  dockUrl: string;
 }
 
 export type SharedPlayoutFeedTarget =
@@ -46,14 +50,19 @@ function browserLink(value: string): string {
 }
 
 function browserLinks(value: Partial<SharedPlayoutLinks>): SharedPlayoutLinks {
-  if (
-    typeof value.viewerUrl !== 'string' ||
-    !value.viewerUrl ||
-    typeof value.operatorUrl !== 'string' ||
-    !value.operatorUrl
-  )
-    throw new Error('The shared playout server did not return both preview links.');
-  return { viewerUrl: browserLink(value.viewerUrl), operatorUrl: browserLink(value.operatorUrl) };
+  const link = (url: unknown) => {
+    if (typeof url !== 'string' || !url)
+      throw new Error(
+        'The shared playout server did not return its viewer, output, operator and dock links.',
+      );
+    return browserLink(url);
+  };
+  return {
+    viewerUrl: link(value.viewerUrl),
+    outputUrl: link(value.outputUrl),
+    operatorUrl: link(value.operatorUrl),
+    dockUrl: link(value.dockUrl),
+  };
 }
 
 /** Build the existing real-time preview module and its playback resources in memory. */

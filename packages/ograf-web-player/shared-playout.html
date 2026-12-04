@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>OGraf Live Preview</title>
+    <script>
+      // The output link is on air in a browser source and the dock link sits in a narrow panel:
+      // mark them before the first paint.
+      if (location.pathname.startsWith('/output/')) document.documentElement.dataset.output = '';
+      else if (new URLSearchParams(location.search).has('dock'))
+        document.documentElement.dataset.dock = '';
+    </script>
     <link rel="stylesheet" href="./preview-controls.css" />
     <style>
       @font-face {
@@ -27,6 +34,14 @@
         --bg-panel-raised: #353535;
         --mono: ui-monospace, Consolas, monospace;
       }
+      /* On air: only the graphic, over whatever the browser source is layered on. */
+      :root[data-output],
+      :root[data-output] #layout {
+        background: transparent;
+      }
+      :root[data-output] :is(#shared-pointer, #feedback, #controls) {
+        display: none !important;
+      }
       #layout {
         margin: 0;
         box-sizing: border-box;
@@ -38,8 +53,13 @@
         place-content: center;
         overflow: hidden;
       }
-      #stage > div {
+      :is(#stage, #preview-stage) > div {
         width: min(100vw, var(--graphic-width, 100vw)) !important;
+      }
+      /* The dock's own preview copy and the two monitor names show only beside it. */
+      #preview-stage,
+      .monitor-caption {
+        display: none;
       }
       #stage[data-switching='true'] > * {
         visibility: hidden;
@@ -89,6 +109,117 @@
         min-width: 0;
         resize: vertical;
       }
+      /*
+       * In a dock: the controls always open below the monitors. An operator gets two monitors,
+       * the local preview copy beside the shared session; a viewer gets the session alone.
+       */
+      :root[data-dock] #layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto auto minmax(0, 1fr);
+        align-items: stretch;
+        justify-items: stretch;
+      }
+      :root[data-dock] #stage {
+        position: relative;
+        inset: auto;
+        grid-area: 2 / 1 / auto / -1;
+      }
+      :root[data-dock] #layout[data-preview] #stage {
+        grid-column: 2;
+        border-left: 1px solid #2a2f38;
+      }
+      :root[data-dock] #layout[data-preview] #preview-stage {
+        display: grid;
+        place-content: center;
+        overflow: hidden;
+        grid-area: 2 / 1;
+      }
+      :root[data-dock] #layout[data-preview] .monitor-caption {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 6px;
+        margin: 0;
+        padding: 3px 6px;
+        border-top: 2px solid;
+        background: #14181f;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .monitor-caption > span {
+        color: #c2c8d3;
+        font: 400 11px var(--mono);
+        letter-spacing: 0;
+        text-transform: none;
+        white-space: nowrap;
+      }
+      /* The monitor names carry each copy's state, so the pop-up's own heading is not needed. */
+      :root[data-dock] #layout[data-preview] .preview-fullscreen-data-heading {
+        display: none;
+      }
+      /* A deck's buttons share the width under its name, so every deck's row lines up. */
+      .deck-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 4px;
+      }
+      .deck-row > button {
+        min-width: 0;
+        white-space: normal;
+      }
+      #preview-caption {
+        grid-area: 1 / 1;
+        color: #7fdc97;
+      }
+      #program-caption {
+        grid-area: 1 / 2;
+        color: #ff8f8f;
+      }
+      .deck-caption {
+        grid-column: 1 / -1;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .deck-caption[data-deck='preview'] {
+        color: #7fdc97;
+      }
+      .deck-caption[data-deck='program'] {
+        color: #ff8f8f;
+      }
+      :root[data-dock] #feedback {
+        grid-area: 3 / 1 / auto / -1;
+        margin: 12px;
+      }
+      :root[data-dock] #controls {
+        position: static;
+        grid-area: 4 / 1 / auto / -1;
+        min-height: 0;
+        width: auto;
+        max-height: none;
+        border: 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 0;
+        background: #14181f;
+        box-shadow: none;
+        backdrop-filter: none;
+      }
+      /* A narrow dock wraps a long field name instead of cutting its end off. */
+      :root[data-dock] #controls .preview-data-row > span:first-child {
+        padding: 3px 5px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      :root[data-dock] #move-controls {
+        pointer-events: none;
+      }
+      :root[data-dock] :is(#move-controls > span, #fullscreen, #controls-hint) {
+        display: none !important;
+      }
       [hidden] {
         display: none !important;
       }
@@ -96,6 +227,9 @@
     <script type="module" src="./shared-playout.js"></script>
   </head>
   <body id="layout" class="preview-stage-wrap" data-preview-overlay>
+    <p id="preview-caption" class="monitor-caption">Preview <span id="preview-state"></span></p>
+    <p id="program-caption" class="monitor-caption">Program <span id="program-state"></span></p>
+    <section id="preview-stage" aria-label="Preview"></section>
     <main id="stage" aria-label="Graphic output" tabindex="0"></main>
     <span id="shared-pointer" aria-hidden="true" hidden></span>
     <div id="feedback">
@@ -126,7 +260,7 @@
           Independent preview
         </p>
         <div id="operator-fields"></div>
-        <p class="preview-fullscreen-data-note">
+        <p id="controls-hint" class="preview-fullscreen-data-note">
           Right-click for controls · Drag to move · D toggles · Escape exits.
         </p>
       </div>

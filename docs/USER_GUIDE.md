@@ -588,6 +588,36 @@ While rendering, Studio keeps the last thumbnail visible and reports the current
 For folder saves, the completed export shows the selected folder and saved names. For downloads,
 use your browser's Downloads list to locate the file. Keep Studio's tab in front while it renders.
 
+### Show the Live session in OBS
+
+The **Live** screen in **Preview & Export** lists an **Output link** beside the viewer and operator
+links. Choose **Copy output link**, add a **Browser** source in OBS, paste the link as its URL and
+set the source's width and height to the template's output size. The page shows the graphic alone
+on a transparent background, so the layers below it in OBS stay visible.
+
+Take graphics in and out, and update their data, from the **Live** screen or the operator link. The
+output follows them and has no controls of its own. Opening another template in Studio replaces the
+graphic at the same link. Keep the Studio server running while the source is on air. Any browser
+source that accepts a URL works the same way, such as one in a vision mixer.
+
+To control the session from inside OBS, choose **Copy dock link**, open **Docks → Custom Browser
+Docks…** in OBS, give the dock a name and paste the link as its URL. The dock and operator links
+stay the same after Studio restarts, so OBS reconnects by itself. Anyone on the network who has
+either link can control the session; treat them like a password.
+
+The dock shows two small monitors, **Preview** and **Program**, with the controls and data fields
+open below them. Every command has a button in each of two sets:
+
+- **Program** buttons act on the Live session, so the Output link and every viewer follow, as do
+  the controls in Studio.
+- **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
+  them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
+
+**Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
+as changed; **Update data** then sends them to the Live session. In a template set, each lane has
+the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
+receive live data from Data Connections.
+
 ### Load an exported graphic in Nodos
 
 Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to

@@ -146,6 +146,9 @@ describe('shared playout startup recovery', () => {
         '#sync-viewers',
         '#independent-status',
         '#shared-pointer',
+        '#preview-stage',
+        '#preview-state',
+        '#program-state',
       ].map((selector) => [selector, new TestNode()]),
     );
     node('#controls').append(
@@ -370,6 +373,137 @@ describe('shared playout startup recovery', () => {
     expect(fetchState).not.toHaveBeenCalled();
     dom.emit('keydown', { key: 'Escape' });
     expect(node('#controls').hidden).toBe(true);
+  });
+
+  it('gives a dock operator open controls and a local preview copy with its own buttons', async () => {
+    dom.documentElement.dataset.dock = '';
+    const sized = { renderCharacteristics: { resolution: { width: 1920, height: 1080 } } };
+    const program = { ...testPlayer(), ...sized };
+    const copy = { ...testPlayer(), ...sized };
+    program.play.mockResolvedValue({ currentStep: 0 });
+    copy.play.mockResolvedValue({ currentStep: 0 });
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(copy);
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    await import('./shared-playout.js');
+    const controls = node('#controls');
+    expect(controls.hidden).toBe(true);
+    source.emit('snapshot', snapshot('current', [seed], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(controls.hidden).toBe(false);
+    expect(mountGraphic.mock.calls.map(([options]) => options.container)).toEqual([
+      node('#stage'),
+      node('#preview-stage'),
+    ]);
+    expect(node('#layout').dataset.preview).toBe('');
+    for (const monitor of ['#stage', '#preview-stage'])
+      expect(parseFloat(node(monitor).style.getPropertyValue('--graphic-width'))).toBeCloseTo(
+        426.667,
+      );
+    expect(node('#preview-state').textContent).toBe('Empty');
+    expect(node('#program-state').textContent).toBe('Step 1');
+
+    node('#layout').emit('contextmenu', { target: node('#stage'), clientX: 100, clientY: 100 });
+    node('#move-controls').emit('pointerdown', { button: 0, isPrimary: true, pointerId: 1 });
+    expect(controls.style).toMatchObject({ left: '', top: '' });
+    expect(node('#move-controls').hasPointerCapture(1)).toBe(false);
+    node('#layout').emit('pointerdown', { button: 0, target: node('#stage') });
+    dom.emit('keydown', { key: 'Escape', target: node('#stage') });
+    dom.emit('keydown', { key: 'd', target: node('#stage') });
+    expect(controls.hidden).toBe(false);
+
+    const buttons = node('#operator-fields').querySelectorAll('button');
+    expect(
+      buttons.map((button) => [
+        button.dataset.deck ?? 'program',
+        button.textContent,
+        button.disabled,
+      ]),
+    ).toEqual([
+      ['preview', '⏮ Back', true],
+      ['preview', 'Take In ▶', false],
+      ['preview', 'Take Out', false],
+      ['program', '⏮ Back', false],
+      ['program', 'Next ⏭', false],
+      ['program', 'Take Out', false],
+    ]);
+
+    buttons[1]!.click();
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toBe('Step 1'));
+    expect(buttons[1]!.textContent).toBe('Next ⏭');
+    expect(copy.play).toHaveBeenCalledExactlyOnceWith({ delta: 1 });
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(fetchState).not.toHaveBeenCalled();
+
+    buttons[5]!.click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    const [url, request] = fetchState.mock.calls[0]!;
+    expect(url).toBe('./command');
+    expect(JSON.parse(request.body)).toMatchObject({
+      publicationId: 'current',
+      expectedRevision: 1,
+      command: { kind: 'stop' },
+    });
+    expect(copy.stop).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shared controls when the dock preview copy fails to load', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = testPlayer();
+    program.play.mockResolvedValue({ currentStep: 0 });
+    mountGraphic.mockResolvedValueOnce(program).mockRejectedValueOnce(new Error('no room'));
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('current', [seed], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(node('#error').textContent).toBe('Preview: no room');
+    expect(node('#layout').dataset.preview).toBeUndefined();
+    expect(
+      node('#operator-fields')
+        .querySelectorAll('button')
+        .map((button) => [button.dataset.deck ?? 'program', button.textContent]),
+    ).toEqual([
+      ['program', '⏮ Back'],
+      ['program', 'Next ⏭'],
+      ['program', 'Take Out'],
+    ]);
+  });
+
+  it('shows a dock viewer the shared session alone', async () => {
+    dom.documentElement.dataset.dock = '';
+    mountGraphic.mockResolvedValueOnce(testPlayer());
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('current'));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(mountGraphic).toHaveBeenCalledOnce();
+    expect(node('#layout').dataset.preview).toBeUndefined();
+    expect(node('#controls').hidden).toBe(false);
+  });
+
+  it('keeps the controls closed on the output link and reports a fault to the console', async () => {
+    dom.documentElement.dataset.output = '';
+    const fault = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mountGraphic
+      .mockRejectedValueOnce(new Error('load failed'))
+      .mockResolvedValueOnce(testPlayer());
+    try {
+      await import('./shared-playout.js');
+      source.emit('snapshot', snapshot('failing'));
+      await vi.waitFor(() =>
+        expect(fault).toHaveBeenCalledExactlyOnceWith(
+          'OGraf Live output:',
+          expect.objectContaining({ message: 'load failed' }),
+        ),
+      );
+      source.emit('snapshot', snapshot('current'));
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      node('#layout').emit('contextmenu', { target: node('#stage'), clientX: 40, clientY: 40 });
+      expect(node('#controls').hidden).toBe(true);
+      dom.emit('keydown', { key: 'd', target: node('#stage') });
+      expect(node('#controls').hidden).toBe(true);
+      expect(fault).toHaveBeenCalledOnce();
+    } finally {
+      fault.mockRestore();
+    }
   });
 
   it('applies live input in journal order and places the synced pointer in the graphic', async () => {
