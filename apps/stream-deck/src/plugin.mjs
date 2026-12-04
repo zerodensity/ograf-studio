@@ -33,4 +33,6 @@ class TransportKey extends SingletonAction {
 for (const action of ['next', 'previous', 'out']) {
   streamDeck.actions.registerAction(new TransportKey(action));
 }
+// Stream Deck versions before 7.1 require legacy settings events.
+streamDeck.settings.useLegacySettingsBehavior = true;
 streamDeck.connect();
