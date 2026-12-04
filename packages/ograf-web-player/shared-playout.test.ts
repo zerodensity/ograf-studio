@@ -7,17 +7,31 @@ vi.mock('./ograf-player.js', () => ({
 }));
 
 class TestNode {
+  id = '';
   textContent = '';
   hidden = true;
   className = '';
   disabled = false;
   checked = false;
+  value = '';
+  type = '';
+  name = '';
+  required = false;
+  badInput = false;
+  min: string | number = '';
+  max: string | number = '';
+  step: string | number = '';
+  src = '';
+  title = '';
+  boundsWidth = 0;
   offsetWidth = 330;
   offsetHeight = 200;
   dataset: Record<string, string> = {};
   children: unknown[] = [];
+  parent: TestNode | undefined;
   classList = { add: vi.fn(), remove: vi.fn() };
   private properties = new Map<string, string>();
+  private attributes = new Map<string, string>();
   style = {
     left: '',
     top: '',
@@ -26,27 +40,89 @@ class TestNode {
     getPropertyValue: (name: string) => this.properties.get(name) ?? '',
   };
   private capturedPointer?: number;
-  private listeners = new Map<string, (event: Record<string, unknown>) => void>();
+  private listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+  private validationMessage = '';
 
   constructor(readonly tag = 'div') {}
 
   addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
-    this.listeners.set(type, listener);
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
+  }
+  removeEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
+    this.listeners.get(type)?.delete(listener);
   }
   emit(type: string, event: Record<string, unknown> = {}) {
-    this.listeners.get(type)?.({ preventDefault: vi.fn(), ...event });
+    const emitted = { preventDefault: vi.fn(), target: this, currentTarget: this, ...event };
+    for (const listener of this.listeners.get(type) ?? []) listener(emitted);
   }
   click() {
     this.emit('click');
   }
   append(...children: TestNode[]) {
+    for (const child of children) child.parent = this;
     this.children.push(...children);
+  }
+  remove() {
+    if (this.parent) this.parent.children = this.parent.children.filter((child) => child !== this);
+    this.parent = undefined;
+  }
+  checkValidity() {
+    if (this.disabled) return true;
+    if (this.validationMessage) return false;
+    if (this.badInput) return false;
+    if (!String(this.value).trim()) return !this.required;
+    if (this.type !== 'number' && this.type !== 'range') return true;
+    const value = Number(this.value);
+    if (!Number.isFinite(value)) return false;
+    const minimum = this.min === '' ? undefined : Number(this.min);
+    const maximum = this.max === '' ? undefined : Number(this.max);
+    if (minimum !== undefined && value < minimum) return false;
+    if (maximum !== undefined && value > maximum) return false;
+    if (this.step !== 'any') {
+      const step = this.step === '' ? 1 : Number(this.step);
+      if (Number.isFinite(step) && step > 0) {
+        const multiple = (value - (minimum ?? 0)) / step;
+        if (
+          Math.abs(multiple - Math.round(multiple)) >
+          Number.EPSILON * Math.max(1, Math.abs(multiple)) * 8
+        )
+          return false;
+      }
+    }
+    return true;
+  }
+  setCustomValidity(message: string) {
+    this.validationMessage = message;
+  }
+  get valueAsNumber() {
+    return String(this.value).trim() ? Number(this.value) : NaN;
+  }
+  get validity() {
+    return { badInput: this.badInput, valid: this.checkValidity() };
+  }
+  reportValidity() {
+    return this.checkValidity();
+  }
+  add(option: TestNode) {
+    if (!this.children.length) this.value = option.value;
+    this.append(option);
+  }
+  setAttribute(name: string, value: string) {
+    this.attributes.set(name, value);
+  }
+  getAttribute(name: string) {
+    return this.attributes.get(name) ?? null;
   }
   contains(target: unknown): boolean {
     return (
       this === target ||
       this.children.some((child) => child instanceof TestNode && child.contains(target))
     );
+  }
+  get firstElementChild(): TestNode | null {
+    return this.children.find((child): child is TestNode => child instanceof TestNode) ?? null;
   }
   querySelectorAll(selectors: string): TestNode[] {
     const tags = selectors.split(',').map((tag) => tag.trim());
@@ -66,10 +142,16 @@ class TestNode {
     this.capturedPointer = undefined;
   }
   getBoundingClientRect() {
-    return { left: parseFloat(this.style.left) || 0, top: parseFloat(this.style.top) || 0 };
+    return {
+      left: parseFloat(this.style.left) || 0,
+      top: parseFloat(this.style.top) || 0,
+      width: this.boundsWidth,
+    };
   }
-  replaceChildren() {
+  replaceChildren(...children: TestNode[]) {
+    for (const child of this.children) if (child instanceof TestNode) child.parent = undefined;
     this.children = [];
+    this.append(...children);
   }
 }
 
@@ -111,10 +193,132 @@ function testPlayer() {
   return {
     manifest: { name: 'Signal Blue' },
     play: vi.fn(),
-    stop: vi.fn(),
+    stop: vi.fn(async () => {}),
     update: vi.fn(),
     action: vi.fn(),
-    dispose: vi.fn(),
+    dispose: vi.fn(async () => {}),
+  };
+}
+
+function coordinatedPlayer() {
+  const catalog = {
+    version: 1,
+    templates: [
+      { id: 'lower', name: 'Lower third' },
+      { id: 'breaking', name: 'Breaking news' },
+      { id: 'bug', name: 'Corner logo' },
+    ],
+    slots: [
+      { id: 'headline', name: 'Headlines', stateIds: ['standard', 'breaking'] },
+      { id: 'corner', name: 'Corner logo', stateIds: ['logo'] },
+    ],
+    states: [
+      {
+        id: 'standard',
+        name: 'Regular lower third with the full template name',
+        slotId: 'headline',
+        templateId: 'lower',
+      },
+      { id: 'breaking', name: 'Breaking news', slotId: 'headline', templateId: 'breaking' },
+      { id: 'logo', name: 'Station logo', slotId: 'corner', templateId: 'bug' },
+    ],
+  };
+  const slots: Record<string, { current?: { stateId: string }; incoming?: { stateId: string } }> =
+    {};
+  const copy = {
+    ...testPlayer(),
+    manifest: {
+      name: 'Broadcast set',
+      v_ografDiscovery: { version: 1, kind: 'package', catalog },
+      v_ografDockThumbnails: {
+        lower: 'assets/dock-thumbnails/template-1.png',
+        breaking: 'assets/dock-thumbnails/template-2.png',
+        bug: 'assets/dock-thumbnails/template-3.png',
+      } as Record<string, string>,
+      schema: {
+        properties: {
+          slots: {
+            properties: Object.fromEntries(
+              catalog.slots.map((slot) => [
+                slot.id,
+                {
+                  title: slot.name,
+                  properties: {
+                    stateId: { enum: ['', ...slot.stateIds] },
+                    data: { properties: {} },
+                  },
+                },
+              ]),
+            ),
+          },
+        },
+      },
+      customActions: ['transition.take', 'transition.patch', 'transition.out'].map((id) => ({
+        id,
+      })),
+    },
+    element: { getPlayoutSnapshot: () => ({ slots }) },
+    renderCharacteristics: { resolution: { width: 1920, height: 1080 } },
+  };
+  copy.action.mockImplementation(async (id, payload) => {
+    if (id === 'transition.take') slots[payload.slotId] = { current: { stateId: payload.stateId } };
+    if (id === 'transition.out') delete slots[payload.slotId];
+  });
+  return { copy, slots };
+}
+
+function nativePlayer(id: string, stepCount = 3) {
+  return {
+    ...testPlayer(),
+    manifest: {
+      name: `${id} native template`,
+      stepCount,
+      schema: { properties: { [`${id}Text`]: { type: 'string', default: `${id} default` } } },
+      customActions: [
+        { id: `${id}-only`, name: `${id} native action`, schema: { properties: {} } },
+      ],
+    },
+    play: vi.fn(async () => ({ currentStep: 0 })),
+    stop: vi.fn(async () => ({})),
+    update: vi.fn(async () => ({})),
+    action: vi.fn(async () => ({})),
+    renderCharacteristics: { resolution: { width: 1920, height: 1080 } },
+  };
+}
+
+function undecodableNativePlayer(id: string) {
+  const image = Object.assign(new TestNode('img'), {
+    complete: true,
+    naturalWidth: 0,
+    naturalHeight: 0,
+    decode: vi.fn(async () => {
+      throw new Error('Invalid image bytes');
+    }),
+  });
+  image.src = 'http://127.0.0.1:4321/control/operator/image.png';
+  const shadow = new TestNode();
+  shadow.append(image);
+  return Object.assign(nativePlayer(id), {
+    element: Object.assign(new TestNode(), { shadowRoot: shadow }),
+  });
+}
+
+function nativeSnapshot(active = 'red', revision = 1, catalogId = 'plain-set') {
+  return {
+    ...snapshot('native-set', [{ revision, command: { kind: 'play', delta: 1 } }], true),
+    revision,
+    manifestRevision: revision,
+    manifestUrl: `/package/${active}.ograf.json`,
+    dockTemplates: {
+      id: catalogId,
+      activeTemplateId: active,
+      templates: ['red', 'blue'].map((id) => ({
+        id,
+        name: `${id} full native template name`,
+        manifestUrl: `/control/operator/candidates/${id}/${id}.ograf.json`,
+        thumbnailUrl: `/control/operator/candidates/${id}/thumbnail.png`,
+      })),
+    },
   };
 }
 
@@ -123,7 +327,44 @@ describe('shared playout startup recovery', () => {
   let dom: TestNode;
   let source: TestEventSource;
   let fetchState: ReturnType<typeof vi.fn>;
+  let storage: { getItem: ReturnType<typeof vi.fn>; setItem: ReturnType<typeof vi.fn> };
   const node = (selector: string) => nodes.get(selector)!;
+  const nativeDeck = (kind: string) =>
+    node('#operator-fields')
+      .querySelectorAll('fieldset')
+      .find((item) => item.className === 'dock-native-deck' && item.dataset.deck === kind)!;
+  const nativeTake = () =>
+    node('#operator-fields')
+      .querySelectorAll('button')
+      .find((item) => item.id === 'dock-program-take')!;
+  const inputByClass = (parent: TestNode, className: string) =>
+    parent
+      .querySelectorAll('input')
+      .find((input) => input.className.split(/\s+/).includes(className))!;
+  const fieldButton = (deck: TestNode, caption: string) =>
+    deck.querySelectorAll('button').find((button) => button.textContent === caption)!;
+  const mountFieldDecks = async (
+    properties: Record<string, Record<string, unknown>>,
+    required: string[] = [],
+  ) => {
+    dom.documentElement.dataset.dock = '';
+    const make = () => ({
+      ...nativePlayer('red'),
+      manifest: {
+        name: 'Field controls',
+        stepCount: 3,
+        customActions: [],
+        schema: { type: 'object', properties, required },
+      },
+    });
+    const program = make();
+    const local = make();
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    return { program, local, preview: nativeDeck('preview'), programFields: nativeDeck('program') };
+  };
 
   beforeEach(() => {
     vi.resetModules();
@@ -146,6 +387,14 @@ describe('shared playout startup recovery', () => {
         '#sync-viewers',
         '#independent-status',
         '#shared-pointer',
+        '#preview-stage',
+        '#preview-state',
+        '#program-state',
+        '#dock-templates',
+        '#dock-templates-toggle',
+        '#dock-templates-chevron',
+        '#dock-template-list',
+        '#dock-workflow',
       ].map((selector) => [selector, new TestNode()]),
     );
     node('#controls').append(
@@ -159,6 +408,7 @@ describe('shared playout startup recovery', () => {
     node('#layout').append(node('#stage'), node('#feedback'), node('#controls'));
     source = new TestEventSource();
     fetchState = vi.fn();
+    storage = { getItem: vi.fn(() => null), setItem: vi.fn() };
     dom = Object.assign(new TestNode('document'), {
       querySelector: node,
       documentElement: new TestNode('html'),
@@ -167,9 +417,26 @@ describe('shared playout startup recovery', () => {
     vi.stubGlobal('document', dom);
     vi.stubGlobal(
       'window',
-      Object.assign(new TestNode('window'), { innerWidth: 1200, innerHeight: 600 }),
+      Object.assign(new TestNode('window'), {
+        innerWidth: 1200,
+        innerHeight: 600,
+        localStorage: storage,
+      }),
     );
-    vi.stubGlobal('location', { search: '' });
+    vi.stubGlobal('location', {
+      search: '',
+      href: 'http://127.0.0.1:4321/control/operator/?dock=1',
+    });
+    vi.stubGlobal(
+      'Option',
+      class extends TestNode {
+        constructor(text: string, value: string) {
+          super('option');
+          this.textContent = text;
+          this.value = value;
+        }
+      },
+    );
     vi.stubGlobal(
       'EventSource',
       Object.assign(
@@ -372,6 +639,544 @@ describe('shared playout startup recovery', () => {
     expect(node('#controls').hidden).toBe(true);
   });
 
+  it('gives a dock operator open controls and a local preview copy with its own buttons', async () => {
+    dom.documentElement.dataset.dock = '';
+    const sized = { renderCharacteristics: { resolution: { width: 1920, height: 1080 } } };
+    const program = { ...testPlayer(), ...sized };
+    const copy = { ...testPlayer(), ...sized };
+    program.play.mockResolvedValue({ currentStep: 0 });
+    copy.play.mockResolvedValue({ currentStep: 0 });
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(copy);
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    await import('./shared-playout.js');
+    const controls = node('#controls');
+    expect(controls.hidden).toBe(true);
+    source.emit('snapshot', snapshot('current', [seed], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(controls.hidden).toBe(false);
+    expect(mountGraphic.mock.calls.map(([options]) => options.container)).toEqual([
+      node('#stage'),
+      node('#preview-stage'),
+    ]);
+    expect(node('#layout').dataset.preview).toBe('');
+    for (const monitor of ['#stage', '#preview-stage'])
+      expect(parseFloat(node(monitor).style.getPropertyValue('--graphic-width'))).toBeCloseTo(
+        426.667,
+      );
+    expect(node('#preview-state').textContent).toBe('Empty');
+    expect(node('#program-state').textContent).toBe('Step 1');
+
+    node('#layout').emit('contextmenu', { target: node('#stage'), clientX: 100, clientY: 100 });
+    node('#move-controls').emit('pointerdown', { button: 0, isPrimary: true, pointerId: 1 });
+    expect(controls.style).toMatchObject({ left: '', top: '' });
+    expect(node('#move-controls').hasPointerCapture(1)).toBe(false);
+    node('#layout').emit('pointerdown', { button: 0, target: node('#stage') });
+    dom.emit('keydown', { key: 'Escape', target: node('#stage') });
+    dom.emit('keydown', { key: 'd', target: node('#stage') });
+    expect(controls.hidden).toBe(false);
+
+    const buttons = node('#operator-fields').querySelectorAll('button');
+    expect(
+      buttons.map((button) => [
+        button.dataset.deck ?? 'program',
+        button.textContent,
+        button.disabled,
+      ]),
+    ).toEqual([
+      ['preview', '⏮ Back', true],
+      ['preview', 'Take In ▶', false],
+      ['preview', 'Take Out', false],
+      ['program', '⏮ Back', false],
+      ['program', 'Next ⏭', false],
+      ['program', 'Take Out', false],
+    ]);
+
+    buttons[1]!.click();
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toBe('Step 1'));
+    expect(buttons[1]!.textContent).toBe('Next ⏭');
+    expect(copy.play).toHaveBeenCalledExactlyOnceWith({ delta: 1 });
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(fetchState).not.toHaveBeenCalled();
+
+    buttons[5]!.click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    const [url, request] = fetchState.mock.calls[0]!;
+    expect(url).toBe('./command');
+    expect(JSON.parse(request.body)).toMatchObject({
+      publicationId: 'current',
+      expectedRevision: 1,
+      command: { kind: 'stop' },
+    });
+    expect(copy.stop).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+  });
+
+  it('keeps the shared controls when the dock preview copy fails to load', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = testPlayer();
+    program.play.mockResolvedValue({ currentStep: 0 });
+    mountGraphic.mockResolvedValueOnce(program).mockRejectedValueOnce(new Error('no room'));
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('current', [seed], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(node('#error').textContent).toBe('Preview: no room');
+    expect(node('#layout').dataset.preview).toBeUndefined();
+    expect(
+      node('#operator-fields')
+        .querySelectorAll('button')
+        .map((button) => [button.dataset.deck ?? 'program', button.textContent]),
+    ).toEqual([
+      ['program', '⏮ Back'],
+      ['program', 'Next ⏭'],
+      ['program', 'Take Out'],
+    ]);
+  });
+
+  it('groups full-name cards by lane and previews a chosen state without taking Program', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    program.slots.headline = { current: { stateId: 'standard' } };
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 1 }) });
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+
+    expect(node('#dock-templates').hidden).toBe(false);
+    const groups = node('#dock-template-list').children as TestNode[];
+    expect(groups.map((group) => group.dataset.slotId)).toEqual(['headline', 'corner']);
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards.map((card) => card.dataset.stateId)).toEqual(['standard', 'breaking', 'logo']);
+    expect(cards[0]!.querySelectorAll('span')[0]!.textContent).toBe(
+      'Regular lower third with the full template name',
+    );
+    expect(cards[0]!.querySelectorAll('img')[0]!.src).toBe(
+      'http://127.0.0.1:4321/package/assets/dock-thumbnails/template-1.png',
+    );
+    expect(cards[0]!.dataset.program).toBe('true');
+
+    cards[1]!.click();
+    await vi.waitFor(() => expect(cards[1]!.dataset.preview).toBe('true'));
+    expect(local.copy.action).toHaveBeenCalledExactlyOnceWith(
+      'transition.take',
+      { slotId: 'headline', stateId: 'breaking' },
+      {},
+    );
+    expect(program.copy.action).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(cards[1]!.getAttribute('aria-pressed')).toBe('true');
+    expect(cards[0]!.dataset.program).toBe('true');
+    expect(node('#operator-fields').querySelectorAll('select')[1]!.value).toBe('breaking');
+
+    const take = node('#operator-fields')
+      .querySelectorAll('button')
+      .find((item) => item.textContent === 'Take' && item.dataset.deck !== 'preview')!;
+    take.click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body).command).toEqual({
+      kind: 'action',
+      actionId: 'transition.take',
+      payload: { slotId: 'headline', stateId: 'breaking' },
+    });
+  });
+
+  it('keeps cards and lane/state dropdowns synchronized without making dropdown changes a Take', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[2]!.click();
+    await vi.waitFor(() => expect(cards[2]!.dataset.preview).toBe('true'));
+    expect(local.copy.action).toHaveBeenCalledExactlyOnceWith(
+      'transition.take',
+      { slotId: 'corner', stateId: 'logo' },
+      {},
+    );
+    const lane = node('#operator-fields').querySelectorAll('select')[0]!;
+    expect(lane.value).toBe('corner');
+    lane.value = 'headline';
+    lane.emit('change');
+    const state = node('#operator-fields').querySelectorAll('select')[1]!;
+    state.value = 'standard';
+    state.emit('change');
+    expect(cards[0]!.dataset.selected).toBe('true');
+    expect(cards[2]!.dataset.selected).toBe('false');
+    expect(cards[2]!.dataset.preview).toBe('true');
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('collapses the dock rail accessibly and sizes monitors to the remaining dock width', async () => {
+    dom.documentElement.dataset.dock = '';
+    Object.assign(window, { innerWidth: 400 });
+    node('#stage').boundsWidth = 175;
+    const program = coordinatedPlayer();
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    expect(node('#layout').dataset.templates).toBe('collapsed');
+    expect(node('#dock-templates-toggle').getAttribute('aria-expanded')).toBe('false');
+    expect(node('#stage').style.getPropertyValue('--graphic-width')).toBe('175px');
+    node('#dock-templates-toggle').click();
+    expect(node('#layout').dataset.templates).toBe('expanded');
+    expect(node('#dock-templates-toggle').getAttribute('aria-expanded')).toBe('true');
+    node('#stage').boundsWidth = 155;
+    (window as unknown as TestNode).emit('resize');
+    expect(node('#stage').style.getPropertyValue('--graphic-width')).toBe('155px');
+    node('#dock-templates-toggle').click();
+    expect(node('#layout').dataset.templates).toBe('collapsed');
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    'https://example.com/image.png',
+    '//example.com/image.png',
+    'data:image/png;base64,abc',
+    '../image.png',
+    'assets/dock-thumbnails/../image.png',
+    'assets/dock-thumbnails/%2e%2e/image.png',
+    'assets/dock-thumbnails/image.png?redirect=other',
+    'assets/dock-thumbnails/image.svg',
+  ])('ignores a thumbnail outside the generated PNG paths: %s', async (path) => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    program.copy.manifest.v_ografDockThumbnails.lower = path;
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[0]!.querySelectorAll('img')).toEqual([]);
+    expect(cards[0]!.querySelectorAll('span')[0]!.textContent).toBe(
+      'Regular lower third with the full template name',
+    );
+    expect(cards[1]!.querySelectorAll('img')).toHaveLength(1);
+  });
+
+  it('keeps names usable when thumbnails are missing or fail to load', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    delete program.copy.manifest.v_ografDockThumbnails.lower;
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[0]!.querySelectorAll('img')).toEqual([]);
+    const image = cards[1]!.querySelectorAll('img')[0]!;
+    image.hidden = false;
+    image.emit('error');
+    expect(image.hidden).toBe(true);
+    expect(cards[1]!.querySelectorAll('span')[0]!.textContent).toBe('Breaking news');
+    expect(cards[1]!.disabled).toBe(false);
+  });
+
+  it('rehearses a standalone candidate and keeps native data, actions and Take targeted to its deck', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const initialPreview = nativePlayer('red');
+    const blue = nativePlayer('blue', 5);
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(initialPreview)
+      .mockResolvedValueOnce(blue);
+    fetchState.mockResolvedValue({
+      ok: true,
+      json: () => ({ publicationId: 'native-set', revision: 2 }),
+    });
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(node('#dock-template-list').querySelectorAll('button')).toHaveLength(2);
+    expect(nativeTake().disabled).toBe(true);
+    expect(initialPreview.play).not.toHaveBeenCalled();
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    expect(blue.play).toHaveBeenCalledExactlyOnceWith({ delta: 1 });
+    expect(red.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(initialPreview.dispose).toHaveBeenCalledOnce();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#preview-state').textContent).toBe('Step 1 of 5');
+    expect(node('#program-state').textContent).toBe('Step 1 of 3');
+    const previewFields = nativeDeck('preview').querySelectorAll('input');
+    const programFields = nativeDeck('program').querySelectorAll('input');
+    expect(previewFields[0]!.value).toBe('blue default');
+    expect(programFields[0]!.value).toBe('red default');
+    expect(nativeDeck('preview').querySelectorAll('select')[0]!.value).toBe('blue-only');
+    expect(nativeDeck('program').querySelectorAll('select')[0]!.value).toBe('red-only');
+    previewFields[0]!.value = 'Blue edited for Take';
+    previewFields[0]!.emit('input');
+    nativeTake().click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(blue.update).toHaveBeenCalledWith({ blueText: 'Blue edited for Take' });
+    expect(fetchState.mock.calls[0]![0]).toBe('./take-template');
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body)).toEqual({
+      publicationId: 'native-set',
+      expectedRevision: 1,
+      templateId: 'blue',
+      data: { blueText: 'Blue edited for Take' },
+    });
+    expect(red.update).not.toHaveBeenCalled();
+    expect(red.stop).not.toHaveBeenCalled();
+    expect(nativeTake().disabled).toBe(true);
+  });
+
+  it('retains local Preview while a stable publication switches Program at a new manifest revision', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const bluePreview = nativePlayer('blue');
+    const blueProgram = nativePlayer('blue');
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(bluePreview);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    const load = Promise.withResolvers<ReturnType<typeof nativePlayer>>();
+    mountGraphic.mockReturnValueOnce(load.promise);
+    source.emit('snapshot', nativeSnapshot('blue', 7));
+    await vi.waitFor(() => expect(mountGraphic).toHaveBeenCalledTimes(4));
+    expect(red.dispose).not.toHaveBeenCalled();
+    expect(bluePreview.dispose).not.toHaveBeenCalled();
+    expect(node('#stage').children).toHaveLength(1); // hidden replacement sits beside the old runtime
+    load.resolve(blueProgram);
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('7'));
+    expect(red.dispose).toHaveBeenCalledOnce();
+    expect(blueProgram.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(bluePreview.dispose).not.toHaveBeenCalled();
+    expect(bluePreview.play).toHaveBeenCalledTimes(1);
+    expect(mountGraphic).toHaveBeenCalledTimes(4);
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards[1]!.dataset.preview).toBe('true');
+    expect(cards[1]!.dataset.program).toBe('true');
+    source.emit('command', { publicationId: 'native-set', revision: 8, command: { kind: 'stop' } });
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('8'));
+    expect(blueProgram.stop).toHaveBeenCalledOnce();
+    expect(bluePreview.stop).not.toHaveBeenCalled();
+    expect(cards[1]!.dataset.preview).toBe('true');
+    expect(cards[1]!.dataset.program).toBe('false');
+  });
+
+  it('keeps authoritative Program and the last Preview after a candidate decode failure', async () => {
+    dom.documentElement.dataset.dock = '';
+    const red = nativePlayer('red');
+    const previous = nativePlayer('red');
+    const broken = undecodableNativePlayer('blue');
+    mountGraphic
+      .mockResolvedValueOnce(red)
+      .mockResolvedValueOnce(previous)
+      .mockResolvedValueOnce(broken);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(node('#error').textContent).toContain('could not be decoded'));
+    expect(red.dispose).not.toHaveBeenCalled();
+    expect(red.stop).not.toHaveBeenCalled();
+    expect(previous.dispose).not.toHaveBeenCalled();
+    expect(broken.dispose).toHaveBeenCalledOnce();
+    expect(broken.play).not.toHaveBeenCalled();
+    expect(nativeTake().disabled).toBe(true);
+    nativeTake().click();
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#layout').dataset.revision).toBe('1');
+  });
+
+  it('refuses Take before a failed prepared-data update can replace Program', async () => {
+    dom.documentElement.dataset.dock = '';
+    const blue = nativePlayer('blue');
+    blue.update.mockRejectedValueOnce(new Error('Replacement image could not be decoded'));
+    mountGraphic
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(blue);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    const input = nativeDeck('preview').querySelectorAll('input')[0]!;
+    input.value = 'Broken image source';
+    input.emit('input');
+    nativeTake().click();
+    await vi.waitFor(() =>
+      expect(node('#error').textContent).toContain('Replacement image could not be decoded'),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(node('#layout').dataset.revision).toBe('1');
+  });
+
+  it('ignores stale rapid candidate loads and only prepares the latest selected template', async () => {
+    dom.documentElement.dataset.dock = '';
+    const stale = nativePlayer('blue');
+    const latest = nativePlayer('red');
+    const firstLoad = Promise.withResolvers<ReturnType<typeof nativePlayer>>();
+    mountGraphic
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockReturnValueOnce(firstLoad.promise)
+      .mockResolvedValueOnce(latest);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    cards[0]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    firstLoad.resolve(stale);
+    await vi.waitFor(() => expect(stale.dispose).toHaveBeenCalledOnce());
+    expect(stale.play).not.toHaveBeenCalled();
+    expect(latest.play).toHaveBeenCalledOnce();
+    expect(nativeDeck('preview').querySelectorAll('input')[0]!.value).toBe('red default');
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each(['viewer', 'output'])(
+    'stages same-URL retakes by manifest revision in the %s without a dock catalog',
+    async (role) => {
+      if (role === 'output') dom.documentElement.dataset.output = '';
+      const first = nativePlayer('red');
+      const replacement = nativePlayer('red');
+      mountGraphic.mockResolvedValueOnce(first).mockResolvedValueOnce(replacement);
+      await import('./shared-playout.js');
+      const initial = { ...nativeSnapshot(), canControl: false, dockTemplates: undefined };
+      source.emit('snapshot', initial);
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      source.emit('snapshot', {
+        ...initial,
+        ...nativeSnapshot('red', 9),
+        canControl: false,
+        dockTemplates: undefined,
+      });
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('9'));
+      expect(first.dispose).toHaveBeenCalledOnce();
+      expect(replacement.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+      expect(node('#dock-template-list').children).toEqual([]);
+      expect(node('#controls').hidden).toBe(true);
+      expect(fetchState).not.toHaveBeenCalled();
+    },
+  );
+
+  it('retains the old Program visual if the authoritative replacement image fails to decode', async () => {
+    const first = nativePlayer('red');
+    const broken = undecodableNativePlayer('blue');
+    mountGraphic.mockResolvedValueOnce(first).mockResolvedValueOnce(broken);
+    await import('./shared-playout.js');
+    source.emit('snapshot', { ...nativeSnapshot(), canControl: false, dockTemplates: undefined });
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    source.emit('snapshot', {
+      ...nativeSnapshot('blue', 4),
+      canControl: false,
+      dockTemplates: undefined,
+    });
+    await vi.waitFor(() => expect(node('#error').textContent).toContain('could not be decoded'));
+    expect(first.dispose).not.toHaveBeenCalled();
+    expect(first.stop).not.toHaveBeenCalled();
+    expect(node('#retry-preview').hidden).toBe(false);
+  });
+
+  it('blocks duplicate preview clicks and retires old cards as soon as a publication changes', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    const pending = Promise.withResolvers<void>();
+    local.copy.action.mockReturnValueOnce(pending.promise);
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('old', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    cards[2]!.click();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(cards.every((card) => card.disabled)).toBe(true);
+    const next = coordinatedPlayer();
+    mountGraphic.mockResolvedValueOnce(next.copy).mockResolvedValueOnce(coordinatedPlayer().copy);
+    source.emit('snapshot', { ...snapshot('new', [], true), manifestUrl: '/new/set.ograf.json' });
+    expect(node('#dock-templates').hidden).toBe(true);
+    cards[0]!.click();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    await vi.waitFor(() => expect(program.copy.dispose).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(node('#dock-templates').hidden).toBe(false));
+    const newCards = node('#dock-template-list').querySelectorAll('button');
+    expect(newCards[0]).not.toBe(cards[0]);
+    expect(newCards[0]!.querySelectorAll('img')[0]!.src).toBe(
+      'http://127.0.0.1:4321/new/assets/dock-thumbnails/template-1.png',
+    );
+    cards[0]!.click();
+    expect(next.copy.action).not.toHaveBeenCalled();
+    expect(local.copy.action).toHaveBeenCalledTimes(1);
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each(['viewer', 'operator', 'output'])(
+    'does not show a thumbnail rail in the %s page',
+    async (role) => {
+      if (role === 'output') dom.documentElement.dataset.output = '';
+      mountGraphic.mockResolvedValueOnce(coordinatedPlayer().copy);
+      await import('./shared-playout.js');
+      source.emit('snapshot', snapshot('set', [], role === 'operator'));
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+      expect(node('#dock-templates').hidden).toBe(true);
+      expect(node('#dock-template-list').children).toEqual([]);
+      expect(mountGraphic).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('shows a dock viewer the shared session alone', async () => {
+    dom.documentElement.dataset.dock = '';
+    mountGraphic.mockResolvedValueOnce(testPlayer());
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('current'));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(mountGraphic).toHaveBeenCalledOnce();
+    expect(node('#layout').dataset.preview).toBeUndefined();
+    expect(node('#controls').hidden).toBe(false);
+  });
+
+  it('keeps the controls closed on the output link and reports a fault to the console', async () => {
+    dom.documentElement.dataset.output = '';
+    const fault = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    mountGraphic
+      .mockRejectedValueOnce(new Error('load failed'))
+      .mockResolvedValueOnce(testPlayer());
+    try {
+      await import('./shared-playout.js');
+      source.emit('snapshot', snapshot('failing'));
+      await vi.waitFor(() =>
+        expect(fault).toHaveBeenCalledExactlyOnceWith(
+          'OGraf Live output:',
+          expect.objectContaining({ message: 'load failed' }),
+        ),
+      );
+      source.emit('snapshot', snapshot('current'));
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      node('#layout').emit('contextmenu', { target: node('#stage'), clientX: 40, clientY: 40 });
+      expect(node('#controls').hidden).toBe(true);
+      dom.emit('keydown', { key: 'd', target: node('#stage') });
+      expect(node('#controls').hidden).toBe(true);
+      expect(fault).toHaveBeenCalledOnce();
+    } finally {
+      fault.mockRestore();
+    }
+  });
+
   it('applies live input in journal order and places the synced pointer in the graphic', async () => {
     const arrivals: string[] = [];
     const player = {
@@ -536,6 +1341,291 @@ describe('shared playout startup recovery', () => {
     expect(mountGraphic).toHaveBeenCalledTimes(1);
   });
 
+  it('edits dock RGB with a native picker and exact hex while keeping Preview separate from Program', async () => {
+    const { program, local, preview, programFields } = await mountFieldDecks({
+      fill: { title: 'Team color', type: 'string', gddType: 'color-rrggbb', default: '#123456' },
+    });
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const hex = inputByClass(preview, 'dock-color-hex');
+    expect(swatch.type).toBe('color');
+    expect(swatch.value).toBe('#123456');
+    expect(hex.value).toBe('#123456');
+    expect(hex.name).toBe('fill');
+    expect(hex.getAttribute('aria-label')).toBe('Team color hex');
+    expect(
+      preview
+        .querySelectorAll('input')
+        .some((input) => input.className.includes('dock-color-alpha')),
+    ).toBe(false);
+    swatch.value = '#00aaff';
+    swatch.emit('input');
+    expect(hex.value).toBe('#00aaff');
+    hex.value = '#A1B2C3';
+    hex.emit('input');
+    expect(hex.value).toBe('#a1b2c3');
+    expect(swatch.value).toBe('#a1b2c3');
+    expect(inputByClass(programFields, 'dock-color-hex').value).toBe('#123456');
+    expect(local.update).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ fill: '#a1b2c3' }, {}),
+    );
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('preserves exact RGBA opacity through picker and six-digit hex edits, then updates its alpha byte', async () => {
+    const { local, program, preview } = await mountFieldDecks({
+      tint: { title: 'Highlight', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+    });
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const hex = inputByClass(preview, 'dock-color-hex');
+    const opacity = inputByClass(preview, 'dock-color-alpha');
+    expect(swatch.value).toBe('#112233');
+    expect(hex.value).toBe('#11223380');
+    expect(Math.abs(Number(opacity.value) - (128 / 255) * 100)).toBeLessThan(0.1);
+    expect(Number(opacity.min)).toBe(0);
+    expect(Number(opacity.max)).toBe(100);
+    expect(opacity.step).toBe('any');
+    swatch.value = '#abcdef';
+    swatch.emit('input');
+    expect(hex.value).toBe('#abcdef80');
+    hex.value = '#102030';
+    hex.emit('change');
+    expect(hex.value).toBe('#10203080');
+    expect(swatch.value).toBe('#102030');
+    opacity.value = '25';
+    opacity.emit('input');
+    expect(opacity.value).toBe('25');
+    expect(hex.value).toBe('#10203040');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ tint: '#10203040' }, {}),
+    );
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('does not stage invalid color or opacity drafts and keeps valid staged color through refresh', async () => {
+    const { local, preview } = await mountFieldDecks({
+      tint: { title: 'Tint', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+    });
+    const hex = inputByClass(preview, 'dock-color-hex');
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const opacity = inputByClass(preview, 'dock-color-alpha');
+    hex.value = '#bad-hex';
+    hex.emit('input');
+    expect(hex.value).toBe('#bad-hex');
+    expect(hex.getAttribute('aria-invalid')).toBe('true');
+    expect(swatch.value).toBe('#112233');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    hex.value = '#aabbcc88';
+    hex.emit('change');
+    opacity.value = '101';
+    opacity.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    opacity.value = '50';
+    opacity.emit('input');
+    expect(opacity.value).toBe('50');
+    expect(hex.value).toBe('#aabbcc80');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(hex.value).toBe('#aabbcc80');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ tint: '#aabbcc80' }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('pairs a bounded fractional number with a zero-aligned slider and preserves precise values', async () => {
+    const { local, program, preview } = await mountFieldDecks({
+      amount: {
+        title: 'Amount',
+        type: 'number',
+        minimum: 0.1,
+        maximum: 1.1,
+        multipleOf: 0.2,
+        default: 0.4,
+      },
+    });
+    const slider = inputByClass(preview, 'dock-number-slider');
+    const precise = inputByClass(preview, 'dock-number-value');
+    expect(slider.type).toBe('range');
+    expect(Number(slider.min)).toBeCloseTo(0.2);
+    expect(Number(slider.max)).toBeCloseTo(1);
+    expect(Number(slider.step)).toBeCloseTo(0.2);
+    expect(precise.name).toBe('amount');
+    expect(precise.getAttribute('aria-label')).toBe('Amount');
+    expect(slider.getAttribute('aria-label')).toBe('Amount slider');
+    slider.value = '0.8';
+    slider.emit('input');
+    expect(Number(precise.value)).toBeCloseTo(0.8);
+    expect(local.update).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    precise.value = '0.3'; // HTML step's min-based origin must not override JSON multipleOf.
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    precise.value = '0.6';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ amount: 0.6 }, {}),
+    );
+  });
+
+  it('checks integer and multipleOf separately with min not aligned to zero', async () => {
+    const { local, preview, programFields } = await mountFieldDecks({
+      count: {
+        title: 'Count',
+        type: 'integer',
+        minimum: 3,
+        maximum: 11,
+        multipleOf: 2,
+        default: 4,
+      },
+    });
+    const slider = inputByClass(preview, 'dock-number-slider');
+    const precise = inputByClass(preview, 'dock-number-value');
+    expect(Number(slider.min)).toBe(4);
+    expect(Number(slider.max)).toBe(10);
+    expect(Number(slider.step)).toBe(2);
+    for (const invalid of ['5', '4.5', '2', '12']) {
+      precise.value = invalid;
+      precise.emit('input');
+      fieldButton(preview, 'Preview data').click();
+      expect(local.update).not.toHaveBeenCalled();
+    }
+    precise.value = '8';
+    precise.emit('input');
+    expect(Number(slider.value)).toBe(8);
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() => expect(local.update).toHaveBeenCalledExactlyOnceWith({ count: 8 }, {}));
+    const programNumber = inputByClass(programFields, 'dock-number-value');
+    programNumber.value = '5';
+    programNumber.emit('input');
+    fieldButton(programFields, 'Update data').click();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('keeps unbounded fields as number boxes and omits untouched optional colors and numbers', async () => {
+    const { local, preview } = await mountFieldDecks({
+      optional: { title: 'Optional amount', type: 'number' },
+      optionalColor: { title: 'Optional color', type: 'string', gddType: 'color-rrggbbaa' },
+    });
+    const precise = preview.querySelectorAll('input').find((input) => input.name === 'optional')!;
+    const hex = inputByClass(preview, 'dock-color-hex');
+    expect(precise.type).toBe('number');
+    expect(precise.value).toBe('');
+    expect(hex.value).toBe('');
+    expect(inputByClass(preview, 'dock-color-alpha').disabled).toBe(true);
+    expect(preview.querySelectorAll('input').filter((input) => input.type === 'range')).toEqual([]);
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    // Native number inputs expose an empty value for an incomplete '-' draft, but it is not unset.
+    precise.badInput = true;
+    precise.value = '';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(precise.getAttribute('aria-invalid')).toBe('true');
+    precise.badInput = false;
+    precise.value = '-123.456';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ optional: -123.456 }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('leaves an optional bounded value unset until the operator moves its slider', async () => {
+    const { local, preview, programFields } = await mountFieldDecks({
+      optional: {
+        title: 'Optional gain',
+        type: 'number',
+        minimum: -1,
+        maximum: 1,
+        multipleOf: 0.1,
+      },
+    });
+    const precise = inputByClass(preview, 'dock-number-value');
+    const slider = inputByClass(preview, 'dock-number-slider');
+    expect(precise.value).toBe('');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    slider.value = '0.5';
+    slider.emit('input');
+    expect(Number(precise.value)).toBe(0.5);
+    expect(inputByClass(programFields, 'dock-number-value').value).toBe('');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ optional: 0.5 }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('sends exact Program color and numeric drafts only after explicit Update and awaits the authoritative echo', async () => {
+    const { program, local, programFields } = await mountFieldDecks({
+      tint: { title: 'Tint', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+      count: {
+        title: 'Count',
+        type: 'integer',
+        minimum: 0,
+        maximum: 10,
+        multipleOf: 1,
+        default: 1,
+      },
+      optional: { title: 'Optional', type: 'number' },
+    });
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    const hex = inputByClass(programFields, 'dock-color-hex');
+    const count = inputByClass(programFields, 'dock-number-value');
+    hex.value = '#AABBCCDD';
+    hex.emit('input');
+    count.value = '4';
+    count.emit('input');
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(local.update).not.toHaveBeenCalled();
+    fieldButton(programFields, 'Update data').click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    const sent = JSON.parse(fetchState.mock.calls[0]![1].body);
+    expect(fetchState.mock.calls[0]![0]).toBe('./command');
+    expect(sent).toMatchObject({
+      publicationId: 'native-set',
+      expectedRevision: 1,
+      command: { kind: 'update', data: { tint: '#aabbccdd', count: 4 } },
+    });
+    expect(sent.command.data).not.toHaveProperty('optional');
+    expect(program.update).not.toHaveBeenCalled();
+    source.emit('command', { publicationId: 'native-set', revision: 2, command: sent.command });
+    await vi.waitFor(() =>
+      expect(program.update).toHaveBeenCalledExactlyOnceWith({ tint: '#aabbccdd', count: 4 }, {}),
+    );
+    expect(local.update).not.toHaveBeenCalled();
+  });
+
+  it.each([{ minimum: 0 }, { maximum: 100 }])(
+    'does not invent a slider range for one-sided bounds %j',
+    async (bounds) => {
+      const { preview } = await mountFieldDecks({
+        value: { title: 'One-sided', type: 'number', ...bounds, default: 10 },
+      });
+      expect(preview.querySelectorAll('input').some((input) => input.type === 'range')).toBe(false);
+      expect(preview.querySelectorAll('input').find((input) => input.name === 'value')?.type).toBe(
+        'number',
+      );
+    },
+  );
+
   it('replays current slot feeds and ignores stale states without blocking later updates', async () => {
     const player = {
       ...testPlayer(),
@@ -577,4 +1667,235 @@ describe('shared playout startup recovery', () => {
     expect(node('#layout').dataset.revision).toBe('1');
     expect(node('#error').hidden).toBe(true);
   });
+
+  it('restores the saved Single workflow without taking or replaying its off-air local copy', async () => {
+    dom.documentElement.dataset.dock = '';
+    storage.getItem.mockReturnValue('single');
+    const program = nativePlayer('red');
+    const local = nativePlayer('red');
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(storage.getItem).toHaveBeenCalledWith('ograf-dock-workflow');
+    expect(node('#dock-workflow').value).toBe('single');
+    expect(node('#layout').dataset.dockWorkflow).toBe('single');
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(local.play).not.toHaveBeenCalled();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    node('#dock-workflow').value = 'dual';
+    node('#dock-workflow').emit('change');
+    expect(storage.setItem).toHaveBeenCalledExactlyOnceWith('ograf-dock-workflow', 'dual');
+    expect(node('#layout').dataset.dockWorkflow).toBe('dual');
+    expect(mountGraphic).toHaveBeenCalledTimes(2);
+    expect(local.play).not.toHaveBeenCalled();
+  });
+
+  it.each(['invalid preference', 'storage unavailable'])(
+    'defaults to Dual when %s and keeps mode switching usable',
+    async (scenario) => {
+      dom.documentElement.dataset.dock = '';
+      if (scenario === 'invalid preference') storage.getItem.mockReturnValue('not-a-workflow');
+      else {
+        storage.getItem.mockImplementation(() => {
+          throw new Error('Storage denied');
+        });
+        storage.setItem.mockImplementation(() => {
+          throw new Error('Storage denied');
+        });
+      }
+      mountGraphic
+        .mockResolvedValueOnce(nativePlayer('red'))
+        .mockResolvedValueOnce(nativePlayer('red'));
+      await import('./shared-playout.js');
+      source.emit('snapshot', nativeSnapshot());
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      expect(node('#layout').dataset.dockWorkflow).toBe('dual');
+      expect(node('#dock-workflow').value).toBe('dual');
+      node('#dock-workflow').value = 'single';
+      expect(() => node('#dock-workflow').emit('change')).not.toThrow();
+      expect(node('#layout').dataset.dockWorkflow).toBe('single');
+      expect(node('#error').hidden).toBe(true);
+      expect(fetchState).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps the same Program and editable forms and drafts while toggling workflows', async () => {
+    const { program, local, preview, programFields } = await mountFieldDecks({
+      title: { title: 'Title', type: 'string', default: 'Original' },
+    });
+    const previewInput = preview.querySelectorAll('input')[0]!;
+    const programInput = programFields.querySelectorAll('input')[0]!;
+    previewInput.value = 'Preview draft';
+    previewInput.emit('input');
+    programInput.value = 'Program draft';
+    programInput.emit('input');
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    expect(node('#layout').dataset.dockWorkflow).toBe('single');
+    expect(nativeDeck('program')).toBe(programFields);
+    expect(nativeDeck('preview')).toBe(preview);
+    expect(nativeDeck('program').querySelectorAll('input')[0]).toBe(programInput);
+    expect(programInput.value).toBe('Program draft');
+    expect(previewInput.value).toBe('Preview draft');
+    node('#dock-workflow').value = 'dual';
+    node('#dock-workflow').emit('change');
+    expect(node('#layout').dataset.dockWorkflow).toBe('dual');
+    expect(programInput.value).toBe('Program draft');
+    expect(previewInput.value).toBe('Preview draft');
+    expect(mountGraphic).toHaveBeenCalledTimes(2);
+    expect(program.dispose).not.toHaveBeenCalled();
+    expect(local.dispose).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('stops only the active local rehearsal when switching to Single and does not restart it on Dual', async () => {
+    const { program, local, preview } = await mountFieldDecks({
+      title: { type: 'string', default: 'Title' },
+    });
+    fieldButton(preview, 'Take In ▶').click();
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toContain('Step 1'));
+    expect(local.play).toHaveBeenCalledOnce();
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    await vi.waitFor(() =>
+      expect(local.stop).toHaveBeenCalledExactlyOnceWith({ skipAnimation: true }),
+    );
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toBe('Empty'));
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(program.play).toHaveBeenCalledTimes(1);
+    expect(program.dispose).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    node('#dock-workflow').value = 'dual';
+    node('#dock-workflow').emit('change');
+    expect(local.play).toHaveBeenCalledTimes(1);
+    expect(local.stop).toHaveBeenCalledTimes(1);
+    expect(mountGraphic).toHaveBeenCalledTimes(2);
+  });
+
+  it('preloads a native Single-mode selection without rehearsal or Program changes until explicit Take', async () => {
+    dom.documentElement.dataset.dock = '';
+    storage.getItem.mockReturnValue('single');
+    const program = nativePlayer('red');
+    const originalPreview = nativePlayer('red');
+    const selected = nativePlayer('blue');
+    mountGraphic
+      .mockResolvedValueOnce(program)
+      .mockResolvedValueOnce(originalPreview)
+      .mockResolvedValueOnce(selected);
+    fetchState.mockResolvedValue({
+      ok: true,
+      json: () => ({ publicationId: 'native-set', revision: 2 }),
+    });
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    expect(selected.play).not.toHaveBeenCalled();
+    expect(selected.stop).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(program.play).toHaveBeenCalledTimes(1);
+    expect(cards[1]!.dataset.selected).toBe('true');
+    expect(cards[1]!.dataset.preview).toBe('false');
+    expect(cards[0]!.dataset.program).toBe('true');
+    expect(fetchState).not.toHaveBeenCalled();
+    nativeTake().click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(fetchState.mock.calls[0]![0]).toBe('./take-template');
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body)).toMatchObject({
+      publicationId: 'native-set',
+      expectedRevision: 1,
+      templateId: 'blue',
+    });
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(program.dispose).not.toHaveBeenCalled();
+  });
+
+  it('does not restore a stopped local step when a pending Preview Play resolves after switching to Single', async () => {
+    const { program, local, preview } = await mountFieldDecks({
+      title: { type: 'string', default: 'Title' },
+    });
+    const playing = Promise.withResolvers<{ currentStep: number }>();
+    local.play.mockReturnValueOnce(playing.promise);
+    fieldButton(preview, 'Take In ▶').click();
+    await vi.waitFor(() => expect(local.play).toHaveBeenCalledOnce());
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    await vi.waitFor(() =>
+      expect(local.stop).toHaveBeenCalledExactlyOnceWith({ skipAnimation: true }),
+    );
+    playing.resolve({ currentStep: 0 });
+    await playing.promise;
+    for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    expect(node('#preview-state').textContent).toBe('Empty');
+    node('#dock-workflow').value = 'dual';
+    node('#dock-workflow').emit('change');
+    expect(node('#preview-state').textContent).toBe('Empty');
+    expect(local.play).toHaveBeenCalledOnce();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('selects coordinated lane and state in Single without taking either deck until Program Take', async () => {
+    dom.documentElement.dataset.dock = '';
+    storage.getItem.mockReturnValue('single');
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    program.slots.headline = { current: { stateId: 'standard' } };
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 1 }) });
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    cards[1]!.click();
+    expect(node('#operator-fields').querySelectorAll('select')[0]!.value).toBe('headline');
+    expect(node('#operator-fields').querySelectorAll('select')[1]!.value).toBe('breaking');
+    expect(cards[1]!.dataset.selected).toBe('true');
+    expect(cards[0]!.dataset.program).toBe('true');
+    expect(local.copy.action).not.toHaveBeenCalled();
+    expect(program.copy.action).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    node('#operator-fields')
+      .querySelectorAll('button')
+      .find((button) => button.textContent === 'Take' && button.dataset.deck !== 'preview')!
+      .click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body).command).toEqual({
+      kind: 'action',
+      actionId: 'transition.take',
+      payload: { slotId: 'headline', stateId: 'breaking' },
+    });
+    expect(local.copy.action).not.toHaveBeenCalled();
+    expect(program.copy.action).not.toHaveBeenCalled();
+  });
+
+  it.each(['viewer', 'output'])(
+    'does not install the dock workflow listener in the %s page',
+    async (role) => {
+      if (role === 'output') dom.documentElement.dataset.output = '';
+      storage.getItem.mockReturnValue('single');
+      const program = testPlayer();
+      mountGraphic.mockResolvedValueOnce(program);
+      await import('./shared-playout.js');
+      source.emit('snapshot', snapshot('current'));
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      const before = node('#layout').dataset.dockWorkflow;
+      node('#dock-workflow').value = 'single';
+      node('#dock-workflow').emit('change');
+      expect(node('#layout').dataset.dockWorkflow).toBe(before);
+      expect(storage.setItem).not.toHaveBeenCalled();
+      expect(program.stop).not.toHaveBeenCalled();
+      expect(mountGraphic).toHaveBeenCalledOnce();
+      expect(fetchState).not.toHaveBeenCalled();
+    },
+  );
 });

@@ -39,7 +39,9 @@ export function SharedPlayoutLinks() {
           {(
             [
               ['Viewer', links.viewerUrl],
+              ['Output', links.outputUrl],
               ['Operator', links.operatorUrl],
+              ['Dock', links.dockUrl],
             ] as const
           ).map(([label, url]) => (
             <div className="preview-controls-row" key={label}>
@@ -51,6 +53,14 @@ export function SharedPlayoutLinks() {
               </button>
             </div>
           ))}
+          <p className="preview-export-status">
+            Add the output link as a browser source in OBS or a vision mixer. It shows the graphic
+            alone on a transparent page and follows this Live session.
+          </p>
+          <p className="preview-export-status">
+            Add the dock link as a custom browser dock in OBS to control this session from there.
+            The operator and dock links stay the same after Studio restarts.
+          </p>
         </>
       )}
       {error && (

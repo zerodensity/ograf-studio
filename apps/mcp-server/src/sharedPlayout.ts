@@ -9,6 +9,7 @@ import {
   MAX_PLAYOUT_REQUEST_BYTES,
 } from '@ograf-editor/agent-tools/playout';
 import { validateManifest } from '@ograf-editor/validation';
+import { createSharedPlayoutOperatorKey } from './sharedPlayoutOperatorKey';
 
 export const SHARED_PLAYOUT_ASSET_FILES = [
   'shared-playout.html',
@@ -90,6 +91,7 @@ const feedTargetSchema = z.discriminatedUnion('kind', [
 
 const feedSchema = z.strictObject({
   publicationId: ID,
+  manifestRevision: z.int().positive().optional(),
   target: feedTargetSchema,
   data: commandData,
 });
@@ -164,15 +166,32 @@ const publishSchema = z.strictObject({
     .max(1024),
 });
 
+const plainSetPublishSchema = z.strictObject({
+  plainSet: z.strictObject({
+    activeTemplateId: ID,
+    templates: z
+      .array(publishSchema.extend({ id: ID, name: z.string().trim().min(1).max(256) }))
+      .min(1)
+      .max(256),
+  }),
+});
+const takeTemplateSchema = z.strictObject({
+  publicationId: ID,
+  expectedRevision: z.int().nonnegative(),
+  templateId: ID,
+  data: commandData.optional(),
+});
+
 type Command = z.infer<typeof commandSchema>;
 type JournalEntry = { revision: number; command: Command };
 type FeedTarget = z.infer<typeof feedTargetSchema>;
 type FeedEntry = z.infer<typeof feedSchema> & { sequence: number };
 type RetainedFeed = { entry: FeedEntry; bytes: number };
-type Audience = 'viewer' | 'operator' | 'studio';
-type Publication = {
-  id: string;
+/** `output` is the on-air page for a browser source: view-only, and it never leaves the shared session. */
+type Audience = 'viewer' | 'output' | 'operator' | 'studio';
+type PreparedPackage = {
   assetToken: string;
+  manifestFileName: string;
   manifestUrl: string;
   studioManifestUrl: string;
   bytes: number;
@@ -180,6 +199,12 @@ type Publication = {
   actionIds: Set<string>;
   slotStates: Map<string, Set<string>>;
   files: Map<string, Buffer>;
+  thumbnailPath?: string;
+};
+type Publication = PreparedPackage & {
+  id: string;
+  revisionOffset: number;
+  manifestRevision?: number;
   commands: JournalEntry[];
   receipts: Map<string, JournalEntry>;
   journalBytes: number;
@@ -187,6 +212,14 @@ type Publication = {
   feedSequence: number;
   feedBytes: number;
 };
+type PlainSetInventory = {
+  id: string;
+  activeTemplateId: string;
+  templates: Array<{ id: string; name: string; package: PreparedPackage }>;
+};
+
+const publicationRevision = (publication: Publication | null) =>
+  publication ? publication.revisionOffset + publication.commands.length : 0;
 
 const defaults = {
   maxPublications: 8,
@@ -345,24 +378,27 @@ function inputLimiter(perSecond: number, burst: number) {
   };
 }
 
-/** The listener serves one live preview and the immutable packages it references. */
+/**
+ * The listener serves one live preview and the immutable packages it references. `operatorToken` is
+ * the secret in the operator and dock links; pass a stored one to keep those links across restarts.
+ */
 export function createSharedPlayoutHost(
   host: string,
   assets: Assets,
   limits: Partial<typeof defaults> = {},
+  operatorToken = createSharedPlayoutOperatorKey(),
 ) {
   const cap = { ...defaults, ...limits };
   const packages = new Map<string, Publication>();
   const subscribers = new Map<Response, Audience>();
-  const operatorToken = randomBytes(24).toString('base64url');
   const operatorPath = `/control/${operatorToken}/`;
   const inputReceipts = new Map<string, { sequence: number; fingerprint: string }>();
   const acceptMovement = inputLimiter(cap.inputMoveRate, cap.inputMoveBurst);
   const acceptEdge = inputLimiter(cap.inputEdgeRate, cap.inputEdgeBurst);
   let inputSequence = 0;
   let current: Publication | null = null;
+  let plainSet: PlainSetInventory | null = null;
   let mode = { syncViewers: true, syncVersion: 0 };
-  let totalBytes = 0;
   const app = express();
   app.disable('x-powered-by');
   app.enable('strict routing');
@@ -376,14 +412,53 @@ export function createSharedPlayoutHost(
   };
 
   const viewerEntryUrl = (): URL => new URL('/preview/', origin());
+  const outputEntryUrl = (): URL => new URL('/output/', origin());
   const operatorEntryUrl = (): URL => new URL(operatorPath, origin());
+  // The operator page laid out as a panel: its controls stay open under a small preview.
+  const dockEntryUrl = (): URL => new URL(`${operatorPath}?dock=1`, origin());
+  const entryLinks = () => ({
+    viewerUrl: viewerEntryUrl().href,
+    outputUrl: outputEntryUrl().href,
+    operatorUrl: operatorEntryUrl().href,
+    dockUrl: dockEntryUrl().href,
+  });
+  const dockTemplates = (audience: Audience) => {
+    if (!plainSet || (audience !== 'studio' && audience !== 'operator')) return {};
+    const catalog = plainSet;
+    const candidateUrl = (candidate: PreparedPackage, path: string) => {
+      const suffix = `${catalog.id}/${candidate.assetToken}/package/${encodePackagePath(path)}`;
+      return audience === 'studio'
+        ? `${studioApiPath}/catalog/${suffix}`
+        : new URL(`${operatorPath}catalog/${suffix}`, origin()).href;
+    };
+    return {
+      dockTemplates: {
+        id: catalog.id,
+        activeTemplateId: catalog.activeTemplateId,
+        templates: catalog.templates.map((template) => ({
+          id: template.id,
+          name: template.name,
+          manifestUrl: candidateUrl(template.package, template.package.manifestFileName),
+          ...(template.package.thumbnailPath
+            ? { thumbnailUrl: candidateUrl(template.package, template.package.thumbnailPath) }
+            : {}),
+        })),
+      },
+    };
+  };
   const snapshot = (audience: Audience) => ({
     publicationId: current?.id ?? null,
     manifestUrl:
       (audience === 'studio' ? current?.studioManifestUrl : current?.manifestUrl) ?? null,
-    canControl: audience !== 'viewer',
+    canControl: audience === 'operator' || audience === 'studio',
+    ...dockTemplates(audience),
+    ...(current?.manifestRevision !== undefined
+      ? { manifestRevision: current.manifestRevision }
+      : {}),
     ...mode,
-    revision: current?.commands.length ?? 0,
+    // Independent viewers get their own controls; the output has none, so it keeps following.
+    ...(audience === 'output' ? { syncViewers: true } : {}),
+    revision: publicationRevision(current),
     commands: current?.commands ?? [],
     feeds: current
       ? [...current.feeds.values()]
@@ -439,13 +514,13 @@ export function createSharedPlayoutHost(
     next();
   });
 
-  function mountView(path: string, audience: 'viewer' | 'operator') {
+  function mountView(path: string, audience: 'viewer' | 'output' | 'operator') {
     const canControl = audience === 'operator';
     const authorize = canControl
       ? requireOperator
       : (_request: Request, _response: Response, next: NextFunction) => next();
     app.get(path, authorize, (_request, response) => {
-      response.redirect(307, canControl ? operatorPath : '/preview/');
+      response.redirect(307, canControl ? operatorPath : `${path}/`);
     });
     app.get(`${path}/`, authorize, (_request, response) => {
       response.type('html').send(assets.get('shared-playout.html'));
@@ -464,11 +539,14 @@ export function createSharedPlayoutHost(
     });
   }
   mountView('/preview', 'viewer');
+  mountView('/output', 'output');
   mountView('/control/:token', 'operator');
 
-  function servePackage(request: Request, response: Response) {
-    const token = request.params.token;
-    const publication = typeof token === 'string' && packages.get(token);
+  function servePackageContents(
+    request: Request,
+    response: Response,
+    publication: PreparedPackage | undefined,
+  ) {
     const path = Array.isArray(request.params.path)
       ? request.params.path.join('/')
       : request.params.path;
@@ -498,10 +576,38 @@ export function createSharedPlayoutHost(
     }
     response.send(file);
   }
+  function servePackage(request: Request, response: Response) {
+    const token = request.params.token;
+    servePackageContents(
+      request,
+      response,
+      typeof token === 'string' ? packages.get(token) : undefined,
+    );
+  }
+  function serveDockCandidate(request: Request, response: Response) {
+    const catalog = plainSet;
+    const candidate =
+      catalog && catalog.id === request.params.catalogId
+        ? catalog.templates.find(
+            (template) => template.package.assetToken === request.params.candidateToken,
+          )?.package
+        : undefined;
+    servePackageContents(request, response, candidate);
+  }
   app.get('/s/:token/package/*path', servePackage);
-  app.post(['/preview/command', '/preview/mode', '/preview/input'], () => {
-    throw new PlayoutError(403, 'This link is view-only.');
-  });
+  app.get(
+    '/control/:token/catalog/:catalogId/:candidateToken/package/*path',
+    requireOperator,
+    serveDockCandidate,
+  );
+  app.post(
+    ['/preview', '/output'].flatMap((path) =>
+      ['command', 'mode', 'input', 'take-template'].map((action) => `${path}/${action}`),
+    ),
+    () => {
+      throw new PlayoutError(403, 'This link is view-only.');
+    },
+  );
 
   app.post(
     '/control/:token/command',
@@ -524,6 +630,13 @@ export function createSharedPlayoutHost(
     express.json({ limit: inputBodyLimit }),
     handleInput,
   );
+  app.post(
+    '/control/:token/take-template',
+    requireOperator,
+    requirePlayoutOrigin,
+    express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
+    handleTakeTemplate,
+  );
   app.use(sendErrors);
 
   function handleMode(request: Request, response: Response) {
@@ -544,7 +657,7 @@ export function createSharedPlayoutHost(
       throw new PlayoutError(
         409,
         'The published graphic changed.',
-        publication?.commands.length ?? 0,
+        publicationRevision(publication),
         publication?.id ?? null,
       );
     return publication;
@@ -559,7 +672,7 @@ export function createSharedPlayoutHost(
       throw new PlayoutError(
         409,
         'Viewer sync mode changed or is disabled.',
-        publication.commands.length,
+        publicationRevision(publication),
         publication.id,
       );
 
@@ -588,8 +701,15 @@ export function createSharedPlayoutHost(
   function handleFeed(request: Request, response: Response) {
     const parsed = feedSchema.safeParse(request.body);
     if (!parsed.success) throw new PlayoutError(400, 'Invalid playout feed.');
-    const { publicationId, target, data } = parsed.data;
+    const { publicationId, manifestRevision, target, data } = parsed.data;
     const publication = requirePublication(publicationId);
+    if (manifestRevision !== undefined && manifestRevision !== (publication.manifestRevision ?? 1))
+      throw new PlayoutError(
+        409,
+        'The on-air template changed.',
+        publicationRevision(publication),
+        publication.id,
+      );
     const allowed =
       target.kind === 'graphic'
         ? Object.keys(data).every((field) => publication.dataKeys.has(field))
@@ -627,7 +747,7 @@ export function createSharedPlayoutHost(
     if (!parsed.success) throw new PlayoutError(400, 'Invalid playout command.');
     const { publicationId, command, expectedRevision, requestId } = parsed.data;
     const publication = requirePublication(publicationId);
-    const revision = publication.commands.length;
+    const revision = publicationRevision(publication);
     const previous = publication.receipts.get(requestId);
     if (previous) {
       if (JSON.stringify(previous.command) !== JSON.stringify(command))
@@ -651,7 +771,10 @@ export function createSharedPlayoutHost(
     const entry = { revision: revision + 1, command };
     const serialized = JSON.stringify(entry);
     const bytes = Buffer.byteLength(serialized);
-    if (revision >= cap.maxCommands || publication.journalBytes + bytes > cap.maxJournalBytes)
+    if (
+      publication.commands.length >= cap.maxCommands ||
+      publication.journalBytes + bytes > cap.maxJournalBytes
+    )
       throw new PlayoutError(
         409,
         'Playout journal is full. Publish a new session to continue.',
@@ -668,13 +791,49 @@ export function createSharedPlayoutHost(
     response.json({ revision: entry.revision });
   }
 
-  function publish(input: unknown) {
+  function storedPackages(
+    inventory: PlainSetInventory | null,
+    publicPackages = packages,
+  ): PreparedPackage[] {
+    return [
+      ...new Map([
+        ...[...publicPackages.values()].map((entry) => [entry.assetToken, entry] as const),
+        ...(inventory?.templates ?? []).map(
+          (entry) => [entry.package.assetToken, entry.package] as const,
+        ),
+      ]).values(),
+    ];
+  }
+
+  function storageBytes(entries: readonly PreparedPackage[]): number {
+    const seen = new Set<Buffer>();
+    let bytes = 0;
+    for (const entry of entries)
+      for (const [path, file] of entry.files) {
+        bytes += Buffer.byteLength(path);
+        if (!seen.has(file)) {
+          seen.add(file);
+          bytes += file.byteLength;
+        }
+      }
+    return bytes;
+  }
+
+  function packagePool(): Map<string, Buffer> {
+    const pool = new Map<string, Buffer>();
+    for (const entry of storedPackages(plainSet))
+      for (const file of entry.files.values())
+        pool.set(createHash('sha256').update(file).digest('base64url'), file);
+    return pool;
+  }
+
+  function preparePackage(
+    input: z.infer<typeof publishSchema>,
+    pool: Map<string, Buffer>,
+    originalManifest: unknown = input.manifest,
+  ): PreparedPackage {
     const base = origin();
-    const parsed = publishSchema.safeParse(input);
-    if (!parsed.success)
-      throw new PlayoutError(400, 'Expected a published real-time OGraf package.');
-    const { manifestFileName, manifest, mainJs, resources } = parsed.data;
-    const originalManifest = (input as { manifest: unknown }).manifest;
+    const { manifestFileName, manifest, mainJs, resources } = input;
     if (
       !manifestFileName.endsWith('.ograf.json') ||
       manifestFileName.includes('/') ||
@@ -691,9 +850,13 @@ export function createSharedPlayoutHost(
       const count = Buffer.byteLength(path) + Buffer.byteLength(data, base64 ? 'base64' : 'utf8');
       if (bytes + count > cap.maxPackageBytes || bytes + count > cap.maxTotalBytes)
         throw new PlayoutError(413, 'Shared playout package storage limit reached.');
-      const buffer = Buffer.from(data, base64 ? 'base64' : 'utf8');
+      let buffer: Buffer = Buffer.from(data, base64 ? 'base64' : 'utf8');
       if (base64 && buffer.toString('base64') !== data)
         throw new PlayoutError(400, 'Package contains invalid base64 data.');
+      const digest = createHash('sha256').update(buffer).digest('base64url');
+      const shared = pool.get(digest);
+      if (shared?.equals(buffer)) buffer = shared;
+      else pool.set(digest, buffer);
       bytes += count;
       files.set(path, buffer);
     };
@@ -702,26 +865,22 @@ export function createSharedPlayoutHost(
     addFile('main.js', mainJs);
     for (const resource of resources) addFile(resource.path, resource.data, resource.base64);
 
-    const links = { viewerUrl: viewerEntryUrl().href, operatorUrl: operatorEntryUrl().href };
-    const previous = current;
-    if (
-      previous &&
-      previous.bytes === bytes &&
-      previous.files.size === files.size &&
-      [...files].every(([path, data]) => previous.files.get(path)?.equals(data))
-    )
-      return { publicationId: previous.id, ...links };
-
     const assetToken = randomBytes(24).toString('base64url');
     const manifestPath = encodePackagePath(manifestFileName);
-    const initial: JournalEntry = { revision: 1, command: { kind: 'play', delta: 1 } };
-    const journalBytes = Buffer.byteLength(JSON.stringify(initial));
-    if (cap.maxPublications < 1 || cap.maxCommands < 1 || journalBytes > cap.maxJournalBytes)
-      throw new PlayoutError(409, 'Shared playout publication limit reached.');
     const slots = slotControlSchema.safeParse(manifest.schema?.properties?.slots);
-    const publication: Publication = {
-      id: randomUUID(),
+    const thumbnails = (originalManifest as Record<string, unknown>).thumbnails;
+    const thumbnail = Array.isArray(thumbnails) ? thumbnails[0] : undefined;
+    const thumbnailPath =
+      thumbnail &&
+      typeof thumbnail === 'object' &&
+      typeof thumbnail.file === 'string' &&
+      isPackagePath(thumbnail.file) &&
+      files.has(thumbnail.file)
+        ? thumbnail.file
+        : undefined;
+    return {
       assetToken,
+      manifestFileName,
       manifestUrl: new URL(`/s/${assetToken}/package/${manifestPath}`, base).href,
       studioManifestUrl: `${studioApiPath}/packages/${assetToken}/${manifestPath}`,
       bytes,
@@ -734,32 +893,189 @@ export function createSharedPlayoutHost(
         ]),
       ),
       files,
-      commands: [initial],
+      ...(thumbnailPath ? { thumbnailPath } : {}),
+    };
+  }
+
+  function samePackage(left: PreparedPackage, right: PreparedPackage): boolean {
+    return (
+      left.bytes === right.bytes &&
+      left.manifestFileName === right.manifestFileName &&
+      left.files.size === right.files.size &&
+      [...left.files].every(([path, file]) => right.files.get(path)?.equals(file))
+    );
+  }
+
+  function makePublication(
+    candidate: PreparedPackage,
+    id: string = randomUUID(),
+    revisionOffset = 0,
+    data?: Record<string, unknown>,
+    inventory = false,
+  ): Publication {
+    const commands: Command[] = [
+      ...(data && Object.keys(data).length ? [{ kind: 'update' as const, data }] : []),
+      { kind: 'play', delta: 1 },
+    ];
+    const entries = commands.map((command, index) => ({
+      revision: revisionOffset + index + 1,
+      command,
+    }));
+    const journalBytes = entries.reduce(
+      (bytes, entry) => bytes + Buffer.byteLength(JSON.stringify(entry)),
+      0,
+    );
+    if (
+      cap.maxPublications < 1 ||
+      commands.length > cap.maxCommands ||
+      journalBytes > cap.maxJournalBytes ||
+      !Number.isSafeInteger(revisionOffset + commands.length)
+    )
+      throw new PlayoutError(409, 'Shared playout publication limit reached.');
+    return {
+      ...candidate,
+      id,
+      revisionOffset,
+      ...(inventory ? { manifestRevision: revisionOffset + 1 } : {}),
+      commands: entries,
       receipts: new Map(),
       journalBytes,
       feeds: new Map(),
       feedSequence: 0,
       feedBytes: 0,
     };
+  }
 
-    // Validate the replacement first. Retain as many recent packages as the cap allows
-    // so clients switching snapshots can finish reading the previous assets.
-    while (packages.size >= cap.maxPublications || totalBytes + bytes > cap.maxTotalBytes) {
-      const oldest = packages.values().next().value!;
-      packages.delete(oldest.assetToken);
-      totalBytes -= oldest.bytes;
+  function commitPublication(publication: Publication, inventory: PlainSetInventory | null): void {
+    const retained = new Map(packages);
+    retained.delete(publication.assetToken);
+    retained.set(publication.assetToken, publication);
+    // Public history is bounded independently of the current private candidate catalog.
+    while (
+      retained.size > cap.maxPublications ||
+      storageBytes(storedPackages(inventory, retained)) > cap.maxTotalBytes
+    ) {
+      const oldest = [...retained.keys()].find((token) => token !== publication.assetToken);
+      if (!oldest) throw new PlayoutError(413, 'Shared playout package storage limit reached.');
+      retained.delete(oldest);
     }
-    packages.set(assetToken, publication);
-    totalBytes += bytes;
+    const previous = current;
+    packages.clear();
+    for (const [token, entry] of retained) packages.set(token, entry);
+    plainSet = inventory;
     if (previous) {
       previous.feeds.clear();
       previous.feedBytes = 0;
     }
     inputReceipts.clear();
     inputSequence = 0;
+    if (previous?.id === publication.id) mode = { ...mode, syncVersion: mode.syncVersion + 1 };
     current = publication;
     broadcastSnapshot();
-    return { publicationId: publication.id, ...links };
+  }
+
+  function publish(input: unknown) {
+    const parsedSet = plainSetPublishSchema.safeParse(input);
+    if (parsedSet.success) {
+      const { templates, activeTemplateId } = parsedSet.data.plainSet;
+      if (
+        new Set(templates.map((entry) => entry.id)).size !== templates.length ||
+        !templates.some((entry) => entry.id === activeTemplateId)
+      )
+        throw new PlayoutError(
+          400,
+          'The plain template set has duplicate IDs or no active template.',
+        );
+      if (templates.reduce((count, entry) => count + entry.resources.length, 0) > 1024)
+        throw new PlayoutError(
+          413,
+          'The plain template set exceeds the publication resource limit.',
+        );
+      const pool = packagePool();
+      const prepared = templates.map(({ id, name, ...entry }, index) => {
+        const original = (input as { plainSet: { templates: Array<{ manifest: unknown }> } })
+          .plainSet.templates[index]!;
+        const candidate = preparePackage(entry, pool, original.manifest);
+        const previous = plainSet?.templates.find((template) => template.id === id)?.package;
+        return {
+          id,
+          name,
+          package: previous && samePackage(previous, candidate) ? previous : candidate,
+        };
+      });
+      if (storageBytes(prepared.map((entry) => entry.package)) > cap.maxPackageBytes)
+        throw new PlayoutError(
+          413,
+          'The plain template set exceeds the publication package size limit.',
+        );
+      if (
+        plainSet &&
+        current &&
+        plainSet.templates.length === prepared.length &&
+        prepared.every((entry, index) => {
+          const previous = plainSet!.templates[index]!;
+          return (
+            previous.id === entry.id &&
+            previous.name === entry.name &&
+            samePackage(previous.package, entry.package)
+          );
+        })
+      )
+        return { publicationId: current.id, ...entryLinks() };
+      const inventory: PlainSetInventory = {
+        id: randomUUID(),
+        activeTemplateId,
+        templates: prepared,
+      };
+      const active = prepared.find((entry) => entry.id === activeTemplateId)!;
+      const publication = makePublication(active.package, undefined, 0, undefined, true);
+      commitPublication(publication, inventory);
+      return { publicationId: publication.id, ...entryLinks() };
+    }
+    const parsed = publishSchema.safeParse(input);
+    if (!parsed.success)
+      throw new PlayoutError(
+        400,
+        'Expected a published real-time OGraf package or plain template set.',
+      );
+    const candidate = preparePackage(
+      parsed.data,
+      packagePool(),
+      (input as { manifest: unknown }).manifest,
+    );
+    if (!plainSet && current && samePackage(current, candidate))
+      return { publicationId: current.id, ...entryLinks() };
+    const publication = makePublication(candidate);
+    commitPublication(publication, null);
+    return { publicationId: publication.id, ...entryLinks() };
+  }
+
+  function handleTakeTemplate(request: Request, response: Response) {
+    const parsed = takeTemplateSchema.safeParse(request.body);
+    if (!parsed.success) throw new PlayoutError(400, 'Invalid template Take request.');
+    const { publicationId, expectedRevision, templateId, data } = parsed.data;
+    const previous = requirePublication(publicationId);
+    if (expectedRevision !== publicationRevision(previous))
+      throw new PlayoutError(
+        409,
+        'Playout revision changed.',
+        publicationRevision(previous),
+        previous.id,
+      );
+    const template = plainSet?.templates.find((entry) => entry.id === templateId);
+    if (!plainSet || !template)
+      throw new PlayoutError(404, 'Template is not in the published plain set.');
+    if (data && Object.keys(data).some((key) => !template.package.dataKeys.has(key)))
+      throw new PlayoutError(400, 'The selected template does not expose that data field.');
+    const publication = makePublication(
+      template.package,
+      previous.id,
+      publicationRevision(previous),
+      data,
+      true,
+    );
+    commitPublication(publication, { ...plainSet, activeTemplateId: templateId });
+    response.json({ publicationId: publication.id, revision: publicationRevision(publication) });
   }
 
   function disconnectClients() {
@@ -772,10 +1088,14 @@ export function createSharedPlayoutHost(
     disconnectClients,
     origin,
     viewerEntryUrl,
+    outputEntryUrl,
     operatorEntryUrl,
+    entryLinks,
     readStudioState: () => snapshot('studio'),
     subscribeStudio: (response: Response) => subscribe(response, 'studio'),
     servePackage,
+    serveDockCandidate,
+    handleTakeTemplate,
     handleCommand,
     handleFeed,
     handleInput,
@@ -807,11 +1127,7 @@ export function installSharedPlayoutPublishing(app: Express, host?: SharedPlayou
   }
   router.get('/status', (_request, response) => {
     if (!host?.httpServer.listening) return response.json({ enabled: false });
-    response.json({
-      enabled: true,
-      viewerUrl: host.viewerEntryUrl().href,
-      operatorUrl: host.operatorEntryUrl().href,
-    });
+    response.json({ enabled: true, ...host.entryLinks() });
   });
   router.get('/state', (_request, response) => {
     response.json(activeHost().readStudioState());
@@ -821,6 +1137,9 @@ export function installSharedPlayoutPublishing(app: Express, host?: SharedPlayou
   });
   router.get('/packages/:token/*path', (request, response) => {
     activeHost().servePackage(request, response);
+  });
+  router.get('/catalog/:catalogId/:candidateToken/package/*path', (request, response) => {
+    activeHost().serveDockCandidate(request, response);
   });
   router.post(
     '/command',
@@ -836,6 +1155,14 @@ export function installSharedPlayoutPublishing(app: Express, host?: SharedPlayou
     express.json({ limit: 256 }),
     (request, response) => {
       activeHost().handleMode(request, response);
+    },
+  );
+  router.post(
+    '/take-template',
+    requireAuthoringOrigin,
+    express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
+    (request, response) => {
+      activeHost().handleTakeTemplate(request, response);
     },
   );
   router.post(

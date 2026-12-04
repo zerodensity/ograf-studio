@@ -2,11 +2,13 @@ import { create } from 'zustand';
 import type { CoordinatedPlayoutSnapshot } from '@ograf-editor/ograf-types';
 import type { Composition } from '@ograf-editor/scene-model';
 import { useProjectSetStore } from './projectSetStore';
+import type { ProjectSetDocument } from './projectSet';
 import { getActiveComposition, useProjectStore } from './projectStore';
 import { transitionLogicEditorSetSnapshot } from './transitionLogicEditing';
 import {
   buildSharedPlayoutPreview,
   getSharedPlayoutLinks,
+  plainSharedPlayoutSource,
   publishSharedPlayout,
   type SharedPlayoutLinks,
   type SharedPlayoutSource,
@@ -21,6 +23,7 @@ interface SharedPlayoutEditorState {
   publicationKey: string | null;
   publishedSource: SharedPlayoutSource | null;
   liveSnapshot: CoordinatedPlayoutSnapshot | null;
+  manifestRevision: number | undefined;
   error: string;
   retry: (() => void) | null;
 }
@@ -34,6 +37,7 @@ const initialState: SharedPlayoutEditorState = {
   publicationKey: null,
   publishedSource: null,
   liveSnapshot: null,
+  manifestRevision: undefined,
   error: '',
   retry: null,
 };
@@ -43,12 +47,28 @@ export const useSharedPlayoutEditor = create<SharedPlayoutEditorState>(() => ini
 export function setSharedPlayoutLiveSnapshot(
   publicationId: string,
   snapshot: CoordinatedPlayoutSnapshot | null,
+  activeTemplateId?: string,
+  manifestRevision?: number,
 ): void {
-  useSharedPlayoutEditor.setState((state) =>
-    state.publicationId === publicationId && state.liveSnapshot !== snapshot
-      ? { liveSnapshot: snapshot }
-      : state,
-  );
+  useSharedPlayoutEditor.setState((state) => {
+    if (state.publicationId !== publicationId) return state;
+    const source = state.publishedSource;
+    const changed =
+      source &&
+      'plainSet' in source &&
+      activeTemplateId &&
+      activeTemplateId !== source.templateId &&
+      source.plainSet.templates.some(({ id }) => id === activeTemplateId);
+    if (!changed && state.liveSnapshot === snapshot && state.manifestRevision === manifestRevision)
+      return state;
+    return {
+      liveSnapshot: snapshot,
+      manifestRevision,
+      ...(changed && source && 'plainSet' in source && activeTemplateId
+        ? { publishedSource: plainSharedPlayoutSource(source.plainSet, activeTemplateId) }
+        : {}),
+    };
+  });
 }
 
 interface PreviewTarget {
@@ -71,6 +91,10 @@ export function sharedPlayoutTargetKey(
   );
 }
 
+export function sharedPlayoutSetId(set: ProjectSetDocument | null): string | undefined {
+  return set && (set.transitionLogic || set.templates.length > 1) ? set.id : undefined;
+}
+
 export function hasSharedPlayoutContent(composition: Composition): boolean {
   return (
     (composition.backgroundPaint ?? composition.backgroundColor) !== 'transparent' ||
@@ -90,7 +114,7 @@ function currentTarget(previous: PreviewTarget | null): PreviewTarget | null {
   const composition = getActiveComposition(project, activeCompositionId);
   const key = sharedPlayoutTargetKey(
     documentLoadRevision,
-    projectSet?.transitionLogic ? projectSet.id : undefined,
+    sharedPlayoutSetId(projectSet),
     activeTemplateId,
     project.id,
     composition.id,
@@ -102,6 +126,25 @@ function currentTarget(previous: PreviewTarget | null): PreviewTarget | null {
       name: projectSet.name,
       source: { set: structuredClone(transitionLogicEditorSetSnapshot(projectSet, project)) },
     };
+  }
+  if (projectSet && projectSet.templates.length > 1 && template) {
+    if (previous?.key === key) return previous;
+    const snapshot = structuredClone(transitionLogicEditorSetSnapshot(projectSet, project));
+    const former = previous?.source;
+    const formerTemplateId =
+      former && 'project' in former
+        ? snapshot.templates.find((item) => item.project.id === former.project.id)?.id
+        : undefined;
+    const active = plainSharedPlayoutSource(snapshot, formerTemplateId ?? template.id);
+    if (
+      !snapshot.templates.some(({ project: candidate }) =>
+        candidate.compositions.some(
+          (item) => item.id === candidate.mainCompositionId && hasSharedPlayoutContent(item),
+        ),
+      )
+    )
+      return null;
+    return { key, name: snapshot.name, source: active };
   }
   // Both Studio and MCP create empty starters with different timeline defaults. Publishing one
   // would seed Play and freeze the empty copy under the same key used for later authoring.
@@ -154,6 +197,8 @@ export function installSharedPlayoutAutoFollow(): () => void {
               publicationKey: target.key,
               publishedSource: target.source,
               liveSnapshot: state.publicationId === links.publicationId ? state.liveSnapshot : null,
+              manifestRevision:
+                state.publicationId === links.publicationId ? state.manifestRevision : undefined,
             }));
         } catch (cause) {
           if (lifetime.signal.aborted || preparation.signal.aborted || desired?.key !== target.key)

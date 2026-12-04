@@ -14,6 +14,7 @@ import {
   type SharedPlayoutAssetPaths,
   type SharedPlayoutHost,
 } from './sharedPlayout';
+import { loadSharedPlayoutOperatorKey } from './sharedPlayoutOperatorKey';
 import {
   OGRAF_STUDIO_REPOSITORY_URL,
   OGRAF_STUDIO_STANDALONE_VERSION,
@@ -98,9 +99,17 @@ async function main(): Promise<void> {
   let sharedPlayout: SharedPlayoutHost | undefined;
   if (options.playout) {
     try {
+      const operatorKey = await loadSharedPlayoutOperatorKey().catch((error: unknown) => {
+        console.warn(
+          `The operator and dock links will change at the next start: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return undefined;
+      });
       sharedPlayout = createSharedPlayoutHost(
         options.playout.host,
         await loadSharedPlayoutAssets(embeddedPlayoutAssets),
+        {},
+        operatorKey,
       );
     } catch (error) {
       warnPlayoutUnavailable(error);
@@ -136,6 +145,7 @@ async function main(): Promise<void> {
   if (sharedPlayout) {
     const viewerUrl = sharedPlayout.viewerEntryUrl();
     console.log(`Viewer:    ${viewerUrl.href}`);
+    console.log(`Output:    ${sharedPlayout.outputEntryUrl().href}`);
     if (
       !viewerUrl.hostname.startsWith('127.') &&
       viewerUrl.hostname !== '[::1]' &&
