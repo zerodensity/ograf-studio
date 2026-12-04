@@ -288,12 +288,16 @@ then link the corresponding template assets. The **Inherit** checkbox applies th
 that template; clearing it keeps the template's local value or asset as its fallback. Image URL
 controls can reference a shared asset slot.
 
-For a binding to an image layer's **Image URL** or a Rule that sets its source, turn on
-**Match by name** to use a Resources name or imported filename such as `Macau.png`. An image
-binding shows the field key and its label, for example **homeLogo · Home logo**. Send the key in
-playout data, as in `{"homeLogo":"Macau.png"}`. The target template uses the first exact match in its
-saved image order in Studio and exported playback, including during a Take between templates that use
-the same field key.
+For a binding to an image layer's **Image URL**, choose **Match by name** under **Image lookup** to
+use a Resources name or imported filename such as `Macau.png`. Pick a name under
+**Test with an embedded image** to enable name matching and try that value on the canvas. This edits
+the field's Test Data. Set the saved default in **Data → Fields**. A Rule that sets an image source
+also offers **Match by name**.
+
+An image binding shows the field key and its label, for example **homeLogo · Home logo**. Send the
+key in playout data, as in `{"homeLogo":"Macau.png"}`. The target template uses the first exact
+match in its saved image order in Studio and exported playback, including during a Take between
+templates that use the same field key.
 
 Before applying a new shared asset source or replacing its file, review the affected slots and
 template links. A file replacement can update every slot using that shared source, or use a separate

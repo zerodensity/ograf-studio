@@ -24,6 +24,7 @@ import {
   numericModifierProperties,
   modifierParameterSpec,
   parseModifierProperty,
+  fieldDefinitionAtPath,
   type LayerEffects,
   type TilingPattern,
   valueAtSourcePath,
@@ -36,6 +37,7 @@ import {
   type ElementType,
   type FieldDefinition,
   type Layer,
+  type LayerBinding,
   type LayerVisualRule,
   type VisualRuleCondition,
   type VisualRuleEffect,
@@ -208,13 +210,100 @@ export const BINDABLE_PROPERTIES: Record<ElementType, BindableProperty[]> = {
 
 const imageNamesByAssets = new WeakMap<readonly Asset[], Record<string, string>>();
 
-function embeddedImageSource(value: unknown, assets: readonly Asset[]): string | undefined {
+function imageNameSources(assets: readonly Asset[]): Record<string, string> {
   let sources = imageNamesByAssets.get(assets);
   if (!sources) {
     sources = buildEmbeddedImageNameSources(assets);
     imageNamesByAssets.set(assets, sources);
   }
-  return resolveEmbeddedImageNameSource(value, sources);
+  return sources;
+}
+
+function embeddedImageSource(value: unknown, assets: readonly Asset[]): string | undefined {
+  return resolveEmbeddedImageNameSource(value, imageNameSources(assets));
+}
+
+interface ImageLookupPreview {
+  names: readonly string[];
+  selectedName: string | undefined;
+  previewValueForName: (name: string) => TestValue | undefined;
+}
+
+const noImageLookupPreview: ImageLookupPreview = {
+  names: [],
+  selectedName: undefined,
+  previewValueForName: () => undefined,
+};
+
+function setImagePreviewLeaf(
+  value: TestValue | undefined,
+  path: readonly string[],
+  name: string,
+): TestValue {
+  const [key, ...rest] = path;
+  if (key === undefined) return name;
+  const record =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, TestValue>)
+      : {};
+  const child = Object.hasOwn(record, key) ? record[key] : undefined;
+  return { ...record, [key]: setImagePreviewLeaf(child, rest, name) };
+}
+
+/** Offer only names the binding can use, then patch its Test Data without copying defaults. */
+export function getImageLookupPreview(
+  field: FieldDefinition | undefined,
+  binding: LayerBinding,
+  previewValue: TestValue | undefined,
+  assets: readonly Asset[],
+): ImageLookupPreview {
+  if (!field) return noImageLookupPreview;
+  const path = binding.sourcePath ?? [];
+  const fromArrayItem = field.type === 'array';
+  const leaf = fieldDefinitionAtPath(field, path, { fromArrayItem });
+  if (!leaf || !['text', 'textarea', 'image-url', 'file-path', 'select'].includes(leaf.type)) {
+    return noImageLookupPreview;
+  }
+  const effectiveValue = resolvePreviewFieldValue(field, previewValue);
+  const items = fromArrayItem && Array.isArray(effectiveValue) ? effectiveValue : undefined;
+  if (fromArrayItem && !items?.length) return noImageLookupPreview;
+
+  const { minLength, maxLength, pattern } = leaf.constraints;
+  let matcher: RegExp | undefined;
+  try {
+    matcher = pattern ? new RegExp(pattern) : undefined;
+  } catch {
+    return noImageLookupPreview;
+  }
+  const acceptedOptions =
+    leaf.type === 'select' ? new Set(leaf.options.map((option) => option.value)) : undefined;
+  const sources = imageNameSources(assets);
+  const names = Object.keys(sources).filter((name) => {
+    if (acceptedOptions && !acceptedOptions.has(name)) return false;
+    const length = Array.from(name).length;
+    if (minLength !== undefined && length < minLength) return false;
+    if (maxLength !== undefined && length > maxLength) return false;
+    if (matcher && !matcher.test(name)) return false;
+    const mapping = binding.valueMap;
+    return !mapping || !Object.hasOwn(mapping, name) || mapping[name] === sources[name];
+  });
+  const allowedNames = new Set(names);
+  const current = valueAtSourcePath(items ? items[0] : effectiveValue, path);
+  return {
+    names,
+    selectedName: typeof current === 'string' && allowedNames.has(current) ? current : undefined,
+    previewValueForName: (name) => {
+      if (!allowedNames.has(name)) return undefined;
+      if (!items) return setImagePreviewLeaf(previewValue, path, name);
+
+      // Holes in the preview use the matching authored items. Keep the current preview length.
+      const next = Array.isArray(previewValue)
+        ? previewValue.slice()
+        : new Array<TestValue>(items.length);
+      next[0] = setImagePreviewLeaf(next[0], path, name);
+      return next;
+    },
+  };
 }
 
 /** Bound designer controls show the current field values without applying runtime visual rules. */

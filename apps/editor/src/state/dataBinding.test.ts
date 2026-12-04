@@ -8,8 +8,10 @@ import {
   createTextLayer,
   createLayerVisualRule,
   createDefaultTransform,
+  type FieldValue,
 } from '@ograf-editor/scene-model';
 import {
+  getImageLookupPreview,
   resolveDesignerElement,
   resolveDesignerEffects,
   resolveEffectiveElement,
@@ -18,6 +20,128 @@ import {
   bindableProperties,
   ruleProperties,
 } from './dataBinding';
+import { resolvePreviewFieldValue } from './previewFieldValue';
+
+describe('image lookup preview', () => {
+  const assets = [
+    createAsset({ id: 'first', name: 'Macau.png', dataUri: 'data:image/png;base64,YQ==' }),
+    createAsset({ id: 'second', name: 'Macau.png', dataUri: 'data:image/png;base64,Yg==' }),
+    createAsset({ id: 'third', name: 'Munich.png', dataUri: 'data:image/png;base64,Yw==' }),
+  ];
+
+  it('offers names once, reflects the effective value, and resolves the first saved image', () => {
+    const field = createFieldDefinition('image-url', { defaultValue: 'Munich.png' });
+    const layer = createImageLayer();
+    const binding = {
+      fieldId: field.id,
+      targetProperty: 'src',
+      imageLookup: 'embedded-name',
+    } as const;
+    layer.bindings = [binding];
+    const picker = getImageLookupPreview(field, binding, undefined, assets);
+
+    expect(picker.names).toEqual(['Macau.png', 'Munich.png']);
+    expect(picker.selectedName).toBe('Munich.png');
+    expect(picker.previewValueForName('Missing.png')).toBeUndefined();
+    const preview = picker.previewValueForName('Macau.png')!;
+    expect(getImageLookupPreview(field, binding, preview, assets).selectedName).toBe('Macau.png');
+    expect(resolveEffectiveElement(layer, { [field.id]: preview }, assets, [field])).toMatchObject({
+      src: assets[0]!.dataUri,
+    });
+    expect(field.defaultValue).toBe('Munich.png');
+  });
+
+  it('honors the bound leaf constraints and any mapping that takes precedence over lookup', () => {
+    const field = createFieldDefinition('select', {
+      defaultValue: 'Macau.png',
+      options: [
+        { value: 'Macau.png', label: 'Macau' },
+        { value: 'Munich.png', label: 'Munich' },
+      ],
+    });
+    const binding = {
+      fieldId: field.id,
+      targetProperty: 'src',
+      valueMap: { 'Macau.png': 'asset:second', 'Munich.png': 'asset:third' },
+    };
+    const picker = getImageLookupPreview(field, binding, 'Macau.png', assets);
+    expect(picker.names).toEqual(['Munich.png']);
+    expect(picker.selectedName).toBeUndefined();
+    expect(picker.previewValueForName('Macau.png')).toBeUndefined();
+
+    field.constraints = { pattern: '^Munich', maxLength: 9 };
+    expect(getImageLookupPreview(field, binding, undefined, assets).names).toEqual([]);
+    expect(
+      getImageLookupPreview(createFieldDefinition('number'), binding, undefined, assets).names,
+    ).toEqual([]);
+  });
+
+  it('adds a nested Test Data override while untouched siblings continue to use current defaults', () => {
+    const field = createFieldDefinition('object', {
+      defaultValue: { team: { logo: 'Munich.png', score: 1 }, title: 'Default' },
+      properties: [
+        createFieldDefinition('object', {
+          key: 'team',
+          properties: [
+            createFieldDefinition('image-url', { key: 'logo' }),
+            createFieldDefinition('number', { key: 'score' }),
+          ],
+        }),
+        createFieldDefinition('text', { key: 'title' }),
+      ],
+    });
+    const binding = { fieldId: field.id, targetProperty: 'src', sourcePath: ['team', 'logo'] };
+    const existing = { title: 'Test title' };
+    const picker = getImageLookupPreview(field, binding, existing, assets);
+    expect(picker.selectedName).toBe('Munich.png');
+    const preview = picker.previewValueForName('Macau.png');
+    expect(preview).toEqual({ team: { logo: 'Macau.png' }, title: 'Test title' });
+    expect(existing).toEqual({ title: 'Test title' });
+    field.defaultValue = { team: { logo: 'Munich.png', score: 9 }, title: 'Default' };
+    expect(resolvePreviewFieldValue(field, preview)).toEqual({
+      team: { logo: 'Macau.png', score: 9 },
+      title: 'Test title',
+    });
+  });
+
+  it('patches the first array item without filling untouched slots or extending Test Data', () => {
+    const field = createFieldDefinition('array', {
+      defaultValue: [
+        { logo: 'Munich.png', score: 1 },
+        { logo: 'Munich.png', score: 2 },
+        { logo: 'Munich.png', score: 3 },
+      ],
+      items: createFieldDefinition('object', {
+        properties: [
+          createFieldDefinition('image-url', { key: 'logo' }),
+          createFieldDefinition('number', { key: 'score' }),
+        ],
+      }),
+    });
+    const binding = { fieldId: field.id, targetProperty: 'src', sourcePath: ['logo'] };
+    const fromDefaults = getImageLookupPreview(field, binding, undefined, assets);
+    expect(fromDefaults.selectedName).toBe('Munich.png');
+    const defaultPreview = fromDefaults.previewValueForName('Macau.png');
+    if (!Array.isArray(defaultPreview)) throw new Error('Expected an array preview.');
+    expect(defaultPreview).toHaveLength(3);
+    expect(Object.hasOwn(defaultPreview, 1)).toBe(false);
+    expect(resolvePreviewFieldValue(field, defaultPreview)).toEqual([
+      { logo: 'Macau.png', score: 1 },
+      { logo: 'Munich.png', score: 2 },
+      { logo: 'Munich.png', score: 3 },
+    ]);
+
+    const testItems: FieldValue[] = [{ score: 5 }, { logo: 'Macau.png', score: 7 }];
+    const fromTests = getImageLookupPreview(field, binding, testItems, assets);
+    const override = fromTests.previewValueForName('Macau.png');
+    expect(resolvePreviewFieldValue(field, override)).toEqual([
+      { logo: 'Macau.png', score: 5 },
+      { logo: 'Macau.png', score: 7 },
+    ]);
+    expect(testItems[0]).toEqual({ score: 5 });
+    expect(getImageLookupPreview(field, binding, [], assets).names).toEqual([]);
+  });
+});
 
 describe('designer binding values', () => {
   it('previews native geometry from nested field defaults and test values, preserving alpha fades', () => {
