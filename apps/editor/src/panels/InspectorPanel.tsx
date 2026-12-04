@@ -2787,6 +2787,10 @@ export function InspectorPanel() {
               const field = composition.dataFields.find(
                 (candidate) => candidate.id === binding.fieldId,
               );
+              const isImageSource = isElementImageSourceBinding(
+                layer.element,
+                binding.targetProperty,
+              );
               const sourcePaths = field
                 ? listFieldLeafPaths(field, { fromArrayItem: field.type === 'array' })
                 : [];
@@ -2794,13 +2798,16 @@ export function InspectorPanel() {
                 <div className="inspector-binding" key={`${binding.targetProperty}:${index}`}>
                   <PropertyRow
                     help={
-                      'Data field that supplies a value during playback. Its default is used unless runtime data overrides it.'
+                      isImageSource
+                        ? 'The field key is the variable name to use in playout data.'
+                        : 'Data field that supplies a value during playback. Its default is used unless runtime data overrides it.'
                     }
                     className="inspector-row"
                   >
                     <span>Field</span>
                     <select
                       aria-label={`Binding ${index + 1} field`}
+                      title={isImageSource ? field?.key : undefined}
                       value={binding.fieldId}
                       onChange={(event) => {
                         const nextField = composition.dataFields.find(
@@ -2832,7 +2839,9 @@ export function InspectorPanel() {
                     >
                       {composition.dataFields.map((field) => (
                         <option key={field.id} value={field.id}>
-                          {field.label || field.key}
+                          {isImageSource && field.label && field.label !== field.key
+                            ? `${field.key} · ${field.label}`
+                            : field.label || field.key}
                         </option>
                       ))}
                     </select>
@@ -3006,7 +3015,7 @@ export function InspectorPanel() {
                         </PropertyRow>
                       );
                     })}
-                  {isElementImageSourceBinding(layer.element, binding.targetProperty) && (
+                  {isImageSource && (
                     <PropertyRow
                       help="Match a resource name or original filename in this template."
                       className="inspector-row"
@@ -3015,7 +3024,7 @@ export function InspectorPanel() {
                       <label className="inspector-binding-mode">
                         <input
                           type="checkbox"
-                          aria-label={`Binding ${index + 1} match embedded image by name`}
+                          aria-label={`Binding ${index + 1} match by name`}
                           checked={binding.imageLookup === 'embedded-name'}
                           onChange={(event) => {
                             const imageLookup = event.currentTarget.checked
@@ -3031,7 +3040,7 @@ export function InspectorPanel() {
                             );
                           }}
                         />
-                        Match embedded image by name
+                        Match by name
                       </label>
                     </PropertyRow>
                   )}

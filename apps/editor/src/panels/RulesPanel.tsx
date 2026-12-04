@@ -2032,7 +2032,7 @@ export function RulesPanel() {
                                                 })
                                               }
                                             />
-                                            <span>Match embedded image by name</span>
+                                            <span>Match by name</span>
                                           </label>
                                         )}
                                         <label className="rule-editor-field">
