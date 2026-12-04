@@ -166,6 +166,8 @@ export interface OGrafManifest {
   v_layer?: number;
   /** Static export classification and public package catalog, available without importing main. */
   v_ografDiscovery?: OGrafDiscovery;
+  /** Optional static OBS dock previews, packaged with the current coordinated publication. */
+  v_ografDockThumbnails?: Record<string, string>;
   $schema: string;
   id: string;
   name: string;

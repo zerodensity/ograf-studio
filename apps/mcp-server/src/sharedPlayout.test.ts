@@ -93,6 +93,7 @@ async function publish(editor: string, body: unknown = pkg) {
   return (await response.json()) as {
     publicationId: string;
     viewerUrl: string;
+    outputUrl: string;
     operatorUrl: string;
   };
 }
@@ -254,6 +255,69 @@ describe('shared playout host', () => {
     }
   });
 
+  it('keeps the view-only output link on the shared session while viewers are independent', async () => {
+    const { editor, lan, host } = await setup();
+    const { publicationId, outputUrl, operatorUrl } = await publish(editor);
+    expect(outputUrl).toBe(lan + 'output/');
+    expect(host.outputEntryUrl().href).toBe(outputUrl);
+    const bare = await fetch(lan + 'output', { redirect: 'manual' });
+    expect([bare.status, bare.headers.get('location')]).toEqual([307, '/output/']);
+    expect(await (await fetch(outputUrl)).text()).toBe('shared-playout.html');
+    expect(await (await fetch(outputUrl + 'shared-playout.js')).text()).toBe('shared-playout.js');
+    for (const action of ['command', 'mode', 'input'])
+      expect((await post(outputUrl + action, {})).status).toBe(403);
+
+    const output = await openEvents(outputUrl + 'events');
+    try {
+      const shared = { publicationId, canControl: false, syncViewers: true };
+      expect(await output.next()).toMatchObject({
+        type: 'snapshot',
+        data: { ...shared, syncVersion: 0 },
+      });
+      expect((await post(operatorUrl + 'mode', { syncViewers: false })).status).toBe(200);
+      expect(await output.next()).toMatchObject({
+        type: 'snapshot',
+        data: { ...shared, syncVersion: 1 },
+      });
+      expect(await (await fetch(outputUrl + 'state')).json()).toMatchObject(shared);
+      expect(await (await fetch(lan + 'preview/state')).json()).toMatchObject({
+        canControl: false,
+        syncViewers: false,
+      });
+
+      const command = { kind: 'update', data: { headline: 'On air' } };
+      const request = {
+        publicationId,
+        expectedRevision: 1,
+        requestId: 'operator-update',
+        command,
+      };
+      expect(await (await post(operatorUrl + 'command', request)).json()).toEqual({ revision: 2 });
+      expect(await output.next()).toEqual({
+        type: 'command',
+        data: { publicationId, revision: 2, command },
+      });
+    } finally {
+      await output.close();
+    }
+  });
+
+  it('serves the operator and dock links under a stored operator key', async () => {
+    const key = 'stored-operator-key-0123456789AB';
+    const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
+    const host = createSharedPlayoutHost('127.0.0.1', assets, {}, key);
+    hosts.push(host);
+    const lan = await listen(host.httpServer);
+    const { operatorUrl, dockUrl } = host.entryLinks();
+    expect(operatorUrl).toBe(`${lan}control/${key}/`);
+    expect(dockUrl).toBe(`${lan}control/${key}/?dock=1`);
+    expect(await (await fetch(dockUrl)).text()).toBe('shared-playout.html');
+    expect(await (await fetch(operatorUrl + 'state')).json()).toMatchObject({ canControl: true });
+    expect((await fetch(`${lan}control/another-operator-key-0123456789A/?dock=1`)).status).toBe(
+      404,
+    );
+  });
+
   it('switches connected viewers to each new publication at stable preview and control links', async () => {
     const { editor, lan, host } = await setup();
     const viewerUrl = host.viewerEntryUrl().href;
@@ -263,7 +327,9 @@ describe('shared playout host', () => {
     expect(await (await fetch(editor + 'api/shared-playout/status')).json()).toEqual({
       enabled: true,
       viewerUrl,
+      outputUrl: lan + 'output/',
       operatorUrl,
+      dockUrl: operatorUrl + '?dock=1',
     });
     const waiting = await fetch(viewerUrl);
     expect(waiting.headers.get('cache-control')).toContain('no-store');

@@ -2,7 +2,12 @@ import { createProject, createRectangleLayer } from '@ograf-editor/scene-model';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useProjectSetStore } from './projectSetStore';
 import { useProjectStore } from './projectStore';
-import { installSharedPlayoutAutoFollow, useSharedPlayoutEditor } from './sharedPlayoutEditor';
+import { createProjectSet, type ProjectSetDocument } from './projectSet';
+import {
+  installSharedPlayoutAutoFollow,
+  setSharedPlayoutLiveSnapshot,
+  useSharedPlayoutEditor,
+} from './sharedPlayoutEditor';
 import type { SharedPlayoutSource } from './sharedPlayoutPublish';
 
 const mocks = vi.hoisted(() => ({
@@ -16,11 +21,22 @@ vi.mock('./sharedPlayoutPublish', () => ({
   buildSharedPlayoutPreview: mocks.build,
   getSharedPlayoutLinks: mocks.links,
   publishSharedPlayout: mocks.publish,
+  plainSharedPlayoutSource(plainSet: ProjectSetDocument, templateId: string) {
+    const template = plainSet.templates.find(({ id }) => id === templateId)!;
+    return {
+      plainSet,
+      templateId,
+      project: template.project,
+      composition: template.project.compositions[0]!,
+    };
+  },
 }));
 
 const links = {
   viewerUrl: 'http://127.0.0.1:4320/preview/',
+  outputUrl: 'http://127.0.0.1:4320/output/',
   operatorUrl: 'http://127.0.0.1:4320/control/test/',
+  dockUrl: 'http://127.0.0.1:4320/control/test/?dock=1',
 };
 
 // The controller schedules work through queueMicrotask and settled mock promises.
@@ -119,6 +135,38 @@ describe('Shared Live opening behavior', () => {
         },
       },
     });
+  });
+
+  it('publishes a plain set as one catalog and leaves Program selection separate from authoring', async () => {
+    const first = savedProject('Headline');
+    const second = savedProject('Ticker');
+    const set = createProjectSet('News set', first);
+    const firstId = set.templates[0]!.id;
+    const secondId = 'second';
+    set.templates.push({ ...set.templates[0]!, id: secondId, name: second.name, project: second });
+    useProjectStore.getState().loadProject(first);
+    await flushPublication();
+    useProjectSetStore.getState().setProjectSet(set);
+    useProjectStore.setState({ project: second, activeCompositionId: second.mainCompositionId });
+    useProjectSetStore.getState().setActiveTemplateId(secondId);
+    await flushPublication();
+
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+    expect(mocks.build.mock.lastCall?.[0]).toMatchObject({
+      templateId: firstId,
+      plainSet: { templates: [{ id: firstId }, { id: secondId }] },
+    });
+    const publication = useSharedPlayoutEditor.getState().publicationId!;
+    setSharedPlayoutLiveSnapshot(publication, null, secondId, 5);
+    expect(useSharedPlayoutEditor.getState()).toMatchObject({
+      manifestRevision: 5,
+      publishedSource: { templateId: secondId, composition: { id: second.mainCompositionId } },
+    });
+    useProjectStore.setState({ project: first, activeCompositionId: first.mainCompositionId });
+    useProjectSetStore.getState().setActiveTemplateId(firstId);
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+    expect(useProjectSetStore.getState().projectSet?.transitionLogic).toBeUndefined();
   });
 
   it('keeps the published artwork while editing its document or opening an empty draft', async () => {

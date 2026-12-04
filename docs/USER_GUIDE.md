@@ -588,6 +588,52 @@ While rendering, Studio keeps the last thumbnail visible and reports the current
 For folder saves, the completed export shows the selected folder and saved names. For downloads,
 use your browser's Downloads list to locate the file. Keep Studio's tab in front while it renders.
 
+### Show the Live session in OBS
+
+The **Live** screen in **Preview & Export** lists an **Output link** beside the viewer and operator
+links. Choose **Copy output link**, add a **Browser** source in OBS, paste the link as its URL and
+set the source's width and height to the template's output size. The page shows the graphic alone
+on a transparent background, so the layers below it in OBS stay visible.
+
+Take graphics in and out, and update their data, from the **Live** screen or the operator link. The
+output follows them and has no controls of its own. Publishing another document in Studio updates
+the graphic at the same link. Keep the Studio server running while the source is on air. Any browser
+source that accepts a URL works the same way, such as one in a vision mixer.
+
+To control the session from inside OBS, choose **Copy dock link**, open **Docks → Custom Browser
+Docks…** in OBS, give the dock a name and paste the link as its URL. The dock and operator links
+stay the same after Studio restarts, so OBS reconnects by itself. Anyone on the network who has
+either link can control the session; treat them like a password.
+
+The dock shows two small monitors, **Preview** and **Program**, with the controls and data fields
+open below them. Every command has a button in each of two sets:
+
+- **Program** buttons act on the Live session, so the Output link and every viewer follow, as do
+  the controls in Studio.
+- **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
+  them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
+
+Use **View** at the top of the dock to switch between **Preview + Program** and **Single monitor**.
+Single monitor shows what's on air with the Program controls below it. Selecting a template still
+requires a **Take** before it goes live. The dock remembers your choice in this browser, and changing
+views leaves the live graphic running.
+
+**Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
+as changed; **Update data** then sends them to the Live session. In a template set, each lane has
+the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
+receive live data from Data Connections.
+
+In both monitors' data forms, color fields have a color picker and an editable hex value.
+Colors that support transparency also have an opacity control. Numbers with a minimum and
+maximum have a slider alongside the number box. Changes stay in the form until you apply
+them using the data controls for that monitor.
+
+For a published template set with several templates, open **Templates** on the left of the OBS dock.
+A plain set lists its individual templates and preserves each one's Steps, data, animations, and media.
+A set with Transitions groups the cards by lane and displays its playable states. Select a card to cue
+it in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to give the
+monitors more room. A card remains selectable by name when a thumbnail is unavailable.
+
 ### Load an exported graphic in Nodos
 
 Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to
