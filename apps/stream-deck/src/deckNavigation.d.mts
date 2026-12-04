@@ -3,10 +3,11 @@ import type { TransitionKeySettings, TransitionTargets } from './playout.mjs';
 export function createDeckNavigation(): {
   setTargets(targets: TransitionTargets | null): void;
   getView(choiceCount: number): {
-    choices: Array<{ title: string } | null>;
+    choices: Array<{ title: string; thumbnailUrl?: string } | null>;
     pageTitle: string;
     backTitle: string;
     takeTitle: string;
+    takeThumbnailUrl?: string;
     outTitle: string;
   };
   choose(index: number, choiceCount: number): void;

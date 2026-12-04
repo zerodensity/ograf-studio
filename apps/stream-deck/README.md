@@ -17,14 +17,16 @@ from off air.
 ## Template sets with Transition Logic
 
 1. Place two or more **Browse Choice** keys and one each of **Browse Page**, **Browse Back**,
-   **Take Template**, and **Take Lane Out**. Leave their titles at the defaults so the plug-in
-   can show the current choices on them.
+   **Take Template**, and **Take Lane Out**. Keep the default titles and icons so the plug-in
+   can show the current choices and their published thumbnails.
 2. Set the editor port in the settings of any browse key. This sets the port for all template
    set keys on that Stream Deck.
 3. Open the template set in Studio so its lanes are published through Shared Live. The choice
    keys show the current set's lanes. Press a lane to see its templates. A lane with one template
    selects it immediately. For a lane with several templates, press the one you want.
    Use **Browse Page** for more choices and **Browse Back** to return to lanes.
+   A lane shows a thumbnail when all its choices share the same image. Template choices and
+   **Take Template** show their own thumbnail when the published set includes one.
 4. Press **Take Template** to put the selection on air or **Take Lane Out** to run the selected
    lane's exit. Takes and Outs follow the set's authored transitions and lane dependencies.
 

@@ -59,13 +59,19 @@ export function createDeckNavigation() {
       const template = selectedTemplate(lane);
       const choices = Array.from({ length: size }, (_, key) => {
         const entry = entries[index * size + key];
-        return entry ? { title: lane ? templateTitle(lane, entry) : entry.label } : null;
+        return entry
+          ? {
+              title: lane ? templateTitle(lane, entry) : entry.label,
+              thumbnailUrl: entry.thumbnailUrl,
+            }
+          : null;
       });
       return {
         choices,
         pageTitle: pages ? `${lane ? 'Templates' : 'Lanes'}\n${index + 1}/${pages}` : 'Page',
         backTitle: lane ? 'Back\nLanes' : 'Back',
         takeTitle: template ? `Take\n${templateTitle(lane, template)}` : 'Take',
+        takeThumbnailUrl: template?.thumbnailUrl,
         outTitle: lane ? `Out\n${lane.label}` : 'Out',
       };
     },

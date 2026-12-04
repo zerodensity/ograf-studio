@@ -1,6 +1,11 @@
 import streamDeck, { SingletonAction } from '@elgato/streamdeck';
 import { createDeckNavigation } from './deckNavigation.mjs';
-import { defaultStudioPort, runTransport, watchTransitionTargets } from './playout.mjs';
+import {
+  defaultStudioPort,
+  loadThumbnailImage,
+  runTransport,
+  watchTransitionTargets,
+} from './playout.mjs';
 
 const pendingPorts = new Set();
 const decks = new Map();
@@ -104,6 +109,8 @@ const waitingTitles = {
   unavailable: 'Open a\nTemplate Set',
 };
 
+const maxCachedThumbnails = 32;
+
 class DeckBrowser {
   keys = new Map();
   navigation = createDeckNavigation();
@@ -114,7 +121,7 @@ class DeckBrowser {
   }
 
   add(action, kind) {
-    this.keys.set(action.id, { action, kind });
+    this.keys.set(action.id, { action, kind, thumbnailUrl: null });
     this.render();
   }
 
@@ -123,6 +130,7 @@ class DeckBrowser {
     if (this.keys.size > 0) this.render();
     else {
       this.unsubscribe?.();
+      this.setThumbnailPublication(undefined);
       decks.delete(this.deviceId);
     }
   }
@@ -134,7 +142,9 @@ class DeckBrowser {
     this.navigation.setTargets(null);
     this.unsubscribe = subscribeToTargets(port, (update) => {
       this.status = update.status;
-      this.navigation.setTargets(update.status === 'ready' ? update.targets : null);
+      const targets = update.status === 'ready' ? update.targets : null;
+      this.navigation.setTargets(targets);
+      this.setThumbnailPublication(targets?.manifestUrl);
       this.render();
     });
   }
@@ -148,13 +158,70 @@ class DeckBrowser {
       );
   }
 
+  setThumbnailPublication(manifestUrl) {
+    if (this.thumbnails?.manifestUrl === manifestUrl) return;
+    this.thumbnails?.controller.abort();
+    this.thumbnails = manifestUrl
+      ? { manifestUrl, controller: new AbortController(), entries: new Map() }
+      : undefined;
+  }
+
+  renderThumbnail(key, url) {
+    if (key.thumbnailUrl === url) return;
+    key.thumbnailUrl = url;
+    key.thumbnailRequest = undefined;
+
+    const publication = this.thumbnails;
+    let entry = url && publication?.entries.get(url);
+    if (entry?.image) {
+      void key.action.setImage(entry.image).catch(warn);
+      return;
+    }
+    void key.action.setImage(undefined).catch(warn);
+    if (!url || !publication) return;
+
+    if (!entry) {
+      entry = {};
+      const cached = entry;
+      entry.obtaining = loadThumbnailImage(
+        publication.manifestUrl,
+        url,
+        publication.controller.signal,
+      )
+        .then((image) => {
+          cached.image = image;
+          return image;
+        })
+        .catch((error) => {
+          if (publication.entries.get(url) === cached) publication.entries.delete(url);
+          if (!publication.controller.signal.aborted) warn(error);
+        });
+      if (publication.entries.size >= maxCachedThumbnails) {
+        publication.entries.delete(publication.entries.keys().next().value);
+      }
+      publication.entries.set(url, entry);
+    }
+    const request = {};
+    key.thumbnailRequest = request;
+    void entry.obtaining.then((image) => {
+      if (
+        !image ||
+        this.thumbnails !== publication ||
+        this.keys.get(key.action.id) !== key ||
+        key.thumbnailRequest !== request
+      )
+        return;
+      void key.action.setImage(image).catch(warn);
+    });
+  }
+
   render() {
     const choices = this.choiceKeys();
     const view = this.navigation.getView(choices.length);
-    const titles = new Map(
+    const choiceViews = new Map(
       choices.map(({ action }, index) => [
         action.id,
-        view.choices[index]?.title ?? (index === 0 ? (waitingTitles[this.status] ?? '') : ''),
+        view.choices[index] ?? { title: index === 0 ? (waitingTitles[this.status] ?? '') : '' },
       ]),
     );
     const controls = {
@@ -164,10 +231,14 @@ class DeckBrowser {
       'take-lane-out': view.outTitle,
     };
     for (const key of this.keys.values()) {
-      const title = titles.get(key.action.id) ?? controls[key.kind];
-      if (key.title === title) continue;
-      key.title = title;
-      void key.action.setTitle(title).catch(warn);
+      const choice = choiceViews.get(key.action.id);
+      const title = choice?.title ?? controls[key.kind];
+      if (key.title !== title) {
+        key.title = title;
+        void key.action.setTitle(title).catch(warn);
+      }
+      if (key.kind === 'take-template') this.renderThumbnail(key, view.takeThumbnailUrl);
+      if (key.kind === 'browse-choice') this.renderThumbnail(key, choice?.thumbnailUrl);
     }
   }
 

@@ -25,6 +25,48 @@ const titles = (browser: ReturnType<typeof createDeckNavigation>) =>
   browser.getView(2).choices.map((choice) => choice?.title ?? null);
 
 describe('Stream Deck navigation', () => {
+  it('shows the current choice and armed template thumbnails, clearing them on Back', () => {
+    const locator = '/locator.png';
+    const studio = '/studio.png';
+    const browser = createDeckNavigation();
+    browser.setTargets({
+      ...targets,
+      lanes: [
+        {
+          id: 'locator',
+          label: 'Locator',
+          thumbnailUrl: locator,
+          templates: [{ id: 'location', label: 'Live location', thumbnailUrl: locator }],
+        },
+        {
+          id: 'header',
+          label: 'Header',
+          templates: [
+            { id: 'studio', label: 'Studio', thumbnailUrl: studio },
+            { id: 'news', label: 'News' },
+          ],
+        },
+      ],
+    });
+
+    expect(browser.getView(2).choices.map((choice) => choice?.thumbnailUrl)).toEqual([
+      locator,
+      undefined,
+    ]);
+    expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    browser.choose(0, 2);
+    expect(browser.getView(2).takeThumbnailUrl).toBe(locator);
+    browser.back();
+    expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    browser.choose(1, 2);
+    expect(browser.getView(2).choices[0]?.thumbnailUrl).toBe(studio);
+    expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+    browser.choose(0, 2);
+    expect(browser.getView(2).takeThumbnailUrl).toBe(studio);
+    browser.choose(1, 2);
+    expect(browser.getView(2).takeThumbnailUrl).toBeUndefined();
+  });
+
   it('arms Take immediately when a selected lane has one template', () => {
     const browser = createDeckNavigation();
     browser.setTargets({

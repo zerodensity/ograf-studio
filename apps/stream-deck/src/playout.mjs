@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -15,6 +16,7 @@ const transitionActions = {
 };
 
 const apiPath = '/api/shared-playout';
+const packagePath = `${apiPath}/packages/`;
 const requestTimeout = 4000;
 const reconnectDelay = 500;
 const maxReconnectDelay = 5000;
@@ -22,6 +24,11 @@ const snapshotIdleTimeout = 35_000;
 // Studio bounds its command journal and feeds at 512 KiB each.
 const maxEventLength = 2 * 1024 * 1024;
 const fetchOptions = { redirect: 'error', cache: 'no-store' };
+// These match the PNGs Studio generates for the OBS dock.
+const dockThumbnailPath = /^assets\/dock-thumbnails\/[a-z0-9][a-z0-9_-]*\.png$/i;
+const maxThumbnailBytes = 256 * 1024;
+const maxThumbnailDimension = 320;
+const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
 
 function studioOrigin(port) {
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -43,10 +50,7 @@ function publicationFromState(state, origin) {
   }
 
   const manifestAddress = new URL(manifestUrl, origin);
-  if (
-    manifestAddress.origin !== origin ||
-    !manifestAddress.pathname.startsWith(`${apiPath}/packages/`)
-  ) {
+  if (manifestAddress.origin !== origin || !manifestAddress.pathname.startsWith(packagePath)) {
     throw new Error('Studio returned an invalid Shared Live manifest URL.');
   }
 
@@ -113,11 +117,44 @@ function displayLabel(value, fallback) {
   return typeof value === 'string' && value.trim() ? value : fallback;
 }
 
-function transitionTargets(manifest) {
+function publishedThumbnails(manifest, manifestUrl) {
+  const thumbnails = new Map();
+  const discovery = manifest.v_ografDiscovery;
+  const states =
+    discovery?.kind === 'package' && discovery.version === 1 && discovery.catalog?.states;
+  const paths = manifest.v_ografDockThumbnails;
+  if (
+    !manifestUrl ||
+    !Array.isArray(states) ||
+    !paths ||
+    typeof paths !== 'object' ||
+    Array.isArray(paths)
+  )
+    return thumbnails;
+
+  for (const state of states) {
+    const { id, slotId, templateId } = state ?? {};
+    if (
+      typeof id !== 'string' ||
+      typeof slotId !== 'string' ||
+      typeof templateId !== 'string' ||
+      !Object.hasOwn(paths, templateId)
+    ) {
+      continue;
+    }
+    const path = paths[templateId];
+    if (typeof path !== 'string' || !dockThumbnailPath.test(path)) continue;
+    thumbnails.set(JSON.stringify([slotId, id]), new URL(path, manifestUrl).href);
+  }
+  return thumbnails;
+}
+
+function transitionTargets(manifest, manifestUrl) {
   if (!coordinated(manifest)) throw new Error('Publish a Transition Logic template set in Studio.');
   if (typeof manifest.id !== 'string' || !manifest.id)
     throw new Error('The published template set has no graphic ID.');
 
+  const thumbnails = publishedThumbnails(manifest, manifestUrl);
   return {
     graphicId: manifest.id,
     graphicName: displayLabel(manifest.name, manifest.id),
@@ -127,18 +164,28 @@ function transitionTargets(manifest) {
         const state = schema.properties?.stateId;
         const ids = Array.isArray(state?.enum) ? state.enum : [];
         const labels = state?.gddOptions?.labels;
-        return {
-          id,
-          label: displayLabel(schema.title, id),
-          templates: [...new Set(ids)]
-            .filter((stateId) => typeof stateId === 'string' && stateId !== '')
-            .map((stateId) => ({
+        const templates = [...new Set(ids)]
+          .filter((stateId) => typeof stateId === 'string' && stateId !== '')
+          .map((stateId) => {
+            const thumbnailUrl = thumbnails.get(JSON.stringify([id, stateId]));
+            return {
               id: stateId,
               label: displayLabel(
                 labels && Object.hasOwn(labels, stateId) ? labels[stateId] : undefined,
                 stateId,
               ),
-            })),
+              ...(thumbnailUrl ? { thumbnailUrl } : {}),
+            };
+          });
+        // A lane preview represents every state, including multiple presets of the same template.
+        const thumbnailUrl = templates[0]?.thumbnailUrl;
+        return {
+          id,
+          label: displayLabel(schema.title, id),
+          templates,
+          ...(thumbnailUrl && templates.every((template) => template.thumbnailUrl === thumbnailUrl)
+            ? { thumbnailUrl }
+            : {}),
         };
       }),
   };
@@ -146,7 +193,82 @@ function transitionTargets(manifest) {
 
 export async function loadTransitionTargets(port = defaultStudioPort) {
   const { publicationId, manifestUrl, manifest } = await readPublication(port);
-  return { publicationId, manifestUrl, ...transitionTargets(manifest) };
+  return { publicationId, manifestUrl, ...transitionTargets(manifest, manifestUrl) };
+}
+
+export async function loadThumbnailImage(manifestUrl, thumbnailUrl, signal) {
+  const manifest = new URL(manifestUrl);
+  const image = new URL(thumbnailUrl);
+  const directory = new URL('.', manifest).pathname;
+  if (
+    manifest.protocol !== 'http:' ||
+    manifest.hostname !== '127.0.0.1' ||
+    manifest.username ||
+    manifest.password ||
+    manifest.search ||
+    manifest.hash ||
+    !manifest.pathname.startsWith(packagePath) ||
+    !/^[a-z0-9_-]+\/[^/]+\.ograf\.json$/i.test(manifest.pathname.slice(packagePath.length)) ||
+    image.origin !== manifest.origin ||
+    image.username ||
+    image.password ||
+    image.search ||
+    image.hash ||
+    !image.pathname.startsWith(directory) ||
+    !dockThumbnailPath.test(image.pathname.slice(directory.length))
+  ) {
+    throw new Error('The Stream Deck thumbnail must be a PNG in the published graphic package.');
+  }
+
+  const timeout = AbortSignal.timeout(requestTimeout);
+  const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  requestSignal.throwIfAborted();
+  const response = await fetch(image, { ...fetchOptions, signal: requestSignal });
+  const contentType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  const length = response.headers.get('content-length');
+  if (
+    response.status !== 200 ||
+    contentType !== 'image/png' ||
+    !response.body ||
+    (length !== null && (!/^\d+$/.test(length) || Number(length) > maxThumbnailBytes))
+  ) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error('The published thumbnail must be a PNG no larger than 256 KiB.');
+  }
+
+  const reader = response.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      bytes += value.byteLength;
+      if (bytes > maxThumbnailBytes) throw new Error('The published thumbnail exceeds 256 KiB.');
+      chunks.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    throw error;
+  } finally {
+    reader.releaseLock();
+  }
+
+  const png = Buffer.concat(chunks, bytes);
+  if (
+    bytes < 33 ||
+    !png.subarray(0, 8).equals(pngSignature) ||
+    png.readUInt32BE(8) !== 13 ||
+    png.toString('ascii', 12, 16) !== 'IHDR'
+  ) {
+    throw new Error('The published thumbnail is not a PNG.');
+  }
+  const width = png.readUInt32BE(16);
+  const height = png.readUInt32BE(20);
+  if (!width || !height || width > maxThumbnailDimension || height > maxThumbnailDimension)
+    throw new Error('The published thumbnail has invalid PNG dimensions.');
+  requestSignal.throwIfAborted();
+  return `data:image/png;base64,${png.toString('base64')}`;
 }
 
 function snapshotJson(event) {
@@ -245,7 +367,11 @@ export async function watchTransitionTargets(port, onUpdate, signal) {
       retry = reconnectDelay;
       try {
         const { publicationId, manifestUrl } = publication;
-        update('ready', { publicationId, manifestUrl, ...transitionTargets(manifest) });
+        update('ready', {
+          publicationId,
+          manifestUrl,
+          ...transitionTargets(manifest, manifestUrl),
+        });
       } catch {
         update('unavailable');
       }

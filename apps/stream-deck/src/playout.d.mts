@@ -16,11 +16,18 @@ export interface TransitionTargets {
   lanes: Array<{
     id: string;
     label: string;
-    templates: Array<{ id: string; label: string }>;
+    thumbnailUrl?: string;
+    templates: Array<{ id: string; label: string; thumbnailUrl?: string }>;
   }>;
 }
 
 export function loadTransitionTargets(port?: number): Promise<TransitionTargets>;
+
+export function loadThumbnailImage(
+  manifestUrl: string,
+  thumbnailUrl: string,
+  signal?: AbortSignal,
+): Promise<string>;
 
 export type TransitionTargetUpdate =
   | { status: 'loading' | 'offline' | 'unavailable'; targets?: never }
