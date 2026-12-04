@@ -106,6 +106,8 @@ export interface SelfStyledCaptureOptions {
   skipUnreadable?: boolean;
   /** The last word on the copy of an element under the root, for a look its markup does not hold. */
   adjust?: (original: TreeElement, copy: TreeElement) => void;
+  /** Snapshot presentation before copying resources and children. A different tag replaces the subtree. */
+  prepareElement?: (original: TreeElement, copy: TreeElement, isRoot: boolean) => TreeElement;
   /**
    * The resources already read for this tree, by address. Give the same map to every capture of
    * one tree so each is read once. It follows the tree: an entry the latest picture did not use
@@ -391,7 +393,7 @@ export function selfStyledCapture(
         !options.filter(original as HTMLElement)
       )
         return null;
-      const copy = inert.importNode(original, false);
+      let copy = inert.importNode(original, false);
       const names = animated.get(original);
       if (names) {
         const current = view.getComputedStyle(original);
@@ -403,6 +405,13 @@ export function selfStyledCapture(
       else if (options.partOfPage && original.hasAttribute('class'))
         take(original, copy, BOX_PROPERTIES);
       if (!isRoot) options.adjust?.(original, copy);
+      if (options.prepareElement) {
+        copy = options.prepareElement(original, copy, isRoot);
+        if (copy.localName !== original.localName || copy.namespaceURI !== original.namespaceURI) {
+          embedInlineStyle(copy);
+          return copy;
+        }
+      }
       if (original.localName === 'canvas' && original.namespaceURI !== SVG_NAMESPACE) {
         const drawn = (original as HTMLCanvasElement).toDataURL();
         // A canvas with no area has no picture; its empty copy stands for it.
@@ -438,7 +447,12 @@ export function selfStyledCapture(
       embedInlineStyle(copy);
       // A shadow tree is what its host shows, so it is copied in place of the host's own children.
       if (shadow) noteAnimatedProperties(shadow.getAnimations(), animated);
-      for (const child of (shadow ?? original).childNodes) {
+      const assigned =
+        options.prepareElement && original.localName === 'slot' && 'assignedNodes' in original
+          ? (original as HTMLSlotElement).assignedNodes({ flatten: true })
+          : undefined;
+      const children = assigned?.length ? assigned : (shadow ?? original).childNodes;
+      for (const child of children) {
         if (child.nodeType === 1) {
           const element = child as TreeElement;
           // A shadow tree's stylesheet reaches no further than that tree; a copy has no such border.

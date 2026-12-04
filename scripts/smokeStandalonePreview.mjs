@@ -6,6 +6,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Chrome } from './lib/chromeCdp.mjs';
 
 const viewport = { width: 1280, height: 720 };
@@ -207,6 +209,58 @@ async function checkPreview(chrome, origin) {
   console.log('Preview rendered the second edit without a reload.');
 
   await exitPreview();
+  const stageCenter = await evaluate(() => {
+    const stage = document.querySelector('.canvas-stage-frame');
+    const { x, y, width, height } = stage.getBoundingClientRect();
+    return { x: (x + width / 2) / innerWidth, y: (y + height / 2) / innerHeight };
+  });
+  const captureClient = new Client({ name: 'standalone-preview-smoke', version: '1' });
+  try {
+    await captureClient.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin)));
+    const capture = await captureClient.callTool({
+      name: 'ograf_capture',
+      arguments: { target: 'viewport', maxDimension: 640, enableBase64Response: true },
+    });
+    const picture = capture.content.find(({ type }) => type === 'image');
+    assert(picture && picture.mimeType === 'image/png', 'Viewport capture must return a PNG');
+    const viewportSample = await evaluate(
+      async ({ png, point }) => {
+        const bytes = Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const { width, height } = canvas;
+        const { data } = context.getImageData(
+          Math.floor(point.x * width) - 8,
+          Math.floor(point.y * height) - 8,
+          17,
+          17,
+        );
+        let ellipse = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (
+            Math.abs(data[i] - 59) <= 2 &&
+            Math.abs(data[i + 1] - 63) <= 2 &&
+            Math.abs(data[i + 2] - 74) <= 2
+          )
+            ellipse++;
+        }
+        return { width, height, ellipse };
+      },
+      { png: picture.data, point: stageCenter },
+    );
+    assert.deepEqual([viewportSample.width, viewportSample.height], [640, 360]);
+    assert(
+      viewportSample.ellipse > 20,
+      `Viewport capture missed the ellipse inside the scrolled Studio canvas (${viewportSample.ellipse} matching pixels)`,
+    );
+  } finally {
+    await captureClient.close();
+  }
+  console.log('Viewport capture retained the scrolled Studio canvas.');
+
   const playback = 'select[aria-label="Playback mode"]';
   const sharedLive = 'input[aria-label="Shared Live"]';
   const panelButton = '.preview-export-panel .preview-controls-row button';

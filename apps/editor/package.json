@@ -26,7 +26,6 @@
     "@ograf-editor/ui-kit": "*",
     "@ograf-editor/validation": "*",
     "ag-psd": "^34.1.0",
-    "html-to-image": "^1.11.13",
     "immer": "^11.1.16",
     "jszip": "^3.10.2",
     "paper": "^0.12.18",
