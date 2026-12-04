@@ -1,7 +1,8 @@
 import { ColorInput } from '../components/ColorInput';
 import { WithWarning } from '../components/WarningBadge';
 import { LiveInputControls } from '../components/LiveInputControls';
-import { defaultLiveMediaInput, liveMediaInputNames } from '../state/liveMediaInputs';
+import { liveMediaInputNames } from '../state/liveMediaInputs';
+import { DEFAULT_NODOS_TEXTURE_SLOT } from '../state/nodosTextureSlots';
 import { PropertyRow } from '../components/PropertyRow';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -84,7 +85,6 @@ export function PaintEditor({
         : value.type;
   const selectedKind =
     activeMedia?.source.kind === 'live' ? 'live' : isNonePaint(value) ? 'none' : kind;
-  const composition = useActiveComposition();
   const gradient = isGradientPaint(value) ? value : null;
   const updateGradient = (patch: Partial<GradientPaint>) => {
     if (gradient) onChange({ ...gradient, ...patch });
@@ -164,7 +164,7 @@ export function PaintEditor({
                 setMediaDraft(null);
                 onChange(
                   createMediaPaint({
-                    source: { kind: 'live', tag: defaultLiveMediaInput(composition) },
+                    source: { kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
                   }),
                 );
                 return;
@@ -461,7 +461,7 @@ function MediaPaintControls({
               patch({
                 source:
                   event.target.value === 'live'
-                    ? { kind: 'live', tag: defaultLiveMediaInput(composition) }
+                    ? { kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT }
                     : { kind: 'clip', src: '' },
               })
             }
@@ -560,7 +560,6 @@ function MediaPaintControls({
         <>
           <LiveInputControls
             inputNames={liveMediaInputNames(composition)}
-            initialName={defaultLiveMediaInput(composition)}
             currentName={value.source.tag}
             destination={
               composition.layers.find((layer) => layer.id === layerId)?.name ?? 'this fill'

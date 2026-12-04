@@ -34,10 +34,6 @@ export function liveMediaInputNames(composition: Composition): string[] {
     .sort((a, b) => a.localeCompare(b));
 }
 
-export function defaultLiveMediaInput(composition: Composition): string {
-  return liveMediaInputNames(composition).find(validLiveMediaInputName) ?? 'TextureInput1';
-}
-
 export function canUseLiveMediaInput(layer: Layer | undefined): layer is Layer {
   return (
     !!layer &&

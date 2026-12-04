@@ -6,6 +6,9 @@ import {
   type MediaCue,
 } from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore } from '../state/projectStore';
+import { liveMediaInputNames } from '../state/liveMediaInputs';
+import { DEFAULT_NODOS_TEXTURE_SLOT } from '../state/nodosTextureSlots';
+import { NodosTextureSlotPicker } from '../components/NodosTextureSlotPicker';
 import { WebcamPreviewControls } from '../components/WebcamPreviewControls';
 import { SourceCropEditor } from './SourceCropEditor';
 import { lifecycleLabel } from './lifecycleLabels';
@@ -37,7 +40,7 @@ export function MediaCueEditor({ cue }: { cue: MediaCue }) {
       update({
         sources: [
           ...cue.sources,
-          { id: sourceId, name: 'Live input', kind: 'live', tag: 'live.input' },
+          { id: sourceId, name: 'Live input', kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
         ],
         activeSourceId: sourceId,
       });
@@ -97,21 +100,19 @@ export function MediaCueEditor({ cue }: { cue: MediaCue }) {
         </label>
         {activeSource?.kind === 'live' ? (
           <>
-            <label>
-              Live tag
-              <input
-                value={activeSource.tag}
-                onChange={(event) =>
-                  update({
-                    sources: cue.sources.map((source) =>
-                      source.id === activeSource.id && source.kind === 'live'
-                        ? { ...source, tag: event.target.value }
-                        : source,
-                    ),
-                  })
-                }
-              />
-            </label>
+            <NodosTextureSlotPicker
+              slot={activeSource.tag}
+              inputNames={liveMediaInputNames(composition)}
+              onSelect={(tag) =>
+                update({
+                  sources: cue.sources.map((source) =>
+                    source.id === activeSource.id && source.kind === 'live'
+                      ? { ...source, tag }
+                      : source,
+                  ),
+                })
+              }
+            />
             <WebcamPreviewControls tag={activeSource.tag} />
           </>
         ) : null}

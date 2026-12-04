@@ -4,6 +4,7 @@ import { current, isDraft, produce } from 'immer';
 import {
   normalizeCanvasCrop,
   requireOutputLayer,
+  DEFAULT_NODOS_TEXTURE_SLOT,
   validateLogicFunctionDefinitions,
   assertLogicFunctionReferenceRemovable,
   type LogicFunctionDefinition,
@@ -2321,7 +2322,9 @@ export const useProjectStore = create<ProjectStore>()(
           const sourceId = createId('media-source');
           const cue = createMediaCue({
             name: 'Live Media',
-            sources: [{ id: sourceId, name: 'Live input', kind: 'live', tag: 'live.input' }],
+            sources: [
+              { id: sourceId, name: 'Live input', kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
+            ],
             activeSourceId: sourceId,
             trigger: { type: 'lifecycle', keyframeId: state.activeKeyframeId },
           });

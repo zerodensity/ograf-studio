@@ -118,6 +118,37 @@ describe('Nodos inputs in ordinary exports', () => {
     expect(JSON.stringify(payload.nodos)).not.toContain('Internal');
   });
 
+  it('exports referenced texture slots and saved custom keys from a project with Studio labels', () => {
+    const project = createProject({ supportsNonRealTime: false });
+    project.nodosTextureSlotLabels = {
+      TextureInput16: 'Studio Camera',
+      'Camera.Legacy': 'Old camera',
+      TextureInput1: 'Spare camera',
+    };
+    const composition = project.compositions[0]!;
+    composition.layers = ['TextureInput16', 'Camera.Legacy', 'TextureInput16'].map((tag) => {
+      const layer = createLayerOfKind('rectangle');
+      if (layer.element.type !== 'rectangle') throw new Error('Expected rectangle');
+      layer.element.fill = createMediaPaint({ source: { kind: 'live', tag } });
+      layer.keyframes = [createLayerKeyframe(0, createDefaultTransform())];
+      return layer;
+    });
+    const artifacts = buildExportArtifactsWithRuntime(
+      project,
+      composition,
+      'class GraphicElement {}',
+    );
+    expect(artifacts.errors).toEqual([]);
+    const html = buildOfflinePreviewHtml(artifacts);
+    const declarations = JSON.parse(
+      html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+    );
+    expect(declarations).toEqual([
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
+      { name: 'Camera.Legacy', type: 'nos.sys.vulkan.Texture' },
+    ]);
+  });
+
   it('does not redeclare a deleted shader pin when a new parameter reuses the same field ID', () => {
     const project = createProject({ supportsNonRealTime: false });
     const composition = project.compositions[0]!;

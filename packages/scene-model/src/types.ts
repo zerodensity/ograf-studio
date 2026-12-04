@@ -1,4 +1,5 @@
 import type { PixelTransformKey } from './authoredTransform';
+import type { NodosTextureSlotLabels } from './nodosTextureSlots';
 
 export interface LayerTransform {
   x: number;
@@ -2072,6 +2073,8 @@ export interface AuthoringPrompt {
 }
 
 export interface Project {
+  /** Display labels for Nodos texture slots in Studio. Slot names remain exact. */
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
   /** Standalone output routing metadata, exported as v_layer. Absent means layer 0. */
   outputLayer?: number;
   /** User prompts in submission order, shared as project and export metadata. */
