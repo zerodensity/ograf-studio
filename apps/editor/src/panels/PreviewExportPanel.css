@@ -567,6 +567,18 @@
   flex-wrap: wrap;
 }
 
+.preview-shared-live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.preview-shared-live-toggle:has(:disabled) {
+  color: var(--text-dim);
+}
+
 .preview-controls-row button,
 .preview-controls-row select,
 .preview-data-form button {

@@ -205,6 +205,82 @@ async function checkPreview(chrome, origin) {
     return sample && sample.ellipse >= sample.pixels * 0.95;
   });
   console.log('Preview rendered the second edit without a reload.');
+
+  await exitPreview();
+  const playback = 'select[aria-label="Playback mode"]';
+  const sharedLive = 'input[aria-label="Shared Live"]';
+  const panelButton = '.preview-export-panel .preview-controls-row button';
+  const sharedEndpoint = `${origin}/api/shared-playout`;
+  const readShared = () => readEndpoint(`${sharedEndpoint}/state`);
+  const publication = await readShared();
+  assert(publication?.publicationId);
+  const readToggle = () =>
+    evaluate((selector) => {
+      const toggle = document.querySelector(selector);
+      return toggle && { checked: toggle.checked, disabled: toggle.disabled };
+    }, sharedLive);
+  const setPlayback = (value) =>
+    evaluate(
+      (selector, mode) => {
+        const select = document.querySelector(selector);
+        select.value = mode;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      playback,
+      value,
+    );
+
+  assert.deepEqual(
+    await evaluate(
+      (selector) => Array.from(document.querySelector(selector).options, (option) => option.text),
+      playback,
+    ),
+    ['Live', 'Rendered'],
+  );
+  assert.deepEqual(await readToggle(), { checked: false, disabled: false });
+  await click(panelButton, 'Take Out');
+  await click(panelButton, 'Take In ▶');
+  await waitFor('local take in', () =>
+    evaluate(() =>
+      [...document.querySelectorAll('.preview-export-panel .preview-step-indicator')].some((node) =>
+        node.textContent.startsWith('On air'),
+      ),
+    ),
+  );
+  assert.equal((await readShared()).revision, publication.revision, 'Local Live sent a cue on air');
+
+  await click(sharedLive);
+  assert.deepEqual(await readToggle(), { checked: true, disabled: false });
+  await click(panelButton, 'Take Out');
+  const stopped = await waitFor('the shared Take Out', async () => {
+    const state = await readShared();
+    return state?.commands.at(-1)?.command.kind === 'stop' && state;
+  });
+  assert.equal(stopped.revision, publication.revision + 1);
+
+  await setPlayback('non-realtime');
+  await waitFor('Rendered to disarm Shared Live', async () => {
+    const toggle = await readToggle();
+    return toggle?.disabled && !toggle.checked;
+  });
+  const cue = await fetch(`${sharedEndpoint}/command`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      publicationId: stopped.publicationId,
+      expectedRevision: stopped.revision,
+      requestId: crypto.randomUUID(),
+      command: { kind: 'play', delta: 1 },
+    }),
+  });
+  assert(cue.ok, 'The external Stream Deck transport failed with the pane toggle off');
+  assert.equal((await readShared()).revision, stopped.revision + 1);
+  await setPlayback('realtime');
+  await waitFor('Live to stay local after returning from Rendered', async () => {
+    const toggle = await readToggle();
+    return toggle && !toggle.checked && !toggle.disabled;
+  });
+  console.log('Playback mode, Shared Live controls, and independent external transport verified.');
 }
 
 const executable = process.argv[2];
