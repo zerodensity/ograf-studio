@@ -25,7 +25,31 @@ const titles = (browser: ReturnType<typeof createDeckNavigation>) =>
   browser.getView(2).choices.map((choice) => choice?.title ?? null);
 
 describe('Stream Deck navigation', () => {
-  it('pages lanes and templates on two choice keys and arms only explicitly chosen cues', () => {
+  it('arms Take immediately when a selected lane has one template', () => {
+    const browser = createDeckNavigation();
+    browser.setTargets({
+      ...targets,
+      lanes: [
+        {
+          id: 'locator',
+          label: 'locator',
+          templates: [{ id: 'oa02', label: 'locator / OA02 • Live location' }],
+        },
+      ],
+    });
+
+    browser.choose(0, 2);
+    expect(browser.getView(2).takeTitle).toBe('Take\nOA02 • Live location');
+    expect(browser.getView(2).outTitle).toBe('Out\nlocator');
+    expect(browser.targetFor('take-template')).toMatchObject({
+      slotId: 'locator',
+      stateId: 'oa02',
+    });
+    browser.back();
+    expect(browser.targetFor('take-template')).toBeNull();
+  });
+
+  it('pages lanes and templates on two choice keys and waits for a choice in a multi-template lane', () => {
     const browser = createDeckNavigation();
     browser.setTargets(targets);
 

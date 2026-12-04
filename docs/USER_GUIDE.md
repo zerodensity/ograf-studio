@@ -640,9 +640,9 @@ Install the OGraf Studio plug-in in the Windows Stream Deck app. Use **Take In /
 **Previous Step**, and **Take Out** for a single template.
 
 For Transition Logic sets, place reusable **Browse Choice** keys and configure the Studio editor
-port once per device. The keys show the published set's lanes and templates. Use **Browse Page**
-and **Browse Back** to navigate, then press **Take Template** or **Take Lane Out**. The cues
-use the same authored transitions and lane dependencies as Studio.
+port once per device. The keys show the published set's lanes and templates. Selecting a lane with
+one template readies it for **Take Template**. Use **Browse Page** and **Browse Back** to navigate.
+**Take Template** and **Take Lane Out** apply the authored transitions and lane dependencies.
 [Stream Deck setup](../apps/stream-deck/README.md)
 
 ### Load an exported graphic in Nodos

@@ -80,7 +80,7 @@ export function createDeckNavigation() {
         return;
       }
       laneId = entry.id;
-      templateId = null;
+      templateId = entry.templates.length === 1 ? entry.templates[0].id : null;
       templatePage = 0;
     },
 
