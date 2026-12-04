@@ -1,6 +1,7 @@
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { runTransport } from '../../stream-deck/src/playout.mjs';
 import { createOGrafAuthoringHost } from './index';
 import { createSharedPlayoutHost, SHARED_PLAYOUT_ASSET_FILES } from './sharedPlayout';
 
@@ -95,6 +96,61 @@ async function publish(editor: string, body: unknown = pkg) {
     operatorUrl: string;
   };
 }
+
+describe('Stream Deck transport over Shared Live', () => {
+  it('sends Take In, Next, Previous and Out to the published graphic', async () => {
+    const { editor, host } = await setup();
+    await publish(editor);
+    const port = Number(new URL(editor).port);
+
+    await runTransport('out', port);
+    await runTransport('next', port);
+    await runTransport('next', port);
+    await runTransport('previous', port);
+    await runTransport('out', port);
+
+    expect(host.readStudioState().commands.map(({ command }) => command)).toEqual([
+      autoplay.command,
+      { kind: 'stop' },
+      { kind: 'play', delta: 1 },
+      { kind: 'play', delta: 1 },
+      { kind: 'play', delta: -1 },
+      { kind: 'stop' },
+    ]);
+  });
+
+  it('rejects an empty publication and a coordinated set', async () => {
+    const { editor, host } = await setup();
+    const port = Number(new URL(editor).port);
+    await expect(runTransport('next', port)).rejects.toThrow('Open a graphic');
+
+    await publish(editor, coordinatedPkg);
+    const revision = host.readStudioState().revision;
+    await expect(runTransport('out', port)).rejects.toThrow('single graphic');
+    expect(host.readStudioState().revision).toBe(revision);
+  });
+
+  it('does not resend a cue if Studio replaces the publication while the cue is sent', async () => {
+    const { editor, host } = await setup();
+    await publish(editor);
+    const realFetch = globalThis.fetch;
+    const requests = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, options) => {
+      if (options?.method === 'POST') host.publish(secondPkg);
+      return realFetch(input, options);
+    });
+    try {
+      await expect(runTransport('next', Number(new URL(editor).port))).rejects.toThrow(
+        'The published graphic changed.',
+      );
+      expect(requests.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(
+        1,
+      );
+      expect(host.readStudioState().commands).toEqual([autoplay]);
+    } finally {
+      requests.mockRestore();
+    }
+  });
+});
 
 async function openEvents(url: string) {
   const response = await fetch(url);
