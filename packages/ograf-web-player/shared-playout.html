@@ -337,6 +337,65 @@
         border-color: #bc6767;
         background: #603139;
       }
+      :is(.dock-color-field, .dock-number-field) {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        min-width: 0;
+        margin: 2px 4px;
+      }
+      .dock-color-field {
+        flex-wrap: wrap;
+      }
+      #controls :is(.dock-color-field, .dock-number-field) input {
+        box-sizing: border-box;
+        min-width: 0;
+        height: 22px;
+        margin: 0;
+        padding: 1px 4px;
+        border: 1px solid #58616d;
+        border-radius: 2px;
+        background: #171d25;
+        color: inherit;
+        font: inherit;
+      }
+      #controls .dock-color-field .dock-color-swatch {
+        flex: 0 0 26px;
+        width: 26px;
+        padding: 0;
+        cursor: pointer;
+      }
+      .dock-color-hex {
+        flex: 1 1 64px;
+        width: 64px;
+      }
+      .dock-color-opacity {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex: 0 0 62px;
+        min-width: 0;
+      }
+      .dock-color-alpha {
+        width: 100%;
+      }
+      #controls .dock-number-field .dock-number-slider {
+        flex: 1 1 30px;
+        width: 30px;
+        padding: 0;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+      .dock-number-value {
+        flex: 0 1 70px;
+        width: 70px;
+      }
+      #controls :is(.dock-color-field, .dock-number-field) [aria-invalid='true'] {
+        border-color: #ef9185;
+      }
+      :is(.dock-color-swatch, .dock-number-slider)[data-unset='true'] {
+        opacity: 0.5;
+      }
       @media (max-width: 600px) {
         :root[data-dock] #layout[data-templates] {
           --dock-rail-width: 30px;

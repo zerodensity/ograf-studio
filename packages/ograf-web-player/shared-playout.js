@@ -170,7 +170,7 @@ function refreshStatus() {
           (!independent && appliedRevision < serverRevision));
   }
   for (const input of operatorFields.querySelectorAll('input, select, textarea'))
-    input.disabled = Boolean(sending);
+    input.disabled = Boolean(sending) || input.dataset.unavailable === 'true';
   refreshDockTemplates();
 }
 
@@ -848,6 +848,75 @@ function publicValue(schema, value) {
   );
 }
 
+function numericMultiple(value) {
+  return Number.isFinite(value) && value > 0 ? value : undefined;
+}
+
+function isMultipleOf(value, step) {
+  const quotient = value / step;
+  return (
+    Number.isFinite(quotient) &&
+    Math.abs(quotient - Math.round(quotient)) <=
+      Math.min(1e-7, Number.EPSILON * 16 * Math.max(1, Math.abs(quotient)))
+  );
+}
+
+/** The integer lattice shared by an integer field and its decimal multipleOf constraint. */
+function integerStep(multiple) {
+  if (multiple === undefined) return 1;
+  const [coefficient, power = '0'] = String(multiple).split('e');
+  const decimals = (coefficient.split('.')[1] ?? '').length - Number(power);
+  const numerator = Number(coefficient.replace('.', '')) * 10 ** Math.max(0, -decimals);
+  const denominator = 10 ** Math.max(0, decimals);
+  if (!Number.isSafeInteger(numerator) || !Number.isSafeInteger(denominator)) return undefined;
+  let a = numerator;
+  let b = denominator;
+  while (b) {
+    const remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return numerator / a;
+}
+
+function numericFieldSettings(property) {
+  const multiple = numericMultiple(property.multipleOf);
+  const step = property.type === 'integer' ? integerStep(multiple) : multiple;
+  const minimum = property.minimum;
+  const maximum = property.maximum;
+  // HTML steps start at min; JSON Schema multipleOf always starts at zero.
+  const inputStep =
+    step !== undefined && (!Number.isFinite(minimum) || isMultipleOf(minimum, step))
+      ? String(step)
+      : 'any';
+  if (
+    !Number.isFinite(minimum) ||
+    !Number.isFinite(maximum) ||
+    minimum >= maximum ||
+    (property.type === 'integer' && step === undefined)
+  )
+    return { inputStep };
+  if (step === undefined) return { inputStep, range: { min: minimum, max: maximum, step: 'any' } };
+  const lower = minimum / step;
+  const upper = maximum / step;
+  if (
+    !Number.isFinite(lower) ||
+    !Number.isFinite(upper) ||
+    Math.max(Math.abs(lower), Math.abs(upper)) > Number.MAX_SAFE_INTEGER
+  )
+    return { inputStep };
+  const tolerance = (value) => Number.EPSILON * 8 * Math.max(1, Math.abs(value));
+  const product = (index) => Number((index * step).toPrecision(15));
+  let first = Math.ceil(lower - tolerance(lower));
+  let last = Math.floor(upper + tolerance(upper));
+  if (product(first) < minimum) first++;
+  if (product(last) > maximum) last--;
+  const min = product(first);
+  const max = product(last);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min >= max) return { inputStep };
+  return { inputStep, range: { min, max, step: String(step) } };
+}
+
 function dataFields(container, schema, initial, onLaneChange) {
   const fields = new Map();
   container.replaceChildren();
@@ -857,6 +926,13 @@ function dataFields(container, schema, initial, onLaneChange) {
     const numeric = property.type === 'number' || property.type === 'integer';
     const boolean = property.type === 'boolean';
     const json = !['string', 'integer', 'number', 'boolean'].includes(property.type);
+    const color =
+      !choices &&
+      property.type === 'string' &&
+      ['color-rrggbb', 'color-rrggbbaa'].includes(property.gddType);
+    const rgba = color && property.gddType === 'color-rrggbbaa';
+    const caption = property.title || key;
+    const numericSettings = numeric ? numericFieldSettings(property) : undefined;
     const input = element(choices ? 'select' : json ? 'textarea' : 'input');
     input.name = key;
     input.required = !boolean && (schema.required ?? []).includes(key);
@@ -868,17 +944,131 @@ function dataFields(container, schema, initial, onLaneChange) {
     } else if (boolean) input.type = 'checkbox';
     else if (numeric) {
       input.type = 'number';
-      input.step = property.type === 'integer' ? '1' : 'any';
-      if (typeof property.minimum === 'number') input.min = property.minimum;
-      if (typeof property.maximum === 'number') input.max = property.maximum;
+      input.step = numericSettings.inputStep;
+      if (Number.isFinite(property.minimum)) input.min = String(property.minimum);
+      if (Number.isFinite(property.maximum)) input.max = String(property.maximum);
     } else if (json) input.rows = 3;
     else {
       input.type = 'text';
       if (Number.isInteger(property.maxLength)) input.maxLength = property.maxLength;
     }
 
+    input.setAttribute('aria-label', color ? `${caption} hex` : caption);
+    let control = input;
+    let swatch;
+    let alpha;
+    let slider;
+    let lastColor;
+    let colorIssue = '';
+    const markInvalid = (field, message) => {
+      field.setCustomValidity(message);
+      field.setAttribute('aria-invalid', String(Boolean(message)));
+    };
+    if (color) {
+      control = element('div');
+      control.className = 'dock-color-field';
+      swatch = element('input');
+      swatch.type = 'color';
+      swatch.className = 'dock-color-swatch';
+      swatch.setAttribute('aria-label', caption);
+      input.className = 'dock-color-hex';
+      input.spellcheck = false;
+      control.append(swatch, input);
+      if (rgba) {
+        const opacity = element('span');
+        opacity.className = 'dock-color-opacity';
+        alpha = element('input');
+        alpha.type = 'number';
+        alpha.className = 'dock-color-alpha';
+        alpha.min = '0';
+        alpha.max = '100';
+        alpha.step = 'any';
+        alpha.setAttribute('aria-label', `${caption} opacity percent`);
+        const unit = element('span', '%');
+        unit.setAttribute('aria-hidden', 'true');
+        opacity.append(alpha, unit);
+        control.append(opacity);
+      }
+    } else if (numericSettings?.range && !choices) {
+      control = element('div');
+      control.className = 'dock-number-field';
+      slider = element('input');
+      slider.type = 'range';
+      slider.className = 'dock-number-slider';
+      slider.min = String(numericSettings.range.min);
+      slider.max = String(numericSettings.range.max);
+      slider.step = numericSettings.range.step;
+      slider.setAttribute('aria-label', `${caption} slider`);
+      input.className = 'dock-number-value';
+      control.append(slider, input);
+    }
+
     let changed = false;
     let current;
+    const normalizeColor = (value) => {
+      const text = String(value ?? '').trim();
+      if (!/^#[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(text)) return undefined;
+      if (!rgba && text.length !== 7) return undefined;
+      return rgba
+        ? `${text.slice(0, 7)}${text.length === 9 ? text.slice(7) : lastColor?.slice(7) || 'ff'}`.toLowerCase()
+        : text.toLowerCase();
+    };
+    function refreshColor(value) {
+      const valid = normalizeColor(value);
+      if (valid) {
+        lastColor = valid;
+        input.value = valid;
+        swatch.value = valid.slice(0, 7);
+        if (alpha)
+          alpha.value = String(Math.round((parseInt(valid.slice(7), 16) / 255) * 1000) / 10);
+      } else if (!String(value ?? '').trim()) {
+        input.value = '';
+        lastColor = undefined;
+        swatch.value = '#000000';
+        if (alpha) alpha.value = '';
+      }
+      colorIssue =
+        valid || !String(value ?? '').trim()
+          ? ''
+          : rgba
+            ? 'Use #RRGGBB or #RRGGBBAA.'
+            : 'Use #RRGGBB.';
+      markInvalid(input, colorIssue);
+      if (alpha) {
+        markInvalid(alpha, '');
+        alpha.dataset.unavailable = String(!lastColor);
+        alpha.disabled = !lastColor;
+      }
+      swatch.dataset.unset = String(!lastColor);
+    }
+    function numericIssue() {
+      if (input.validity?.badInput) return 'Enter a finite number.';
+      if (!input.value.trim()) return '';
+      const value = input.valueAsNumber;
+      if (!Number.isFinite(value)) return 'Enter a finite number.';
+      if (property.type === 'integer' && !Number.isInteger(value)) return 'Enter a whole number.';
+      if (Number.isFinite(property.minimum) && value < property.minimum)
+        return `Use ${property.minimum} or greater.`;
+      if (Number.isFinite(property.maximum) && value > property.maximum)
+        return `Use ${property.maximum} or less.`;
+      const multiple = numericMultiple(property.multipleOf);
+      if (multiple !== undefined && !isMultipleOf(value, multiple))
+        return `Use a multiple of ${multiple}.`;
+      return '';
+    }
+    function refreshNumber() {
+      const issue = numericIssue();
+      markInvalid(input, issue);
+      if (!slider) return;
+      if (!issue && input.value.trim()) {
+        slider.value = input.value;
+        slider.setAttribute('aria-valuetext', input.value);
+      } else {
+        if (!slider.value) slider.value = slider.min;
+        slider.setAttribute('aria-valuetext', issue || 'Not set');
+      }
+      slider.dataset.unset = String(!input.value.trim());
+    }
     function write(value) {
       current = value;
       if (choices) {
@@ -888,8 +1078,16 @@ function dataFields(container, schema, initial, onLaneChange) {
         input.value = index < 0 ? '' : String(index);
       } else if (boolean) input.checked = value === true;
       else input.value = value === undefined ? '' : json ? JSON.stringify(value) : String(value);
+      if (color) refreshColor(value);
+      else if (numeric && !choices) refreshNumber();
     }
     function read() {
+      if (color && colorIssue) {
+        input.reportValidity();
+        if (alpha) alpha.reportValidity();
+        throw new Error(`${caption}: ${colorIssue}`);
+      }
+      if (numeric && !choices) refreshNumber();
       if (!input.checkValidity()) {
         input.reportValidity();
         throw new Error(`Check the value for ${property.title || key}.`);
@@ -897,7 +1095,12 @@ function dataFields(container, schema, initial, onLaneChange) {
       if (!changed && current === undefined && !input.required) return undefined;
       if (choices) return input.value === '' ? undefined : choices[Number(input.value)];
       if (boolean) return input.checked;
-      if (numeric) return input.value === '' ? undefined : input.valueAsNumber;
+      if (numeric) {
+        const issue = numericIssue();
+        if (issue) throw new Error(`${caption}: ${issue}`);
+        return input.value === '' ? undefined : input.valueAsNumber;
+      }
+      if (color) return input.value.trim() ? normalizeColor(input.value) : undefined;
       if (!json) return input.value;
       if (!input.value.trim()) return undefined;
       const value = JSON.parse(input.value);
@@ -915,12 +1118,60 @@ function dataFields(container, schema, initial, onLaneChange) {
     );
     input.addEventListener('input', () => {
       changed = true;
+      if (color) refreshColor(input.value);
+      else if (numeric && !choices) refreshNumber();
     });
     input.addEventListener('change', () => {
       changed = true;
+      if (color) refreshColor(input.value);
+      else if (numeric && !choices) refreshNumber();
       if (key === 'slotId') onLaneChange?.(read());
     });
-    container.append(labelField(property.title || key, input));
+    if (swatch) {
+      const chooseColor = () => {
+        changed = true;
+        refreshColor(`${swatch.value}${rgba ? lastColor?.slice(7) || 'ff' : ''}`);
+      };
+      swatch.addEventListener('input', chooseColor);
+      swatch.addEventListener('change', chooseColor);
+    }
+    if (alpha) {
+      const chooseAlpha = (commit) => {
+        changed = true;
+        markInvalid(alpha, '');
+        const draft = alpha.value;
+        const value = alpha.value.trim() ? alpha.valueAsNumber : NaN;
+        if (
+          !lastColor ||
+          !Number.isFinite(value) ||
+          value < 0 ||
+          value > 100 ||
+          !alpha.checkValidity()
+        ) {
+          colorIssue = 'Opacity must be between 0 and 100.';
+          markInvalid(alpha, colorIssue);
+          return;
+        }
+        refreshColor(
+          `${lastColor.slice(0, 7)}${Math.round((value / 100) * 255)
+            .toString(16)
+            .padStart(2, '0')}`,
+        );
+        if (!commit) alpha.value = draft;
+      };
+      alpha.addEventListener('input', () => chooseAlpha(false));
+      alpha.addEventListener('change', () => chooseAlpha(true));
+    }
+    if (slider) {
+      const slide = () => {
+        changed = true;
+        input.value = slider.value;
+        refreshNumber();
+      };
+      slider.addEventListener('input', slide);
+      slider.addEventListener('change', slide);
+    }
+    container.append(labelField(caption, control));
     fields.set(key, {
       read,
       changed: () => changed,

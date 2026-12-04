@@ -618,6 +618,11 @@ as changed; **Update data** then sends them to the Live session. In a template s
 the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
 receive live data from Data Connections.
 
+In both monitors' data forms, color fields have a color picker and an editable hex value.
+Colors that support transparency also have an opacity control. Numbers with a minimum and
+maximum have a slider alongside the number box. Changes stay in the form until you apply
+them using the data controls for that monitor.
+
 For a published template set with several templates, open **Templates** on the left of the OBS dock.
 A plain set lists its individual templates and preserves each one's Steps, data, animations, and media.
 A set with Transitions groups the cards by lane and displays its playable states. Select a card to cue

@@ -14,6 +14,13 @@ class TestNode {
   disabled = false;
   checked = false;
   value = '';
+  type = '';
+  name = '';
+  required = false;
+  badInput = false;
+  min: string | number = '';
+  max: string | number = '';
+  step: string | number = '';
   src = '';
   title = '';
   boundsWidth = 0;
@@ -33,18 +40,22 @@ class TestNode {
     getPropertyValue: (name: string) => this.properties.get(name) ?? '',
   };
   private capturedPointer?: number;
-  private listeners = new Map<string, (event: Record<string, unknown>) => void>();
+  private listeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+  private validationMessage = '';
 
   constructor(readonly tag = 'div') {}
 
   addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
-    this.listeners.set(type, listener);
+    const listeners = this.listeners.get(type) ?? new Set();
+    listeners.add(listener);
+    this.listeners.set(type, listeners);
   }
   removeEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
-    if (this.listeners.get(type) === listener) this.listeners.delete(type);
+    this.listeners.get(type)?.delete(listener);
   }
   emit(type: string, event: Record<string, unknown> = {}) {
-    this.listeners.get(type)?.({ preventDefault: vi.fn(), ...event });
+    const emitted = { preventDefault: vi.fn(), target: this, currentTarget: this, ...event };
+    for (const listener of this.listeners.get(type) ?? []) listener(emitted);
   }
   click() {
     this.emit('click');
@@ -58,10 +69,41 @@ class TestNode {
     this.parent = undefined;
   }
   checkValidity() {
+    if (this.disabled) return true;
+    if (this.validationMessage) return false;
+    if (this.badInput) return false;
+    if (!String(this.value).trim()) return !this.required;
+    if (this.type !== 'number' && this.type !== 'range') return true;
+    const value = Number(this.value);
+    if (!Number.isFinite(value)) return false;
+    const minimum = this.min === '' ? undefined : Number(this.min);
+    const maximum = this.max === '' ? undefined : Number(this.max);
+    if (minimum !== undefined && value < minimum) return false;
+    if (maximum !== undefined && value > maximum) return false;
+    if (this.step !== 'any') {
+      const step = this.step === '' ? 1 : Number(this.step);
+      if (Number.isFinite(step) && step > 0) {
+        const multiple = (value - (minimum ?? 0)) / step;
+        if (
+          Math.abs(multiple - Math.round(multiple)) >
+          Number.EPSILON * Math.max(1, Math.abs(multiple)) * 8
+        )
+          return false;
+      }
+    }
     return true;
   }
+  setCustomValidity(message: string) {
+    this.validationMessage = message;
+  }
+  get valueAsNumber() {
+    return String(this.value).trim() ? Number(this.value) : NaN;
+  }
+  get validity() {
+    return { badInput: this.badInput, valid: this.checkValidity() };
+  }
   reportValidity() {
-    return true;
+    return this.checkValidity();
   }
   add(option: TestNode) {
     if (!this.children.length) this.value = option.value;
@@ -291,6 +333,34 @@ describe('shared playout startup recovery', () => {
     node('#operator-fields')
       .querySelectorAll('button')
       .find((item) => item.id === 'dock-program-take')!;
+  const inputByClass = (parent: TestNode, className: string) =>
+    parent
+      .querySelectorAll('input')
+      .find((input) => input.className.split(/\s+/).includes(className))!;
+  const fieldButton = (deck: TestNode, caption: string) =>
+    deck.querySelectorAll('button').find((button) => button.textContent === caption)!;
+  const mountFieldDecks = async (
+    properties: Record<string, Record<string, unknown>>,
+    required: string[] = [],
+  ) => {
+    dom.documentElement.dataset.dock = '';
+    const make = () => ({
+      ...nativePlayer('red'),
+      manifest: {
+        name: 'Field controls',
+        stepCount: 3,
+        customActions: [],
+        schema: { type: 'object', properties, required },
+      },
+    });
+    const program = make();
+    const local = make();
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    return { program, local, preview: nativeDeck('preview'), programFields: nativeDeck('program') };
+  };
 
   beforeEach(() => {
     vi.resetModules();
@@ -1260,6 +1330,291 @@ describe('shared playout startup recovery', () => {
     expect(player.update).toHaveBeenCalledExactlyOnceWith({ headline: 'Latest headline' }, {});
     expect(mountGraphic).toHaveBeenCalledTimes(1);
   });
+
+  it('edits dock RGB with a native picker and exact hex while keeping Preview separate from Program', async () => {
+    const { program, local, preview, programFields } = await mountFieldDecks({
+      fill: { title: 'Team color', type: 'string', gddType: 'color-rrggbb', default: '#123456' },
+    });
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const hex = inputByClass(preview, 'dock-color-hex');
+    expect(swatch.type).toBe('color');
+    expect(swatch.value).toBe('#123456');
+    expect(hex.value).toBe('#123456');
+    expect(hex.name).toBe('fill');
+    expect(hex.getAttribute('aria-label')).toBe('Team color hex');
+    expect(
+      preview
+        .querySelectorAll('input')
+        .some((input) => input.className.includes('dock-color-alpha')),
+    ).toBe(false);
+    swatch.value = '#00aaff';
+    swatch.emit('input');
+    expect(hex.value).toBe('#00aaff');
+    hex.value = '#A1B2C3';
+    hex.emit('input');
+    expect(hex.value).toBe('#a1b2c3');
+    expect(swatch.value).toBe('#a1b2c3');
+    expect(inputByClass(programFields, 'dock-color-hex').value).toBe('#123456');
+    expect(local.update).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ fill: '#a1b2c3' }, {}),
+    );
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('preserves exact RGBA opacity through picker and six-digit hex edits, then updates its alpha byte', async () => {
+    const { local, program, preview } = await mountFieldDecks({
+      tint: { title: 'Highlight', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+    });
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const hex = inputByClass(preview, 'dock-color-hex');
+    const opacity = inputByClass(preview, 'dock-color-alpha');
+    expect(swatch.value).toBe('#112233');
+    expect(hex.value).toBe('#11223380');
+    expect(Math.abs(Number(opacity.value) - (128 / 255) * 100)).toBeLessThan(0.1);
+    expect(Number(opacity.min)).toBe(0);
+    expect(Number(opacity.max)).toBe(100);
+    expect(opacity.step).toBe('any');
+    swatch.value = '#abcdef';
+    swatch.emit('input');
+    expect(hex.value).toBe('#abcdef80');
+    hex.value = '#102030';
+    hex.emit('change');
+    expect(hex.value).toBe('#10203080');
+    expect(swatch.value).toBe('#102030');
+    opacity.value = '25';
+    opacity.emit('input');
+    expect(opacity.value).toBe('25');
+    expect(hex.value).toBe('#10203040');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ tint: '#10203040' }, {}),
+    );
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('does not stage invalid color or opacity drafts and keeps valid staged color through refresh', async () => {
+    const { local, preview } = await mountFieldDecks({
+      tint: { title: 'Tint', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+    });
+    const hex = inputByClass(preview, 'dock-color-hex');
+    const swatch = inputByClass(preview, 'dock-color-swatch');
+    const opacity = inputByClass(preview, 'dock-color-alpha');
+    hex.value = '#bad-hex';
+    hex.emit('input');
+    expect(hex.value).toBe('#bad-hex');
+    expect(hex.getAttribute('aria-invalid')).toBe('true');
+    expect(swatch.value).toBe('#112233');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    hex.value = '#aabbcc88';
+    hex.emit('change');
+    opacity.value = '101';
+    opacity.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    opacity.value = '50';
+    opacity.emit('input');
+    expect(opacity.value).toBe('50');
+    expect(hex.value).toBe('#aabbcc80');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(hex.value).toBe('#aabbcc80');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ tint: '#aabbcc80' }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('pairs a bounded fractional number with a zero-aligned slider and preserves precise values', async () => {
+    const { local, program, preview } = await mountFieldDecks({
+      amount: {
+        title: 'Amount',
+        type: 'number',
+        minimum: 0.1,
+        maximum: 1.1,
+        multipleOf: 0.2,
+        default: 0.4,
+      },
+    });
+    const slider = inputByClass(preview, 'dock-number-slider');
+    const precise = inputByClass(preview, 'dock-number-value');
+    expect(slider.type).toBe('range');
+    expect(Number(slider.min)).toBeCloseTo(0.2);
+    expect(Number(slider.max)).toBeCloseTo(1);
+    expect(Number(slider.step)).toBeCloseTo(0.2);
+    expect(precise.name).toBe('amount');
+    expect(precise.getAttribute('aria-label')).toBe('Amount');
+    expect(slider.getAttribute('aria-label')).toBe('Amount slider');
+    slider.value = '0.8';
+    slider.emit('input');
+    expect(Number(precise.value)).toBeCloseTo(0.8);
+    expect(local.update).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    precise.value = '0.3'; // HTML step's min-based origin must not override JSON multipleOf.
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    precise.value = '0.6';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ amount: 0.6 }, {}),
+    );
+  });
+
+  it('checks integer and multipleOf separately with min not aligned to zero', async () => {
+    const { local, preview, programFields } = await mountFieldDecks({
+      count: {
+        title: 'Count',
+        type: 'integer',
+        minimum: 3,
+        maximum: 11,
+        multipleOf: 2,
+        default: 4,
+      },
+    });
+    const slider = inputByClass(preview, 'dock-number-slider');
+    const precise = inputByClass(preview, 'dock-number-value');
+    expect(Number(slider.min)).toBe(4);
+    expect(Number(slider.max)).toBe(10);
+    expect(Number(slider.step)).toBe(2);
+    for (const invalid of ['5', '4.5', '2', '12']) {
+      precise.value = invalid;
+      precise.emit('input');
+      fieldButton(preview, 'Preview data').click();
+      expect(local.update).not.toHaveBeenCalled();
+    }
+    precise.value = '8';
+    precise.emit('input');
+    expect(Number(slider.value)).toBe(8);
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() => expect(local.update).toHaveBeenCalledExactlyOnceWith({ count: 8 }, {}));
+    const programNumber = inputByClass(programFields, 'dock-number-value');
+    programNumber.value = '5';
+    programNumber.emit('input');
+    fieldButton(programFields, 'Update data').click();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('keeps unbounded fields as number boxes and omits untouched optional colors and numbers', async () => {
+    const { local, preview } = await mountFieldDecks({
+      optional: { title: 'Optional amount', type: 'number' },
+      optionalColor: { title: 'Optional color', type: 'string', gddType: 'color-rrggbbaa' },
+    });
+    const precise = preview.querySelectorAll('input').find((input) => input.name === 'optional')!;
+    const hex = inputByClass(preview, 'dock-color-hex');
+    expect(precise.type).toBe('number');
+    expect(precise.value).toBe('');
+    expect(hex.value).toBe('');
+    expect(inputByClass(preview, 'dock-color-alpha').disabled).toBe(true);
+    expect(preview.querySelectorAll('input').filter((input) => input.type === 'range')).toEqual([]);
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    // Native number inputs expose an empty value for an incomplete '-' draft, but it is not unset.
+    precise.badInput = true;
+    precise.value = '';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(precise.getAttribute('aria-invalid')).toBe('true');
+    precise.badInput = false;
+    precise.value = '-123.456';
+    precise.emit('input');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ optional: -123.456 }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('leaves an optional bounded value unset until the operator moves its slider', async () => {
+    const { local, preview, programFields } = await mountFieldDecks({
+      optional: {
+        title: 'Optional gain',
+        type: 'number',
+        minimum: -1,
+        maximum: 1,
+        multipleOf: 0.1,
+      },
+    });
+    const precise = inputByClass(preview, 'dock-number-value');
+    const slider = inputByClass(preview, 'dock-number-slider');
+    expect(precise.value).toBe('');
+    fieldButton(preview, 'Preview data').click();
+    expect(local.update).not.toHaveBeenCalled();
+    slider.value = '0.5';
+    slider.emit('input');
+    expect(Number(precise.value)).toBe(0.5);
+    expect(inputByClass(programFields, 'dock-number-value').value).toBe('');
+    fieldButton(preview, 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith({ optional: 0.5 }, {}),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('sends exact Program color and numeric drafts only after explicit Update and awaits the authoritative echo', async () => {
+    const { program, local, programFields } = await mountFieldDecks({
+      tint: { title: 'Tint', type: 'string', gddType: 'color-rrggbbaa', default: '#11223380' },
+      count: {
+        title: 'Count',
+        type: 'integer',
+        minimum: 0,
+        maximum: 10,
+        multipleOf: 1,
+        default: 1,
+      },
+      optional: { title: 'Optional', type: 'number' },
+    });
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    const hex = inputByClass(programFields, 'dock-color-hex');
+    const count = inputByClass(programFields, 'dock-number-value');
+    hex.value = '#AABBCCDD';
+    hex.emit('input');
+    count.value = '4';
+    count.emit('input');
+    expect(fetchState).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(local.update).not.toHaveBeenCalled();
+    fieldButton(programFields, 'Update data').click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    const sent = JSON.parse(fetchState.mock.calls[0]![1].body);
+    expect(fetchState.mock.calls[0]![0]).toBe('./command');
+    expect(sent).toMatchObject({
+      publicationId: 'native-set',
+      expectedRevision: 1,
+      command: { kind: 'update', data: { tint: '#aabbccdd', count: 4 } },
+    });
+    expect(sent.command.data).not.toHaveProperty('optional');
+    expect(program.update).not.toHaveBeenCalled();
+    source.emit('command', { publicationId: 'native-set', revision: 2, command: sent.command });
+    await vi.waitFor(() =>
+      expect(program.update).toHaveBeenCalledExactlyOnceWith({ tint: '#aabbccdd', count: 4 }, {}),
+    );
+    expect(local.update).not.toHaveBeenCalled();
+  });
+
+  it.each([{ minimum: 0 }, { maximum: 100 }])(
+    'does not invent a slider range for one-sided bounds %j',
+    async (bounds) => {
+      const { preview } = await mountFieldDecks({
+        value: { title: 'One-sided', type: 'number', ...bounds, default: 10 },
+      });
+      expect(preview.querySelectorAll('input').some((input) => input.type === 'range')).toBe(false);
+      expect(preview.querySelectorAll('input').find((input) => input.name === 'value')?.type).toBe(
+        'number',
+      );
+    },
+  );
 
   it('replays current slot feeds and ignores stale states without blocking later updates', async () => {
     const player = {
