@@ -4,9 +4,13 @@ export interface TransitionKeySettings {
   graphicId: string;
   slotId: string;
   stateId?: string;
+  publicationId?: string;
+  manifestUrl?: string;
 }
 
 export interface TransitionTargets {
+  publicationId: string;
+  manifestUrl: string;
   graphicId: string;
   graphicName: string;
   lanes: Array<{
@@ -17,6 +21,16 @@ export interface TransitionTargets {
 }
 
 export function loadTransitionTargets(port?: number): Promise<TransitionTargets>;
+
+export type TransitionTargetUpdate =
+  | { status: 'loading' | 'offline' | 'unavailable'; targets?: never }
+  | { status: 'ready'; targets: TransitionTargets };
+
+export function watchTransitionTargets(
+  port: number,
+  onUpdate: (update: TransitionTargetUpdate) => void,
+  signal: AbortSignal,
+): Promise<void>;
 
 export function runTransport(
   action: 'next' | 'previous' | 'out' | 'take-template' | 'take-lane-out',

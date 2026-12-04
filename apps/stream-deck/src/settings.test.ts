@@ -4,18 +4,10 @@ import { describe, expect, it } from 'vitest';
 
 const source = readFileSync(new URL('../plugin/settings.js', import.meta.url), 'utf8');
 
-class OptionStub {
-  constructor(
-    readonly label: string,
-    readonly value: string,
-  ) {}
-}
-
 class Control extends EventTarget {
   hidden = false;
   disabled = true;
   textContent = '';
-  options: OptionStub[] = [];
 
   constructor(public value = '') {
     super();
@@ -29,26 +21,13 @@ class Control extends EventTarget {
     return /^\d+$/.test(this.value) && this.valueAsNumber > 0 && this.valueAsNumber <= 65535;
   }
 
-  replaceChildren(...options: OptionStub[]) {
-    this.options = options;
-  }
-
   change(value: string) {
     this.value = value;
     this.dispatchEvent(new Event('change'));
   }
 }
 
-type Message = {
-  event: string;
-  payload?: {
-    requestId?: string;
-    port?: number;
-    graphicId?: string;
-    slotId?: string;
-    stateId?: string;
-  };
-};
+type Message = { event: string; payload?: { type?: string; port?: number } };
 
 class Socket extends EventTarget {
   sent: Message[] = [];
@@ -58,35 +37,12 @@ class Socket extends EventTarget {
   }
 }
 
-const targets = {
-  graphicId: 'signal-blue',
-  graphicName: 'Signal Blue',
-  lanes: [
-    {
-      id: 'headline',
-      label: 'Headline',
-      templates: [{ id: 'breaking', label: 'Breaking news' }],
-    },
-    {
-      id: 'bug',
-      label: 'Bug',
-      templates: [{ id: 'logo', label: 'Channel logo' }],
-    },
-  ],
-};
-
 function connect(action: string, settings: Record<string, unknown> = {}) {
   const elements = new Map(
-    [
-      'port',
-      'single-help',
-      'transition-settings',
-      'template-field',
-      'lane',
-      'template',
-      'refresh-targets',
-      'target-status',
-    ].map((id) => [id, new Control(id === 'port' ? '4318' : '')]),
+    ['port', 'single-help', 'browser-help', 'browser-status'].map((id) => [
+      id,
+      new Control(id === 'port' ? '4318' : ''),
+    ]),
   );
   const control = (id: string) => elements.get(id)!;
   const socket = new Socket();
@@ -94,7 +50,6 @@ function connect(action: string, settings: Record<string, unknown> = {}) {
   runInNewContext(source, {
     window,
     document: { getElementById: control },
-    Option: OptionStub,
     WebSocket: class {
       constructor() {
         return socket;
@@ -111,88 +66,51 @@ function connect(action: string, settings: Record<string, unknown> = {}) {
   socket.dispatchEvent(new Event('open'));
   return {
     control,
+    socket,
     requests: () => socket.sent.filter(({ event }) => event === 'sendToPlugin'),
-    saves: () =>
-      socket.sent.filter(({ event }) => event === 'setSettings').map(({ payload }) => payload),
-    respond(request: Message, result = targets) {
+    saves: () => socket.sent.filter(({ event }) => event === 'setSettings'),
+    respond(port: number, type = 'browser-port') {
       socket.dispatchEvent(
         new MessageEvent('message', {
-          data: JSON.stringify({
-            event: 'sendToPropertyInspector',
-            payload: {
-              type: 'transition-targets',
-              requestId: request.payload?.requestId,
-              targets: result,
-            },
-          }),
+          data: JSON.stringify({ event: 'sendToPropertyInspector', payload: { type, port } }),
         }),
       );
     },
   };
 }
 
-describe('Stream Deck target settings', () => {
-  it('keeps existing single-template keys on the port-only settings path', () => {
+describe('Stream Deck port settings', () => {
+  it('keeps standalone transport keys on their per-key settings path', () => {
     const ui = connect('next', { port: 4344 });
     expect(ui.requests()).toEqual([]);
     expect(ui.control('port').value).toBe('4344');
     ui.control('port').change('4346');
-    expect(ui.saves()).toEqual([{ port: 4346 }]);
+    expect(ui.saves()[0]?.payload).toEqual({ port: 4346 });
   });
 
-  it('ignores stale discovery and saves only deliberately chosen stable targets', () => {
-    const ui = connect('take-template', {
-      port: 4344,
-      graphicId: 'previous-set',
-      slotId: 'headline',
-      stateId: 'breaking',
-    });
-    const original = ui.requests()[0]!;
-    ui.control('refresh-targets').dispatchEvent(new Event('click'));
-    ui.respond(original);
-    expect(ui.control('lane').options.map(({ value }) => value)).toEqual(['']);
-
-    ui.respond(ui.requests()[1]!);
-    expect(ui.control('lane').value).toBe('');
-    expect(ui.saves()).toEqual([]);
-    expect(ui.control('lane').options.map(({ label }) => label)).toEqual([
-      'Select a lane',
-      'Headline',
-      'Bug',
-    ]);
-    ui.control('lane').change('bug');
-    ui.control('template').change('logo');
-    expect(ui.saves()).toEqual([
-      { port: 4344, graphicId: 'signal-blue', slotId: 'bug' },
-      { port: 4344, graphicId: 'signal-blue', slotId: 'bug', stateId: 'logo' },
-    ]);
-
-    ui.control('refresh-targets').dispatchEvent(new Event('click'));
-    ui.respond(ui.requests()[2]!);
-    expect(ui.control('lane').value).toBe('bug');
-    expect(ui.control('template').value).toBe('logo');
-    expect(ui.saves()).toHaveLength(2);
-  });
-
-  it('clears a stale port target and configures a lane Out without a template', () => {
-    const ui = connect('take-lane-out', {
-      port: 4344,
-      graphicId: 'signal-blue',
-      slotId: 'headline',
-    });
-    const original = ui.requests()[0]!;
-    expect(ui.control('template-field').hidden).toBe(true);
-    ui.control('port').change('4346');
-    expect(ui.saves()).toEqual([{ port: 4346 }]);
-    expect(ui.requests()[1]?.payload?.port).toBe(4346);
-    ui.respond(original);
-    expect(ui.control('lane').disabled).toBe(true);
-    ui.respond(ui.requests()[1]!);
-    ui.control('lane').change('headline');
-    expect(ui.saves()[1]).toEqual({ port: 4346, graphicId: 'signal-blue', slotId: 'headline' });
-
-    ui.control('port').change('0');
-    ui.control('lane').change('bug');
-    expect(ui.saves()).toHaveLength(2);
-  });
+  it.each(['browse-choice', 'browse-page', 'browse-back', 'take-template', 'take-lane-out'])(
+    'shares the device port for %s',
+    (action) => {
+      const ui = connect(action, { port: 1111, slotId: 'old-target' });
+      const input = ui.control('port');
+      expect(input.disabled).toBe(true);
+      expect(ui.control('browser-help').hidden).toBe(false);
+      expect(ui.requests()[0]?.payload).toEqual({ type: 'get-browser-port' });
+      ui.respond(9999, 'unrelated');
+      expect(input.disabled).toBe(true);
+      ui.respond(4344);
+      expect(input.value).toBe('4344');
+      input.change('0');
+      expect(ui.requests()).toHaveLength(1);
+      input.change('4346');
+      expect(input.disabled).toBe(true);
+      expect(ui.requests()[1]?.payload).toEqual({ type: 'set-browser-port', port: 4346 });
+      expect(ui.saves()).toHaveLength(0);
+      ui.respond(4346);
+      expect(input.disabled).toBe(false);
+      expect(input.value).toBe('4346');
+      ui.socket.dispatchEvent(new Event('close'));
+      expect(input.disabled).toBe(true);
+    },
+  );
 });

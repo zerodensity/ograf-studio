@@ -7,7 +7,7 @@
   "Author": "Zero Density",
   "Description": "Control OGraf Studio Shared Live graphics and Transition Logic lanes from Stream Deck.",
   "Icon": "icons/plugin",
-  "Version": "0.2.0.0",
+  "Version": "0.3.0.0",
   "CodePath": "plugin.js",
   "PropertyInspectorPath": "settings.html",
   "SDKVersion": 2,
@@ -40,10 +40,34 @@
       "States": [{ "Image": "icons/out", "Title": "TAKE OUT", "TitleAlignment": "bottom" }]
     },
     {
+      "UUID": "com.zerodensity.ograf-studio.browse-choice",
+      "Name": "Browse Choice",
+      "Icon": "icons/studio",
+      "Tooltip": "Choose the lane or template displayed on this key. Add multiple Browse Choice keys to see more choices.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/studio", "Title": "CHOOSE", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.browse-page",
+      "Name": "Browse Page",
+      "Icon": "icons/next",
+      "Tooltip": "Show the next page of lanes or templates.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/next", "Title": "PAGE", "TitleAlignment": "bottom" }]
+    },
+    {
+      "UUID": "com.zerodensity.ograf-studio.browse-back",
+      "Name": "Browse Back",
+      "Icon": "icons/previous",
+      "Tooltip": "Return to the lane choices.",
+      "SupportedInMultiActions": false,
+      "States": [{ "Image": "icons/previous", "Title": "BACK", "TitleAlignment": "bottom" }]
+    },
+    {
       "UUID": "com.zerodensity.ograf-studio.take-template",
       "Name": "Take Template",
       "Icon": "icons/next",
-      "Tooltip": "Take the selected template in its Transition Logic lane.",
+      "Tooltip": "Take the template selected with the Browse Choice keys.",
       "SupportedInMultiActions": false,
       "States": [{ "Image": "icons/next", "Title": "TAKE TEMPLATE", "TitleAlignment": "bottom" }]
     },
@@ -51,7 +75,7 @@
       "UUID": "com.zerodensity.ograf-studio.take-lane-out",
       "Name": "Take Lane Out",
       "Icon": "icons/out",
-      "Tooltip": "Run the selected Transition Logic lane’s authored exit.",
+      "Tooltip": "Run the authored exit for the lane selected with the Browse Choice keys.",
       "SupportedInMultiActions": false,
       "States": [{ "Image": "icons/out", "Title": "LANE OUT", "TitleAlignment": "bottom" }]
     }

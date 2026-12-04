@@ -636,11 +636,14 @@ monitors more room. A card remains selectable by name when a thumbnail is unavai
 
 ### Control Shared Live from Stream Deck
 
-Install the OGraf Studio plug-in in the Windows Stream Deck app and enter the Studio editor port
-for each key. Use **Take In / Next**, **Previous Step**, and **Take Out** for a single template.
-For a set with Transition Logic, assign **Take Template** and choose a lane and template. Assign
-**Take Lane Out** and choose the lane to take out. The keys use the same authored transitions and
-lane dependencies as Studio. [Stream Deck setup](../apps/stream-deck/README.md)
+Install the OGraf Studio plug-in in the Windows Stream Deck app. Use **Take In / Next**,
+**Previous Step**, and **Take Out** for a single template.
+
+For Transition Logic sets, place reusable **Browse Choice** keys and configure the Studio editor
+port once per device. The keys show the published set's lanes and templates. Use **Browse Page**
+and **Browse Back** to navigate, then press **Take Template** or **Take Lane Out**. The cues
+use the same authored transitions and lane dependencies as Studio.
+[Stream Deck setup](../apps/stream-deck/README.md)
 
 ### Load an exported graphic in Nodos
 
