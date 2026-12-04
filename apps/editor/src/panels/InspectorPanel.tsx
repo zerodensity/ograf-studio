@@ -38,7 +38,7 @@ import {
   effectParameterValue,
   modifierParameterValue,
 } from '@ograf-editor/scene-model';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LayerMaskEditor } from './LayerMaskEditor';
 import { TilingPatternEditor } from './TilingPatternEditor';
 import { PatternInstanceActions } from './PatternResources';
@@ -62,6 +62,7 @@ import { useShaderParameterPreviewStore } from '../state/shaderParameterPreviewS
 import { openShaderResourceEditor } from '../state/shaderEditorRequest';
 import {
   bindableProperties,
+  getImageLookupPreview,
   resolveDesignerElement,
   resolveDesignerEffects,
   resolveDesignerTransform,
@@ -71,10 +72,12 @@ import { nextBindingProperty, playoutProperty } from '../state/bindingFieldCreat
 import type {
   AnimatableLayerProperty,
   BlendMode,
+  Composition,
   CornerRadii,
   DesignTokenTargetProperty,
   DesignTokenType,
   Layer,
+  LayerBinding,
   LayerTransform,
   ShaderPaintSlot,
   ShaderParameterValue,
@@ -760,6 +763,74 @@ function TypographyPropertyOrigin({
     </small>
   );
 }
+
+const ImageLookupControl = memo(function ImageLookupControl({
+  composition,
+  layer,
+  binding,
+  index,
+}: {
+  composition: Composition;
+  layer: Layer;
+  binding: LayerBinding;
+  index: number;
+}) {
+  const field = composition.dataFields.find((candidate) => candidate.id === binding.fieldId);
+  const testValue = useTestDataStore((state) => state.values[binding.fieldId]);
+  const setTestValue = useTestDataStore((state) => state.setValue);
+  const setLayerBindings = useProjectStore((state) => state.setLayerBindings);
+  const imagePreview = getImageLookupPreview(field, binding, testValue, composition.assets);
+  const matchByName = binding.imageLookup === 'embedded-name';
+  const selectedImage = matchByName ? imagePreview.selectedName : undefined;
+
+  return (
+    <PropertyRow
+      help="Match a resource name or original filename in this template. Choosing an image updates Test Data for the bound field."
+      className="inspector-row"
+    >
+      <span>Image lookup</span>
+      <select
+        aria-label={`Binding ${index + 1} image lookup`}
+        disabled={layer.isLocked}
+        value={
+          selectedImage !== undefined ? `image:${selectedImage}` : matchByName ? 'match' : 'field'
+        }
+        onChange={(event) => {
+          const choice = event.currentTarget.value;
+          const isImageChoice = choice.startsWith('image:');
+          const value = isImageChoice
+            ? imagePreview.previewValueForName(choice.slice('image:'.length))
+            : undefined;
+          if (isImageChoice && value === undefined) return;
+          const imageLookup = choice === 'field' ? undefined : 'embedded-name';
+          if (binding.imageLookup !== imageLookup)
+            setLayerBindings(
+              layer.id,
+              layer.bindings.map((candidate, candidateIndex) =>
+                candidateIndex === index ? { ...candidate, imageLookup } : candidate,
+              ),
+            );
+          if (value !== undefined)
+            setTestValue(binding.fieldId, value, composition.layers, composition.dataFields);
+        }}
+      >
+        <option value="field">Use field value</option>
+        <option value="match" disabled={selectedImage !== undefined}>
+          Match by name
+        </option>
+        {imagePreview.names.length > 0 && (
+          <optgroup label="Test with an embedded image">
+            {imagePreview.names.map((name) => (
+              <option key={name} value={`image:${name}`}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </PropertyRow>
+  );
+});
 
 export function InspectorPanel() {
   const { window } = useEditorWindow();
@@ -3016,33 +3087,12 @@ export function InspectorPanel() {
                       );
                     })}
                   {isImageSource && (
-                    <PropertyRow
-                      help="Match a resource name or original filename in this template."
-                      className="inspector-row"
-                    >
-                      <span>Image lookup</span>
-                      <label className="inspector-binding-mode">
-                        <input
-                          type="checkbox"
-                          aria-label={`Binding ${index + 1} match by name`}
-                          checked={binding.imageLookup === 'embedded-name'}
-                          onChange={(event) => {
-                            const imageLookup = event.currentTarget.checked
-                              ? 'embedded-name'
-                              : undefined;
-                            setLayerBindings(
-                              layer.id,
-                              layer.bindings.map((candidate, candidateIndex) =>
-                                candidateIndex === index
-                                  ? { ...candidate, imageLookup }
-                                  : candidate,
-                              ),
-                            );
-                          }}
-                        />
-                        Match by name
-                      </label>
-                    </PropertyRow>
+                    <ImageLookupControl
+                      composition={composition}
+                      layer={layer}
+                      binding={binding}
+                      index={index}
+                    />
                   )}
                   <div className="inspector-binding-actions">
                     {field?.type === 'select' && (
