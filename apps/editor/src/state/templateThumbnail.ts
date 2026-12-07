@@ -5,10 +5,12 @@ import {
   type Project,
 } from '@ograf-editor/scene-model';
 import { captureAgentPng } from './agentCapture';
+import type { InstalledRendererPlugin } from './pluginSettingsStore';
 
 export async function createTemplateThumbnail(
   project: Project,
   signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
 ): Promise<Blob> {
   signal?.throwIfAborted();
   const request = {
@@ -19,7 +21,11 @@ export async function createTemplateThumbnail(
     maxDimension: THUMBNAIL_MAX_DIMENSION,
     matte: 'transparent',
   };
-  const capture = signal ? await captureAgentPng(request, signal) : await captureAgentPng(request);
+  const capture = rendererSnapshot
+    ? await captureAgentPng(request, signal, rendererSnapshot)
+    : signal
+      ? await captureAgentPng(request, signal)
+      : await captureAgentPng(request);
   signal?.throwIfAborted();
   const bytes = Uint8Array.from(atob(capture.data), (char) => char.charCodeAt(0));
   return new Blob([bytes], { type: 'image/png' });

@@ -1,4 +1,6 @@
 import JSZip from 'jszip';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { bytesToHex } from '@noble/hashes/utils.js';
 import { exportFailure } from './certifiedArtifactSave';
 import {
   withExportThumbnail,
@@ -6,13 +8,17 @@ import {
   type ExportProfile,
 } from '@ograf-editor/codegen';
 import { certifyExportArtifacts, type OGrafCompatibilityResult } from './ografCompatibility';
-import type { ProjectSetDocument } from './projectSet';
+import { bytesToBase64, resolveProjectSetTemplate, type ProjectSetDocument } from './projectSet';
 export { buildCoordinatedProjectSetArtifacts } from './coordinatedCompile';
-import { buildCoordinatedProjectSetArtifactsTask } from './coordinatedCompileTask';
+import {
+  buildCoordinatedProjectSetArtifactsTask,
+  snapshotCoordinatedRendererPlugins,
+} from './coordinatedCompileTask';
 import { createCoordinatedThumbnail } from './coordinatedThumbnail';
 import { awaitExportOperation } from './exportAbort';
 import { generateExportZip } from './exportZip';
 import { createStandaloneHtmlFile } from './offlinePreviewPackage';
+import type { InstalledRendererPlugin } from './pluginSettingsStore';
 
 export interface CertifiedCoordinatedPackage {
   artifacts: ExportArtifacts;
@@ -25,17 +31,68 @@ interface CoordinatedExportOptions {
   signal?: AbortSignal;
 }
 
+async function withCoordinatedChildThumbnails(
+  artifacts: ExportArtifacts,
+  set: ProjectSetDocument,
+  rendererSnapshot: readonly InstalledRendererPlugin[],
+  signal?: AbortSignal,
+): Promise<ExportArtifacts> {
+  const discovery = artifacts.manifest.v_ografDiscovery;
+  if (discovery?.kind !== 'package')
+    throw new Error('Coordinated export has no discovery catalog.');
+  const { createTemplateThumbnail } = await awaitExportOperation(
+    import('./templateThumbnail'),
+    signal,
+  );
+  const mapping: Record<string, string> = Object.create(null);
+  const resources = [...artifacts.resources];
+  const encoder = new TextEncoder();
+  for (const { id, name } of discovery.catalog.templates) {
+    signal?.throwIfAborted();
+    try {
+      const project = resolveProjectSetTemplate(set, id);
+      const thumbnail = await createTemplateThumbnail(project, signal, rendererSnapshot);
+      const bytes = new Uint8Array(await awaitExportOperation(thumbnail.arrayBuffer(), signal));
+      signal?.throwIfAborted();
+      const digest = bytesToHex(sha256(encoder.encode(JSON.stringify(id))));
+      const path = `assets/dock-thumbnails/template-${digest}.png`;
+      resources.push({ path, data: bytesToBase64(bytes), base64: true, mimeType: 'image/png' });
+      mapping[id] = path;
+    } catch (error) {
+      signal?.throwIfAborted();
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`Thumbnail for template "${name}" (${id}): ${message}`, { cause: error });
+    }
+  }
+  return {
+    ...artifacts,
+    manifest: { ...artifacts.manifest, v_ografDockThumbnails: mapping },
+    resources,
+  };
+}
+
 /** Certifies the exact coordinated files before packaging or publication. */
 export async function certifyCoordinatedArtifacts(
   set: ProjectSetDocument,
   profile?: ExportProfile,
   { onProgress, signal }: CoordinatedExportOptions = {},
+  includeChildThumbnails = false,
 ): Promise<Omit<CertifiedCoordinatedPackage, 'blob'>> {
   signal?.throwIfAborted();
+  const snapshot = includeChildThumbnails ? structuredClone(set) : set;
   onProgress?.('compilation');
   let artifacts: ExportArtifacts;
+  let rendererSnapshot: readonly InstalledRendererPlugin[] | undefined;
   try {
-    artifacts = await buildCoordinatedProjectSetArtifactsTask(set, profile, signal);
+    rendererSnapshot = includeChildThumbnails
+      ? await snapshotCoordinatedRendererPlugins(snapshot, signal)
+      : undefined;
+    artifacts = await buildCoordinatedProjectSetArtifactsTask(
+      snapshot,
+      profile,
+      signal,
+      rendererSnapshot,
+    );
     signal?.throwIfAborted();
     if (!artifacts.valid || artifacts.errors.length) throw new Error(artifacts.errors.join(' '));
   } catch (error) {
@@ -48,8 +105,14 @@ export async function certifyCoordinatedArtifacts(
     const thumbnail = await createCoordinatedThumbnail(artifacts, signal);
     const bytes = new Uint8Array(await awaitExportOperation(thumbnail.arrayBuffer(), signal));
     signal?.throwIfAborted();
-    const base64 = btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(''));
-    artifacts = withExportThumbnail(artifacts, { id: artifacts.manifest.id }, base64);
+    artifacts = withExportThumbnail(artifacts, { id: artifacts.manifest.id }, bytesToBase64(bytes));
+    if (rendererSnapshot)
+      artifacts = await withCoordinatedChildThumbnails(
+        artifacts,
+        snapshot,
+        rendererSnapshot,
+        signal,
+      );
   } catch (error) {
     signal?.throwIfAborted();
     throw exportFailure(error, 'thumbnail');
@@ -81,7 +144,12 @@ export async function createCertifiedCoordinatedPackage(
   profile?: ExportProfile,
   options: CoordinatedExportOptions = {},
 ): Promise<CertifiedCoordinatedPackage> {
-  const { artifacts, compatibility } = await certifyCoordinatedArtifacts(set, profile, options);
+  const { artifacts, compatibility } = await certifyCoordinatedArtifacts(
+    set,
+    profile,
+    options,
+    true,
+  );
   options.signal?.throwIfAborted();
   options.onProgress?.('packaging');
   options.signal?.throwIfAborted();

@@ -699,6 +699,19 @@ export function withExportThumbnail(
 }
 
 export function validatePackageLayout(artifacts: ExportArtifacts): string[] {
+  return inspectPackageLayout(artifacts).errors;
+}
+
+export interface PackagedDockThumbnail {
+  label: string;
+  resource: ExportArtifacts['resources'][number];
+}
+
+/** Resolve thumbnail references from the same manifest and resources used by the ZIP writer. */
+export function inspectPackageLayout(artifacts: ExportArtifacts): {
+  errors: string[];
+  dockThumbnails: PackagedDockThumbnail[];
+} {
   const errors: string[] = [];
   if (!artifacts.manifestFileName.endsWith('.ograf.json')) {
     errors.push(
@@ -732,5 +745,42 @@ export function validatePackageLayout(artifacts: ExportArtifacts): string[] {
     if (!artifacts.resources.some((resource) => resource.path === thumbnail.file))
       errors.push(`Thumbnail file is missing from the package: "${thumbnail.file}".`);
   }
-  return errors;
+  const dockThumbnails: PackagedDockThumbnail[] = [];
+  const { v_ografDockThumbnails: mapping, v_ografDiscovery: discovery } = artifacts.manifest;
+  if (mapping === undefined) return { errors, dockThumbnails };
+  if (!mapping || typeof mapping !== 'object' || Array.isArray(mapping)) {
+    errors.push('v_ografDockThumbnails must map coordinated child template IDs to PNG paths.');
+    return { errors, dockThumbnails };
+  }
+  if (discovery?.kind !== 'package' || !Array.isArray(discovery.catalog?.templates)) {
+    errors.push('v_ografDockThumbnails requires a coordinated template discovery catalog.');
+    return { errors, dockThumbnails };
+  }
+  const templates = new Map(
+    discovery.catalog.templates
+      .filter((template) => !!template?.id)
+      .map((template) => [template.id, template]),
+  );
+  const resources = new Map(artifacts.resources.map((resource) => [resource.path, resource]));
+  for (const [id, path] of Object.entries(mapping)) {
+    const template = templates.get(id);
+    if (!template) {
+      errors.push(`Dock thumbnail references unknown child template "${id}".`);
+      continue;
+    }
+    const label = `Dock thumbnail for "${template.name}" (template ID "${id}")`;
+    if (
+      typeof path !== 'string' ||
+      !/^assets\/dock-thumbnails\/[a-z0-9][a-z0-9_-]*\.png$/i.test(path)
+    ) {
+      errors.push(`${label} must use a safe PNG path under assets/dock-thumbnails/.`);
+      continue;
+    }
+    const resource = resources.get(path);
+    if (!resource) errors.push(`${label} is missing from the package at "${path}".`);
+    else if (!resource.base64 || (resource.mimeType && resource.mimeType !== 'image/png'))
+      errors.push(`${label} must be a binary PNG resource at "${path}".`);
+    else dockThumbnails.push({ label, resource });
+  }
+  return { errors, dockThumbnails };
 }
