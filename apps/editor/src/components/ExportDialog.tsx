@@ -82,7 +82,9 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
   const [defaults] = useState(() =>
     normalizeStudioExportDefaults(useWorkspaceStore.getState().editorPreferences.exportDefaults),
   );
-  const [scope, setScope] = useState(defaults.scope);
+  const [scope, setScope] = useState(
+    projectSet?.templates.length === 1 ? 'template' : defaults.scope,
+  );
   const [requestedFormat, setFormat] = useState<ExportFileFormat>(defaults.format);
   const [setProfile, setSetProfile] = useState<ExportProfileMode | 'authored'>('authored');
   const [templateProfile, setTemplateProfile] = useState<{
