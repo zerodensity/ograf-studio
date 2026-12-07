@@ -4,7 +4,9 @@ import {
   buildComponentDefinition,
   addEffect,
   cloneComponentValue,
+  convertLayerToPath,
   createComposition,
+  createPathElement,
   createProject,
   createFieldDefinition,
   createLayerKeyframe,
@@ -18,9 +20,11 @@ import {
   instantiateComponentDefinition,
   linkExistingComponentLayers,
   makeComponentInstanceUnique,
+  parametricPathError,
   reconcileComponentInstances,
   reconcileProjectComponentInstances,
   resetComponentInstanceOverrides,
+  setParametricShape,
   updateComponentDefinitionFromLayers,
   type ComponentInstanceIdentity,
   type Composition,
@@ -97,6 +101,74 @@ function fixture() {
 }
 
 describe('persistent component inheritance', () => {
+  it('rebuilds a parametric path when inherited and local settings change independently', () => {
+    const composition = createComposition();
+    const star = createLayerOfKind('star');
+    composition.layers.push(star);
+    const definition = buildComponentDefinition(composition, [star.id], 'Badge');
+    composition.components.push(definition);
+    const source = definition.layers[0]!;
+    const local = instantiateComponentDefinition(composition, definition).layers[0]!;
+    composition.layers.push(local);
+    if (local.element.type !== 'path' || source.element.type !== 'path')
+      throw new Error('Expected path layers.');
+    setParametricShape(local.element, { kind: 'star', points: 5, innerRatio: 0.25 });
+    local.element.strokeWidth = 4;
+    reconcileComponentInstances(composition);
+
+    setParametricShape(source.element, { kind: 'star', points: 8, innerRatio: 0.5 });
+    reconcileComponentInstances(composition);
+    expect(local.element).toMatchObject({
+      strokeWidth: 4,
+      parametricShape: { kind: 'star', points: 8, innerRatio: 0.25 },
+    });
+    expect(parametricPathError(local.element)).toBeNull();
+    expect(local.componentLink?.overridePaths).toContain('/element/parametricShape/innerRatio');
+    expect(local.componentLink?.overridePaths).not.toContain('/element/d');
+
+    resetComponentInstanceOverrides(
+      composition,
+      [local.id],
+      ['/element/parametricShape/innerRatio'],
+    );
+    expect(local.element).toMatchObject({
+      strokeWidth: 4,
+      d: source.element.d,
+      parametricShape: source.element.parametricShape,
+    });
+    expect(parametricPathError(local.element)).toBeNull();
+  });
+
+  it('keeps the converted ordinary path while the source shape changes, until reset', () => {
+    const composition = createComposition();
+    const donut = createLayerOfKind('donut');
+    composition.layers.push(donut);
+    const definition = buildComponentDefinition(composition, [donut.id], 'Badge');
+    composition.components.push(definition);
+    const source = definition.layers[0]!;
+    const local = instantiateComponentDefinition(composition, definition).layers[0]!;
+    composition.layers.push(local);
+    if (local.element.type !== 'path' || source.element.type !== 'path')
+      throw new Error('Expected path layers.');
+    const convertedPath = local.element.d;
+    convertLayerToPath(local);
+    reconcileComponentInstances(composition);
+    const polygon = { kind: 'polygon', sides: 8 } as const;
+    setParametricShape(source.element, polygon);
+    source.element.fill = '#59ae17';
+    reconcileComponentInstances(composition);
+    expect(local.element).toMatchObject({ d: convertedPath, fillRule: 'evenodd', fill: '#59ae17' });
+    expect(local.element).not.toHaveProperty('parametricShape');
+
+    resetComponentInstanceOverrides(composition, [local.id], ['/element/parametricShape']);
+    expect(local.element).toMatchObject({
+      d: createPathElement({ parametricShape: polygon }).d,
+      fillRule: 'nonzero',
+      parametricShape: polygon,
+    });
+    expect(local.componentLink?.overridePaths).not.toContain('/element/d');
+  });
+
   it('keeps export keys with authored instances through reconciliation and reset', () => {
     const composition = createComposition();
     const source = authored('text');

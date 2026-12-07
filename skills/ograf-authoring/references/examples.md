@@ -31,7 +31,7 @@ Double all speeds without touching keys: `set_tiling_pattern` with `patternName:
 Use `rowOverrides: [{row: 1, cycles: 0, blur: 2}]` to pause only row two; this replaces the override
 array, so include existing overrides you want to retain. Omitted patch fields remain unchanged.
 
-# Example: illuminated path and independent matte
+# Example: illuminated donut and independent matte
 
 Use ordinary `ograf_apply_operations` operations. The path carries its own paint; the ellipse is
 only needed when a separate moving reveal is intended. Assign semantics as appropriate afterward.
@@ -40,14 +40,11 @@ only needed when a separate moving reveal is intended. Assign semantics as appro
 [
   {
     "type": "add_layer",
-    "kind": "path",
+    "kind": "donut",
     "name": "Letter O",
     "transform": { "x": 200, "y": 200, "width": 240, "height": 240 },
     "element": {
-      "d": "M50 0 A50 50 0 1 1 49.99 0 Z M50 25 A25 25 0 1 1 49.99 25 Z",
-      "viewBoxWidth": 100,
-      "viewBoxHeight": 100,
-      "fillRule": "evenodd",
+      "parametricShape": { "kind": "donut", "holeRatio": 0.5 },
       "fill": {
         "type": "linear",
         "angle": 90,
@@ -80,6 +77,11 @@ Black paint remains opaque in alpha mode. Animate `Reveal matte` independently f
 window; animate the O's `fill.stops[1].offset` for a light sweep. Use `mode: "path"` for a hard
 geometric matte, or `inverted: true` for a cutout. Read `mask`, `isMaskOnly`, and `maskConsumers`
 from scene queries before changing or deleting a shared source.
+
+For a star use `{kind:"star",points:5,innerRatio:0.5}` or for a polygon use
+`{kind:"polygon",sides:6}`. Ratios range from 0.01 to 0.99 and counts from 3 to 64.
+Set the complete descriptor in `element.parametricShape` on add or `patch.parametricShape` with
+`update_element`. Use `edit_path` with `action:"convert"` before editing individual vertices.
 
 # Example: animated lower third
 

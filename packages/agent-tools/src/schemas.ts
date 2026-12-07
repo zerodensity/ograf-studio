@@ -224,6 +224,8 @@ const elementPatchSchema = z
     startFrame: z.number().int().nonnegative().optional(),
     clipMarginX: z.number().finite().min(0).max(MAX_TEXT_CLIP_MARGIN).optional(),
     clipMarginY: z.number().finite().min(0).max(MAX_TEXT_CLIP_MARGIN).optional(),
+    // The scene model validates the kind-specific parameters before changing geometry.
+    parametricShape: z.record(z.string(), z.unknown()).nullable().optional(),
   })
   .catchall(z.unknown());
 
@@ -1177,6 +1179,9 @@ const engineOperationVariants = [
       'ticker',
       'image',
       'path',
+      'donut',
+      'star',
+      'polygon',
       'pattern',
       'image-sequence',
       'lottie',
