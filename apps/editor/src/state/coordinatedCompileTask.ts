@@ -8,11 +8,10 @@ import {
   type InstalledRendererPlugin,
 } from './pluginSettingsStore';
 
-export async function buildCoordinatedProjectSetArtifactsTask(
+export function snapshotCoordinatedRendererPlugins(
   set: ProjectSetDocument,
-  profile?: ExportProfile,
   signal?: AbortSignal,
-): Promise<ExportArtifacts> {
+): InstalledRendererPlugin[] | Promise<InstalledRendererPlugin[]> {
   signal?.throwIfAborted();
   const savedRenderers = [
     ...(set.componentAssets ?? []).flatMap((asset) => asset.context?.rendererPlugins ?? []),
@@ -25,23 +24,36 @@ export async function buildCoordinatedProjectSetArtifactsTask(
       ]),
     ),
   ];
-  let installed: InstalledRendererPlugin[] = [];
-  if (savedRenderers.length) {
-    await awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal);
-    installed = useRendererPluginSettingsStore
-      .getState()
-      .installed.filter(isInstalledChartPlugin)
-      .filter(
-        ({ enabled, trusted, snapshot }) =>
-          enabled &&
-          trusted &&
-          savedRenderers.some(
-            (saved) =>
-              saved?.manifest?.id === snapshot.manifest.id &&
-              saved.manifest.version === snapshot.manifest.version,
-          ),
-      );
-  }
+  if (!savedRenderers.length) return [];
+  return awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal).then(
+    () => {
+      signal?.throwIfAborted();
+      return useRendererPluginSettingsStore
+        .getState()
+        .installed.filter(isInstalledChartPlugin)
+        .filter(
+          ({ enabled, trusted, snapshot }) =>
+            enabled &&
+            trusted &&
+            savedRenderers.some(
+              (saved) =>
+                saved?.manifest?.id === snapshot.manifest.id &&
+                saved.manifest.version === snapshot.manifest.version,
+            ),
+        );
+    },
+  );
+}
+
+export async function buildCoordinatedProjectSetArtifactsTask(
+  set: ProjectSetDocument,
+  profile?: ExportProfile,
+  signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
+): Promise<ExportArtifacts> {
+  signal?.throwIfAborted();
+  const plugins = rendererSnapshot ?? snapshotCoordinatedRendererPlugins(set, signal);
+  const installed = plugins instanceof Promise ? await plugins : plugins;
   const compileOnMainThread = () => {
     signal?.throwIfAborted();
     const artifacts = installed.length

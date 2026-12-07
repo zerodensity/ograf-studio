@@ -4,7 +4,7 @@ import {
   compileDescriptor,
   discoveryModuleErrors,
   EXPORTED_RESOURCE_URLS_KEY,
-  validatePackageLayout,
+  inspectPackageLayout,
   type ExportArtifacts,
   type ExportProfile,
 } from '@ograf-editor/codegen';
@@ -24,7 +24,10 @@ import {
   type Project,
 } from '@ograf-editor/scene-model';
 import { validateManifest } from '@ograf-editor/validation';
-import { createCertificationResourceUrls } from './certificationResources';
+import {
+  createCertificationResourceUrls,
+  decodePackagedDockThumbnails,
+} from './certificationResources';
 import { awaitExportOperation } from './exportAbort';
 import {
   certificationMethodTiming,
@@ -1059,7 +1062,9 @@ export async function certifyExportArtifacts(
   }
   const projectErrors = [...artifacts.projectErrors, ...policyErrors];
   const manifestErrors = validateManifest(artifacts.manifest).errors;
-  const packageErrors = validatePackageLayout(artifacts);
+  const { errors: packageErrors, dockThumbnails } = inspectPackageLayout(artifacts);
+  if (!manifestErrors.length && !packageErrors.length && dockThumbnails.length)
+    packageErrors.push(...(await decodePackagedDockThumbnails(dockThumbnails, signal)));
   const staticChecksPassed =
     artifacts.valid &&
     manifestErrors.length === 0 &&

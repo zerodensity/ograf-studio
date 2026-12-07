@@ -37,6 +37,16 @@ State action entries contain `id`, `name` and an optional `schema`. Packaged res
 defaults remain relative to the `main` module; they are not rewritten to temporary blob URLs or
 an inspection host's origin. Resolve them using the package's normal resource handling.
 
+Coordinated ZIP exports include a root `thumbnails` entry for the package and a manifest
+`v_ografDockThumbnails` map for its children. Look up a child using its ID from
+`v_ografDiscovery.catalog.templates`. The mapped value is a PNG path relative to the root
+manifest. Resolve it inside the same package. Older exports may omit the map.
+
+Each child image captures its own composition and default data at the template's thumbnail
+frame, with a transparent matte. The frame defaults to the first OGraf Step, or frame zero
+when the composition has no Step. Renaming or reordering a template preserves its thumbnail
+lookup ID. Studio checks the references and image files during export certification.
+
 Studio validates the extension's shape, version, identities and references. Before saving an
 export, the existing browser certification gate checks its declaration and catalog against the
 actual imported module and its coordinated methods. The catalog is a snapshot of the same final
