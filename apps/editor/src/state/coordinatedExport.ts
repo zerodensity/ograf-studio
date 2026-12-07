@@ -19,7 +19,6 @@ import { awaitExportOperation } from './exportAbort';
 import { generateExportZip } from './exportZip';
 import { createStandaloneHtmlFile } from './offlinePreviewPackage';
 import type { InstalledRendererPlugin } from './pluginSettingsStore';
-import { createTemplateThumbnail } from './templateThumbnail';
 
 export interface CertifiedCoordinatedPackage {
   artifacts: ExportArtifacts;
@@ -41,6 +40,10 @@ async function withCoordinatedChildThumbnails(
   const discovery = artifacts.manifest.v_ografDiscovery;
   if (discovery?.kind !== 'package')
     throw new Error('Coordinated export has no discovery catalog.');
+  const { createTemplateThumbnail } = await awaitExportOperation(
+    import('./templateThumbnail'),
+    signal,
+  );
   const mapping: Record<string, string> = Object.create(null);
   const resources = [...artifacts.resources];
   const encoder = new TextEncoder();
