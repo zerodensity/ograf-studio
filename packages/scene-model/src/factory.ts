@@ -28,6 +28,7 @@ import type {
   LayerEffects,
   LayerSemantics,
   LayerTransform,
+  ParametricShapeKind,
   PathElement,
   PatternElement,
   Project,
@@ -44,6 +45,7 @@ import { normalizeTextAnimation } from './textAnimation';
 import { formatClockTimerValue, normalizeClockTimerSettings } from './clockTimer';
 import { DEFAULT_CHART_ANIMATION, normalizeChartAnimation } from './chartAnimation';
 import { normalizeTicker } from './ticker';
+import { defaultParametricShape, setParametricShape } from './parametricShapes';
 
 const BASE_TRANSFORM: LayerTransform = {
   x: 100,
@@ -166,8 +168,11 @@ export function createImageElement(overrides: Partial<ImageElement> = {}): Image
   };
 }
 
-export function createPathElement(overrides: Partial<PathElement> = {}): PathElement {
-  return {
+export function createPathElement({
+  parametricShape,
+  ...overrides
+}: Partial<PathElement> = {}): PathElement {
+  const element: PathElement = {
     type: 'path',
     d: 'M50,0 L100,100 L0,100 Z',
     fill: '#3b3f4a',
@@ -178,6 +183,8 @@ export function createPathElement(overrides: Partial<PathElement> = {}): PathEle
     viewBoxHeight: 100,
     ...overrides,
   };
+  if (parametricShape !== undefined) setParametricShape(element, parametricShape);
+  return element;
 }
 
 export function createImageSequenceElement(
@@ -256,6 +263,7 @@ function createLayer(name: string, element: Element): Layer {
 }
 
 export type NewLayerKind =
+  | ParametricShapeKind
   | 'rectangle'
   | 'ellipse'
   | 'chart'
@@ -275,7 +283,13 @@ export function defaultTransformFor(kind: NewLayerKind): LayerTransform {
   if (kind === 'ticker') return createDefaultTransform({ width: 1600, height: 72 });
   if (kind === 'text' || kind === 'clock') return createDefaultTransform({ height: 64 });
   if (kind === 'chart') return createDefaultTransform({ width: 640, height: 360 });
-  if (kind === 'rectangle' || kind === 'ellipse') {
+  if (
+    kind === 'rectangle' ||
+    kind === 'ellipse' ||
+    kind === 'donut' ||
+    kind === 'star' ||
+    kind === 'polygon'
+  ) {
     return createDefaultTransform({ width: 200, height: 200 });
   }
   return createDefaultTransform();
@@ -346,6 +360,11 @@ export function createPathLayer(): Layer {
   return createLayer('Path', createPathElement());
 }
 
+export function createParametricShapeLayer(kind: ParametricShapeKind): Layer {
+  const element = createPathElement({ parametricShape: defaultParametricShape(kind) });
+  return createLayer(kind[0]!.toUpperCase() + kind.slice(1), element);
+}
+
 export function createImageSequenceLayer(): Layer {
   return createLayer('Image Sequence', createImageSequenceElement());
 }
@@ -393,6 +412,10 @@ export function createLayerOfKind(kind: NewLayerKind): Layer {
       return createImageLayer();
     case 'path':
       return createPathLayer();
+    case 'donut':
+    case 'star':
+    case 'polygon':
+      return createParametricShapeLayer(kind);
     case 'pattern':
       return createLayer('Pattern', {
         type: 'pattern',

@@ -147,10 +147,9 @@ Supported operation discriminators:
 
 A `set_` operation creates its item, or changes the one its ID or key names.
 
-`add_layer.kind`: `rectangle`, `ellipse`, `chart`, `text`, `image`, `path`, `pattern`, `image-sequence`,
-`lottie`. IDs: `summary.generatedIds`. Lottie needs self-contained Bodymovin JSON in
-`element.animationData`; inspect warnings. Audio/video/live uses composition Media Cues,
-never canvas Audio layers.
+`add_layer.kind`: `rectangle`, `ellipse`, `chart`, `text`, `image`, `path`, `donut`, `star`, `polygon`,
+`pattern`, `image-sequence`, `lottie`. IDs are in `summary.generatedIds`. Embed Bodymovin JSON in
+`element.animationData`. Audio, video, and live sources use composition Media Cues.
 
 Omitted `transform` creates 200 × 200 rectangles/ellipses. Set width/height for panels/ovals;
 later edits are independent.

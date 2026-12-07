@@ -3,7 +3,11 @@ import { ColorInput } from '../components/ColorInput';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ImagePicker } from '../components/ImagePicker';
-import { defaultTransformFor, parseLottieJson } from '@ograf-editor/scene-model';
+import {
+  defaultTransformFor,
+  parseLottieJson,
+  type ParametricShapeKind,
+} from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore, type NewLayerKind } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
 import { useTimelineStore } from '../state/timelineStore';
@@ -38,6 +42,12 @@ const KINDS: { kind: NewLayerKind; label: string }[] = [
   { kind: 'path', label: 'Path' },
   { kind: 'pattern', label: 'Procedural Pattern' },
   { kind: 'image-sequence', label: 'Image Sequence' },
+];
+
+const SHAPES: { kind: ParametricShapeKind; label: string }[] = [
+  { kind: 'donut', label: 'Donut' },
+  { kind: 'star', label: 'Star' },
+  { kind: 'polygon', label: 'Polygon' },
 ];
 
 function ElementIcon({ kind }: { kind: NewLayerKind }) {
@@ -222,6 +232,12 @@ export function AddElementToolbar() {
   const canArrange = (action: LayerArrangeAction) =>
     arrangementFor(action).some((layerId, index) => layerId !== orderedLayerIds[index]);
 
+  const addPlacedLayer = (kind: NewLayerKind, label: string) => {
+    const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
+    const placement = canvasInsertion(root, composition, kind, selectedLayerIds, currentFrame);
+    runDiscreteHistoryStep(() => select(addLayer(kind, placement)), `Add ${label}`);
+  };
+
   const importLottie = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -331,6 +347,25 @@ export function AddElementToolbar() {
         <option value="countdown">Countdown</option>
       </select>
       <div className="element-tools" role="group" aria-label="Add element">
+        <select
+          className="recipe-select"
+          aria-label="Add shape"
+          defaultValue=""
+          onChange={(event) => {
+            const shape = SHAPES.find(({ kind }) => kind === event.currentTarget.value);
+            event.currentTarget.value = '';
+            if (shape) addPlacedLayer(shape.kind, shape.label);
+          }}
+        >
+          <option value="" disabled>
+            + Shapes…
+          </option>
+          {SHAPES.map(({ kind, label }) => (
+            <option key={kind} value={kind}>
+              {label}
+            </option>
+          ))}
+        </select>
         {KINDS.map(({ kind, label }) => (
           <button
             key={kind}
@@ -358,17 +393,7 @@ export function AddElementToolbar() {
                 });
                 setImagePickerOpen(true);
               } else if (kind === 'pattern') usePatternDialogStore.getState().open();
-              else {
-                const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
-                const placement = canvasInsertion(
-                  root,
-                  composition,
-                  kind,
-                  selectedLayerIds,
-                  currentFrame,
-                );
-                runDiscreteHistoryStep(() => select(addLayer(kind, placement)), `Add ${label}`);
-              }
+              else addPlacedLayer(kind, label);
             }}
           >
             <ElementIcon kind={kind} />

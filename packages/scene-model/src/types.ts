@@ -504,6 +504,13 @@ export interface ImageElement {
   fill?: ShaderPaint | MediaPaint;
 }
 
+export type ParametricShape =
+  | { kind: 'donut'; holeRatio: number }
+  | { kind: 'star'; points: number; innerRatio: number }
+  | { kind: 'polygon'; sides: number };
+
+export type ParametricShapeKind = ParametricShape['kind'];
+
 /**
  * SVG path data authored through canvas point editing or pasted commands.
  * Renders as an inline `<svg viewBox="0 0 viewBoxWidth viewBoxHeight">` filling the
@@ -511,6 +518,8 @@ export interface ImageElement {
  */
 export interface PathElement {
   type: 'path';
+  /** Optional authoring controls for a generated path. The path geometry is stored separately. */
+  parametricShape?: ParametricShape;
   /** Point-edited paths may extend beyond their original viewBox. Older paths stay clipped. */
   overflow?: 'visible';
   d: string;
