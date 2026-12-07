@@ -568,6 +568,10 @@ export function Stage({ style }: { style?: CSSProperties }) {
     y: number;
     layerIds: string[];
   } | null>(null);
+  const objectMenuLayer =
+    objectMenu?.layerIds.length === 1
+      ? composition.layers.find((layer) => layer.id === objectMenu.layerIds[0])
+      : undefined;
   useEffect(() => {
     if (!cropRequestId) return;
     setObjectMenu(null);
@@ -675,6 +679,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
     !cropping &&
     selectedLayer?.id === pathLayerId &&
     selectedLayer.element.type === 'path' &&
+    !selectedLayer.element.parametricShape &&
     !selectedLayer.isLocked &&
     selectedLayerIds.length === 1 &&
     !isPlaying;
@@ -2313,15 +2318,14 @@ export function Stage({ style }: { style?: CSSProperties }) {
             },
             {
               id: 'edit-path',
-              label: 'Edit as path',
-              disabled:
-                objectMenu.layerIds.length !== 1 ||
-                Boolean(
-                  pathConversionError(
-                    composition.layers.find((l) => l.id === objectMenu.layerIds[0])!,
-                  ),
-                ),
-              onSelect: () => usePathEditStore.getState().start(objectMenu.layerIds[0]!),
+              label:
+                objectMenuLayer?.element.type === 'path' && objectMenuLayer.element.parametricShape
+                  ? 'Convert to Path'
+                  : 'Edit as path',
+              disabled: !objectMenuLayer || Boolean(pathConversionError(objectMenuLayer)),
+              onSelect: () => {
+                if (objectMenuLayer) usePathEditStore.getState().start(objectMenuLayer.id);
+              },
             },
             {
               id: 'cut',

@@ -49,6 +49,7 @@ import {
   layerTransformBindingErrors,
   layerExportKeyError,
   frameCueErrors,
+  parametricPathError,
   type VisualRuleOperator,
   type VisualRuleTrigger,
 } from '@ograf-editor/scene-model';
@@ -1069,6 +1070,10 @@ function validateComposition(composition: Composition, errors: string[], warning
     }
     if (layer.element.type === 'path' && !['nonzero', 'evenodd'].includes(layer.element.fillRule)) {
       errors.push(`${prefix}: layer "${layer.name}" has an invalid path fill rule.`);
+    }
+    if (layer.element.type === 'path') {
+      const problem = parametricPathError(layer.element);
+      if (problem) errors.push(`${prefix}: layer "${layer.name}": ${problem}`);
     }
     if (layer.element.type === 'path' && layer.element.stretchInsets) {
       const { left, right, top, bottom } = layer.element.stretchInsets;

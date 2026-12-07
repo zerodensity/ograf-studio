@@ -3,10 +3,11 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExportProfile, getOfflinePreviewFileName } from '@ograf-editor/codegen';
 import { createTransitionLogicNewsExample } from '../examples/transitionLogicNews';
 
-const mocks = vi.hoisted(() => ({ certify: vi.fn(), thumbnail: vi.fn() }));
+const mocks = vi.hoisted(() => ({ certify: vi.fn(), thumbnail: vi.fn(), capture: vi.fn() }));
 vi.mock('./ografCompatibility', () => ({ certifyExportArtifacts: mocks.certify }));
 // This assembly test isolates browser thumbnail rendering, not the certification/package gate.
 vi.mock('./coordinatedThumbnail', () => ({ createCoordinatedThumbnail: mocks.thumbnail }));
+vi.mock('./agentCapture', () => ({ captureAgentPng: mocks.capture }));
 
 import {
   buildCoordinatedProjectSetArtifacts,
@@ -27,6 +28,8 @@ describe('coordinated news package assembly', () => {
     mocks.certify.mockResolvedValue({ valid: true, errors: [], checks: [] });
     mocks.thumbnail.mockReset();
     mocks.thumbnail.mockResolvedValue(new Blob([png], { type: 'image/png' }));
+    mocks.capture.mockReset();
+    mocks.capture.mockResolvedValue({ data: Buffer.from(png).toString('base64') });
   });
 
   it('compiles the news templates and shared scene without mutating the editable set', () => {
@@ -126,6 +129,14 @@ describe('coordinated news package assembly', () => {
     );
     expect(await zip.file('main.js')!.async('string')).toBe(packaged.artifacts.mainJs);
     expect(zip.file(getOfflinePreviewFileName(packaged.artifacts))).toBeNull();
+    const childPaths = packaged.artifacts.manifest.v_ografDockThumbnails!;
+    expect(Object.keys(childPaths).sort()).toEqual(set.templates.map(({ id }) => id).sort());
+    expect(new Set(Object.values(childPaths)).size).toBe(set.templates.length);
+    for (const path of Object.values(childPaths)) {
+      expect(path).toMatch(/^assets\/dock-thumbnails\/template-[a-f0-9]{64}\.png$/);
+      expect(await zip.file(path)!.async('uint8array')).toEqual(png);
+    }
+    expect(mocks.capture).toHaveBeenCalledTimes(set.templates.length);
     const preview = await createCertifiedCoordinatedHtml(set);
     const html = await preview.blob.text();
     expect(html).toContain('<!doctype html>');
@@ -133,6 +144,8 @@ describe('coordinated news package assembly', () => {
       /<script type="application\/json" id="ograf-package">([\s\S]*?)<\/script>/,
     );
     expect(JSON.parse(payload![1]!).manifest).toEqual(preview.artifacts.manifest);
+    expect(preview.artifacts.manifest.v_ografDockThumbnails).toBeUndefined();
+    expect(mocks.capture).toHaveBeenCalledTimes(set.templates.length);
     expect(preview.artifacts.manifest.v_ografStudioAuthoringPrompts).toEqual(
       packaged.artifacts.manifest.v_ografStudioAuthoringPrompts,
     );
@@ -165,6 +178,50 @@ describe('coordinated news package assembly', () => {
       );
     }
     expect(packaged.compatibility.valid).toBe(true);
+  });
+
+  it('captures isolated children at their frozen source frames and keeps paths stable across reorder and rename', async () => {
+    const set = createTransitionLogicNewsExample(1_760_000_000_000);
+    const first = set.templates[0]!;
+    const second = set.templates[1]!;
+    first.project.thumbnailFrame = 16;
+    second.project.thumbnailFrame = 22;
+    const { artifacts } = await createCertifiedCoordinatedPackage(set, undefined, {
+      onProgress(stage) {
+        if (stage !== 'compilation') return;
+        set.templates.reverse();
+        first.name = second.name;
+        first.project.thumbnailFrame = 30;
+      },
+    });
+    expect(mocks.capture).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        target: 'composition',
+        project: expect.objectContaining({ id: first.project.id }),
+        frame: 16,
+        maxDimension: 320,
+        matte: 'transparent',
+      }),
+      undefined,
+      [],
+    );
+    expect(mocks.capture).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        project: expect.objectContaining({ id: second.project.id }),
+        frame: 22,
+      }),
+      undefined,
+      [],
+    );
+    const reordered = await createCertifiedCoordinatedPackage(set);
+    expect(reordered.artifacts.manifest.v_ografDockThumbnails).toEqual(
+      artifacts.manifest.v_ografDockThumbnails,
+    );
+    expect(artifacts.manifest.v_ografDockThumbnails![first.id]).not.toBe(
+      artifacts.manifest.v_ografDockThumbnails![second.id],
+    );
   });
 
   it('applies an output profile to the compiled package without rewriting the project identity', () => {
@@ -217,6 +274,37 @@ describe('coordinated news package assembly', () => {
         onProgress: progress,
       }),
     ).rejects.toThrow('thumbnail-failed (thumbnail): Thumbnail render failed');
+    expect(mocks.certify).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith('packaging');
+  });
+
+  it('identifies a child whose thumbnail render failed before certification or packaging', async () => {
+    const set = createTransitionLogicNewsExample();
+    const { id, name } = set.templates[0]!;
+    mocks.capture.mockRejectedValueOnce(new Error('Image did not load'));
+    const progress = vi.fn();
+    await expect(
+      createCertifiedCoordinatedPackage(set, undefined, { onProgress: progress }),
+    ).rejects.toThrow(`Thumbnail for template "${name}" (${id}): Image did not load`);
+    expect(mocks.certify).not.toHaveBeenCalled();
+    expect(progress).not.toHaveBeenCalledWith('packaging');
+  });
+
+  it('does not run later child captures when cancelled during thumbnail rendering', async () => {
+    const abort = new AbortController();
+    const reason = new DOMException('Export cancelled.', 'AbortError');
+    mocks.capture.mockImplementationOnce(async () => {
+      abort.abort(reason);
+      return { data: Buffer.from(png).toString('base64') };
+    });
+    const progress = vi.fn();
+    await expect(
+      createCertifiedCoordinatedPackage(createTransitionLogicNewsExample(), undefined, {
+        signal: abort.signal,
+        onProgress: progress,
+      }),
+    ).rejects.toBe(reason);
+    expect(mocks.capture).toHaveBeenCalledOnce();
     expect(mocks.certify).not.toHaveBeenCalled();
     expect(progress).not.toHaveBeenCalledWith('packaging');
   });

@@ -18,6 +18,7 @@ import { captureViewportCanvas } from './viewportCapture';
 import {
   assertStudioRendererPluginsAllowed,
   useRendererPluginSettingsStore,
+  type InstalledRendererPlugin,
 } from './pluginSettingsStore';
 import { resolveStudioRendererComposition } from './studioRendererResolution';
 import { compileDescriptor, type CompiledLayer } from '@ograf-editor/codegen';
@@ -1049,14 +1050,18 @@ export async function measureAgentText(
 }
 
 /** Preflight the same renderer snapshots the detached capture will mount. */
-async function acquireCaptureResources(authored: Composition, signal?: AbortSignal) {
-  if (authored.rendererPlugins?.length) {
+async function acquireCaptureResources(
+  authored: Composition,
+  signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
+) {
+  if (!rendererSnapshot && authored.rendererPlugins?.length) {
     await awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal);
     signal?.throwIfAborted();
   }
   const composition = resolveStudioRendererComposition(
     authored,
-    useRendererPluginSettingsStore.getState().installed,
+    rendererSnapshot ?? useRendererPluginSettingsStore.getState().installed,
   );
   assertStudioRendererPluginsAllowed(compileDescriptor(composition).rendererPlugins ?? []);
   const lease = acquireProjectFonts(document, composition.assets);
@@ -1234,11 +1239,16 @@ export async function mountCompositionFrames(
 export async function captureAgentPng(
   request: AgentCaptureRequest,
   signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
 ): Promise<AgentCaptureResult> {
   try {
     signal?.throwIfAborted();
     const authored = compositionFor(request.project, request.compositionId);
-    const { composition, lease } = await acquireCaptureResources(authored, signal);
+    const { composition, lease } = await acquireCaptureResources(
+      authored,
+      signal,
+      rendererSnapshot,
+    );
     try {
       const capture = await (request.target === 'viewport'
         ? captureViewport(request, signal)

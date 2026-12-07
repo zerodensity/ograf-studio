@@ -1322,6 +1322,17 @@ descending, and expose one zero-based page at a time. Set Page size to zero to u
 animate from their previous slot when rankings change. **Max items** still bounds generated DOM and is
 mirrored to the array field's `maxItems`.
 
+### Parametric shapes
+
+Use **Add shape** in the canvas toolbar to add a **Donut**, **Star**, or **Polygon**.
+In Properties, adjust the donut’s **Hole size**, the star’s **Star points** and **Inner radius**,
+or the polygon’s **Polygon sides**. Use the existing fill, stroke, transforms, and layer animation
+controls to style and animate the shape.
+
+The parameters stay editable in saved Studio projects. Choose **Convert to Path** to move
+individual vertices with the path editor. Undo restores the parameter controls and the previous
+shape. OGraf exports carry the current geometry as a vector path.
+
 ### Preserved design resizing
 
 Convert a rectangle or ellipse with **Edit as path**, then enable **Preserve design** in its Path

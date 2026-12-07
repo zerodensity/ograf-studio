@@ -41,6 +41,7 @@ import {
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LayerMaskEditor } from './LayerMaskEditor';
 import { TilingPatternEditor } from './TilingPatternEditor';
+import { ParametricShapeProperties } from './ParametricShapeProperties';
 import { PatternInstanceActions } from './PatternResources';
 import { usePathEditStore } from '../state/pathEditStore';
 import { useProjectSetStore } from '../state/projectSetStore';
@@ -984,6 +985,7 @@ export function InspectorPanel() {
     : undefined;
   const playoutField = composition.dataFields.find((field) => field.id === playoutFieldId) ?? null;
   const pathStretchInsets = layer.element.type === 'path' ? layer.element.stretchInsets : undefined;
+  const parametricShape = layer.element.type === 'path' ? layer.element.parametricShape : undefined;
   const selectedTextElement = layer.element.type === 'text' ? layer.element : null;
   const textAnimationOwnsUpdate =
     selectedTextElement !== null && textAnimationCarriesUpdate(selectedTextElement.textAnimation);
@@ -1539,7 +1541,7 @@ export function InspectorPanel() {
           title={
             layer.element.type === 'text' && layer.element.clock
               ? 'Text appearance'
-              : elementSectionLabel(layer.element.type)
+              : elementSectionLabel(parametricShape?.kind ?? layer.element.type)
           }
         >
           {layer.element.type === 'ticker' && (
@@ -2279,6 +2281,20 @@ export function InspectorPanel() {
             </>
           )}
 
+          {parametricShape && (
+            <ParametricShapeProperties
+              key={layer.id}
+              shape={parametricShape}
+              locked={layer.isLocked}
+              onChange={(shape) =>
+                runDiscreteHistoryStep(
+                  () => setElement({ parametricShape: shape }),
+                  'Edit shape geometry',
+                )
+              }
+            />
+          )}
+
           {['rectangle', 'ellipse', 'path'].includes(layer.element.type) && (
             <div className="inspector-row" data-property-filter-row>
               <button
@@ -2290,28 +2306,32 @@ export function InspectorPanel() {
                 }
                 onClick={() => usePathEditStore.getState().start(layer.id)}
               >
-                Edit as path
+                {parametricShape ? 'Convert to Path' : 'Edit as path'}
               </button>
             </div>
           )}
           {layer.element.type === 'path' && (
             <>
-              <p className="inspector-hint">
-                Edit points on the canvas with Edit as path, or enter SVG commands below.
-              </p>
-              <PropertyRow
-                help={
-                  "SVG path commands from a path's d attribute. These commands define the vector shape; paste path data rather than a complete SVG document."
-                }
-                className="inspector-row inspector-row-stacked"
-              >
-                <span>Path Data (d)</span>
-                <textarea
-                  rows={3}
-                  value={layer.element.d}
-                  onChange={(e) => setElement({ d: e.target.value })}
-                />
-              </PropertyRow>
+              {!parametricShape && (
+                <>
+                  <p className="inspector-hint">
+                    Edit points on the canvas with Edit as path, or enter SVG commands below.
+                  </p>
+                  <PropertyRow
+                    help={
+                      "SVG path commands from a path's d attribute. These commands define the vector shape; paste path data rather than a complete SVG document."
+                    }
+                    className="inspector-row inspector-row-stacked"
+                  >
+                    <span>Path Data (d)</span>
+                    <textarea
+                      rows={3}
+                      value={layer.element.d}
+                      onChange={(e) => setElement({ d: e.target.value })}
+                    />
+                  </PropertyRow>
+                </>
+              )}
               <PaintEditor
                 layerId={layer.id}
                 onEditShader={() => editLayerShader('fill')}
@@ -2326,24 +2346,26 @@ export function InspectorPanel() {
                 }
                 onChange={(fill) => updateLayerPaint(layer.id, roundedFrame, fill)}
               />
-              <PropertyRow
-                help={
-                  'Rule for filling overlapping path contours. Even-odd commonly creates holes; Nonzero uses contour direction to decide which regions are filled.'
-                }
-                className="inspector-row"
-              >
-                <span>Fill rule</span>
-                <select
-                  aria-label="Path fill rule"
-                  value={layer.element.fillRule}
-                  onChange={(e) =>
-                    setElement({ fillRule: e.target.value as 'nonzero' | 'evenodd' })
+              {!parametricShape && (
+                <PropertyRow
+                  help={
+                    'Rule for filling overlapping path contours. Even-odd commonly creates holes; Nonzero uses contour direction to decide which regions are filled.'
                   }
+                  className="inspector-row"
                 >
-                  <option value="nonzero">Nonzero winding</option>
-                  <option value="evenodd">Even-odd holes</option>
-                </select>
-              </PropertyRow>
+                  <span>Fill rule</span>
+                  <select
+                    aria-label="Path fill rule"
+                    value={layer.element.fillRule}
+                    onChange={(e) =>
+                      setElement({ fillRule: e.target.value as 'nonzero' | 'evenodd' })
+                    }
+                  >
+                    <option value="nonzero">Nonzero winding</option>
+                    <option value="evenodd">Even-odd holes</option>
+                  </select>
+                </PropertyRow>
+              )}
               <PropertyRow
                 help={
                   'Color of the vector path outline. Stroke Width determines whether and how strongly it is drawn.'
@@ -2356,6 +2378,7 @@ export function InspectorPanel() {
                 <ColorInput
                   label="Stroke color"
                   value={layer.element.strokeColor}
+                  disabled={layer.isLocked}
                   onChange={(color) => setElement({ strokeColor: color })}
                   onTokenSelect={(id) => bindDesignToken(layer.id, id, 'strokeColor')}
                 />
@@ -2372,83 +2395,88 @@ export function InspectorPanel() {
                 <input
                   type="number"
                   value={layer.element.strokeWidth}
+                  disabled={layer.isLocked}
                   onChange={(e) => setElement({ strokeWidth: Number(e.target.value) })}
                 />
               </PropertyRow>
-              <PropertyRow
-                help={
-                  "Width of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed width."
-                }
-                className="inspector-row"
-              >
-                <span>ViewBox Width</span>
-                <input
-                  type="number"
-                  value={layer.element.viewBoxWidth}
-                  onChange={(e) => setElement({ viewBoxWidth: Number(e.target.value) })}
-                />
-              </PropertyRow>
-              <PropertyRow
-                help={
-                  "Height of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed height."
-                }
-                className="inspector-row"
-              >
-                <span>ViewBox Height</span>
-                <input
-                  type="number"
-                  value={layer.element.viewBoxHeight}
-                  onChange={(e) => setElement({ viewBoxHeight: Number(e.target.value) })}
-                />
-              </PropertyRow>
-              <PropertyRow
-                help="Preserve fixed edge bands while stretching the path center, useful for bars with angled ends or fixed corners."
-                className="inspector-row inspector-checkbox-row"
-              >
-                <span>Preserve design</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(layer.element.stretchInsets)}
-                  onChange={(event) =>
-                    setElement({
-                      stretchInsets: event.target.checked
-                        ? { left: 20, right: 20, top: 0, bottom: 0 }
-                        : undefined,
-                    })
-                  }
-                />
-              </PropertyRow>
-              {pathStretchInsets
-                ? (
-                    [
-                      ['left', 'Fixed left'],
-                      ['right', 'Fixed right'],
-                      ['top', 'Fixed top'],
-                      ['bottom', 'Fixed bottom'],
-                    ] as const
-                  ).map(([property, label]) => (
-                    <PropertyRow
-                      help={`${label} source region and destination size in pixels.`}
-                      className="inspector-row"
-                      key={property}
-                    >
-                      <span>{label}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={pathStretchInsets[property]}
-                        onChange={(event) =>
-                          setElement({
-                            stretchInsets: {
-                              ...pathStretchInsets,
-                              [property]: Math.max(0, Number(event.target.value)),
-                            },
-                          })
-                        }
-                      />
-                    </PropertyRow>
-                  ))
-                : null}
+              {!parametricShape && (
+                <>
+                  <PropertyRow
+                    help={
+                      "Width of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed width."
+                    }
+                    className="inspector-row"
+                  >
+                    <span>ViewBox Width</span>
+                    <input
+                      type="number"
+                      value={layer.element.viewBoxWidth}
+                      onChange={(e) => setElement({ viewBoxWidth: Number(e.target.value) })}
+                    />
+                  </PropertyRow>
+                  <PropertyRow
+                    help={
+                      "Height of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed height."
+                    }
+                    className="inspector-row"
+                  >
+                    <span>ViewBox Height</span>
+                    <input
+                      type="number"
+                      value={layer.element.viewBoxHeight}
+                      onChange={(e) => setElement({ viewBoxHeight: Number(e.target.value) })}
+                    />
+                  </PropertyRow>
+                  <PropertyRow
+                    help="Preserve fixed edge bands while stretching the path center, useful for bars with angled ends or fixed corners."
+                    className="inspector-row inspector-checkbox-row"
+                  >
+                    <span>Preserve design</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(layer.element.stretchInsets)}
+                      onChange={(event) =>
+                        setElement({
+                          stretchInsets: event.target.checked
+                            ? { left: 20, right: 20, top: 0, bottom: 0 }
+                            : undefined,
+                        })
+                      }
+                    />
+                  </PropertyRow>
+                  {pathStretchInsets
+                    ? (
+                        [
+                          ['left', 'Fixed left'],
+                          ['right', 'Fixed right'],
+                          ['top', 'Fixed top'],
+                          ['bottom', 'Fixed bottom'],
+                        ] as const
+                      ).map(([property, label]) => (
+                        <PropertyRow
+                          help={`${label} source region and destination size in pixels.`}
+                          className="inspector-row"
+                          key={property}
+                        >
+                          <span>{label}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={pathStretchInsets[property]}
+                            onChange={(event) =>
+                              setElement({
+                                stretchInsets: {
+                                  ...pathStretchInsets,
+                                  [property]: Math.max(0, Number(event.target.value)),
+                                },
+                              })
+                            }
+                          />
+                        </PropertyRow>
+                      ))
+                    : null}
+                </>
+              )}
             </>
           )}
           {layer.element.type === 'pattern' && (
