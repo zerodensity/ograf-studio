@@ -117,6 +117,8 @@ import {
   createLayerPropertyKeyframe,
   createLayerLoopClip,
   createLayerOfKind,
+  PARAMETRIC_PATH_GEOMETRY_KEYS,
+  setParametricShape,
   createMediaCue,
   createLayerVisualRule,
   applyLayerMotion,
@@ -3461,6 +3463,17 @@ export const useProjectStore = create<ProjectStore>()(
         designerEdit(layerId, Object.keys(patch), (state, composition, layers) => {
           const layer = layers[0]!;
           if (layer && !layer.isLocked) {
+            const shape = layer.element.type === 'path' ? layer.element.parametricShape : undefined;
+            if (
+              Object.hasOwn(patch, 'parametricShape') &&
+              (!shape || patch.parametricShape?.kind !== shape.kind)
+            )
+              throw new Error('Edit the parameters of the selected shape.');
+            if (
+              shape &&
+              PARAMETRIC_PATH_GEOMETRY_KEYS.some((property) => Object.hasOwn(patch, property))
+            )
+              throw new Error('Convert the shape to a path to edit its path geometry.');
             if (layer.textPath && layer.element.type === 'text') {
               const candidate = { ...layer.element, ...patch } as typeof layer.element;
               candidate.textAnimation = normalizeTextAnimation(candidate.textAnimation);
@@ -3498,6 +3511,8 @@ export const useProjectStore = create<ProjectStore>()(
               layer.element.runs = [];
             }
             Object.assign(layer.element, patch);
+            if (layer.element.type === 'path' && patch.parametricShape)
+              setParametricShape(layer.element, patch.parametricShape);
             if (
               layer.element.type === 'text' &&
               Object.hasOwn(patch, 'clock') &&

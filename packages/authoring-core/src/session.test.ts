@@ -440,6 +440,68 @@ describe('AuthoringSession', () => {
     ).toThrow(/geometry changed/);
     expect(session.undo(3).project).toEqual(converted.project);
   });
+  it('updates parametric paths atomically and detaches them on a raw geometry edit', () => {
+    const session = new AuthoringSession(createProject(), 'parametric-path-edit');
+    const added = session.apply({
+      expectedRevision: 0,
+      operations: [
+        {
+          type: 'add_layer',
+          kind: 'donut',
+          id: 'ring',
+          element: { type: 'path', fill: '#ff8800' },
+        },
+      ],
+    });
+    const path = added.project.compositions[0]!.layers[0]!.element;
+    if (path.type !== 'path') throw new Error('Expected a donut path');
+    expect(path).toMatchObject({
+      fill: '#ff8800',
+      fillRule: 'evenodd',
+      parametricShape: { kind: 'donut', holeRatio: 0.5 },
+    });
+
+    expect(() =>
+      session.apply({
+        expectedRevision: 1,
+        operations: [
+          {
+            type: 'update_element',
+            layerId: 'ring',
+            patch: { parametricShape: { kind: 'donut', holeRatio: 2 } },
+          },
+        ],
+      }),
+    ).toThrow(/hole/i);
+
+    const edited = session.apply({
+      expectedRevision: 1,
+      operations: [
+        {
+          type: 'update_element',
+          layerId: 'ring',
+          patch: { parametricShape: { kind: 'donut', holeRatio: 0.7 }, strokeWidth: 2 },
+        },
+      ],
+    });
+    const resized = edited.project.compositions[0]!.layers[0]!.element;
+    if (resized.type !== 'path') throw new Error('Expected an edited donut path');
+    expect(resized).toMatchObject({
+      fill: '#ff8800',
+      strokeWidth: 2,
+      parametricShape: { kind: 'donut', holeRatio: 0.7 },
+    });
+    expect(resized.d).not.toBe(path.d);
+
+    const d = 'M0 0 L100 0 L0 100 Z';
+    const freeform = session.apply({
+      expectedRevision: 2,
+      operations: [{ type: 'update_element', layerId: 'ring', patch: { d } }],
+    }).project.compositions[0]!.layers[0]!.element;
+    expect(freeform).toMatchObject({ d, fill: '#ff8800' });
+    expect(freeform).not.toHaveProperty('parametricShape');
+    expect(session.undo(3).project).toEqual(edited.project);
+  });
   it('restores pre-pack styles on removal and reinstates the pack with undo', () => {
     const session = new AuthoringSession(createProject(), 'remove-pack');
     const applied = session.apply({

@@ -791,7 +791,13 @@ function inspectComposition(composition: Composition) {
               ...(layer.element.type === 'path'
                 ? (() => {
                     try {
-                      return { d: layer.element.d, contours: parseEditablePath(layer.element.d) };
+                      return {
+                        d: layer.element.d,
+                        contours: parseEditablePath(layer.element.d),
+                        ...(layer.element.parametricShape
+                          ? { parametricShape: layer.element.parametricShape }
+                          : {}),
+                      };
                     } catch (e) {
                       return { error: (e as Error).message };
                     }
@@ -2750,6 +2756,14 @@ export function createOGrafToolRecords(
             strokeWidth: { type: 'number', default: 0 },
           },
           path: {
+            parametricShapes: {
+              add: 'Use add_layer with kind donut, star, or polygon. The saved element is a path.',
+              update:
+                'Use update_element.patch.parametricShape to set the complete geometry descriptor.',
+              donut: '{kind:"donut",holeRatio:0.01..0.99}',
+              star: '{kind:"star",points:3..64,innerRatio:0.01..0.99}',
+              polygon: '{kind:"polygon",sides:3..64}',
+            },
             editing: {
               operation: 'edit_path',
               editor:
@@ -2758,7 +2772,7 @@ export function createOGrafToolRecords(
                 'layerId or layerName; optional frame for conversion; edit contains action and action-specific fields.',
               actions: {
                 convert:
-                  'Rectangle/ellipse to path at frame (default 0); existing path unchanged. Preserves layer identity/tracks. Corner tokens and rounded child clipping must be unlinked first.',
+                  'Rectangle/ellipse to path at frame (default 0); a parametric path becomes an editable freeform path. Preserves layer identity/tracks. Corner tokens and rounded child clipping must be unlinked first.',
                 move: 'expectedD, contour, node, x, y; moves anchor and attached handles.',
                 handles:
                   'expectedD, contour, node, incoming/outgoing: {x,y} or null; omitted handles unchanged.',

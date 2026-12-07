@@ -21,6 +21,7 @@ import { computeKeyframeFrames } from './keyframeTiming';
 import { layerMotionWindows } from './layerMotion';
 import { retimeChartMarkAnimations } from './chartMarkAnimation';
 import { remapClockTimerActionId, remapClockTimerLayerActions } from './clockTimer';
+import { PARAMETRIC_PATH_GEOMETRY_KEYS, setParametricShape } from './parametricShapes';
 
 /** Scene documents contain JSON values; cloning recursively also accepts Immer draft proxies. */
 export function cloneComponentValue<T>(value: T): T {
@@ -60,6 +61,11 @@ const escape = (part: string) => part.replaceAll('~', '~0').replaceAll('/', '~1'
 const unescape = (part: string) => part.replaceAll('~1', '/').replaceAll('~0', '~');
 const pointer = (path: string, key: string) => `${path}/${escape(key)}`;
 const dangerous = new Set(['__proto__', 'prototype', 'constructor']);
+const PARAMETRIC_SHAPE_PATH = '/element/parametricShape';
+const isDerivedPathOverride = (path: string) =>
+  PARAMETRIC_PATH_GEOMETRY_KEYS.some(
+    (key) => path === `/element/${key}` || path.startsWith(`/element/${key}/`),
+  );
 export interface ComponentInstanceIdentity {
   instanceId: string;
   groupId: string;
@@ -152,10 +158,25 @@ function differences(
     record(current) &&
     record(baseline) &&
     ![...Object.keys(current), ...Object.keys(baseline)].some((key) => dangerous.has(key))
-  )
-    return [...new Set([...Object.keys(current), ...Object.keys(baseline)])].flatMap((key) =>
-      differences(current[key], baseline[key], pointer(path, key), staticTransformProperties),
-    );
+  ) {
+    const pathElement = path === '/element' && current.type === 'path' && baseline.type === 'path';
+    const usesParameters = pathElement && current.parametricShape !== undefined;
+    const converted = pathElement && !usesParameters && baseline.parametricShape !== undefined;
+    const keys = new Set([
+      ...Object.keys(current),
+      ...Object.keys(baseline),
+      ...(converted ? PARAMETRIC_PATH_GEOMETRY_KEYS : []),
+    ]);
+    return [...keys].flatMap((key) => {
+      const property = pointer(path, key);
+      if (pathElement && PARAMETRIC_PATH_GEOMETRY_KEYS.includes(key)) {
+        if (usesParameters) return [];
+        // A conversion freezes the whole outline, even when it still looks the same as the source.
+        if (converted) return [property];
+      }
+      return differences(current[key], baseline[key], property, staticTransformProperties);
+    });
+  }
   return [path];
 }
 
@@ -230,6 +251,33 @@ function mergeOverrides<T>(inherited: T, current: T, paths: readonly string[]): 
     applyOverride(next, current, path.split('/').slice(1).map(unescape));
   }
   return next;
+}
+
+function mergeLayerOverrides(inherited: Layer, current: Layer, paths: string[]) {
+  const sourceShape =
+    inherited.element.type === 'path' ? inherited.element.parametricShape : undefined;
+  const localShape = current.element.type === 'path' ? current.element.parametricShape : undefined;
+  if (
+    localShape &&
+    inherited.element.type === 'path' &&
+    sourceShape?.kind !== localShape.kind &&
+    paths.some((path) => path.startsWith(`${PARAMETRIC_SHAPE_PATH}/`))
+  ) {
+    // Child settings for a different shape kind cannot merge into the new descriptor.
+    paths = paths.filter((path) => !path.startsWith(`${PARAMETRIC_SHAPE_PATH}/`));
+    paths = [...new Set([...paths, PARAMETRIC_SHAPE_PATH])];
+  }
+  const layer = mergeOverrides(inherited, current, paths);
+  if (layer.element.type === 'path' && layer.element.parametricShape) {
+    if (
+      !equal(layer.element.parametricShape, sourceShape) ||
+      paths.includes('/element') ||
+      paths.some(isDerivedPathOverride)
+    )
+      setParametricShape(layer.element, layer.element.parametricShape);
+    paths = paths.filter((path) => !isDerivedPathOverride(path));
+  }
+  return { layer, paths };
 }
 
 function mapSchema(
@@ -1369,9 +1417,9 @@ export function reconcileComponentInstances(
           ...(link?.baseline ? differences(local, link.baseline) : []),
         ]),
       ];
-      const resolved = existing
-        ? mergeOverrides(inherited, { ...local, componentLink: null }, paths)
-        : inherited;
+      const { layer: resolved, paths: resolvedPaths } = existing
+        ? mergeLayerOverrides(inherited, { ...local, componentLink: null }, paths)
+        : { layer: inherited, paths };
       if (existing) {
         resolved.id = existing.id;
         resolved.groupId = existing.groupId;
@@ -1384,7 +1432,7 @@ export function reconcileComponentInstances(
         instanceId,
         sourceLayerId: source.id,
         baseline: snapshot(inherited),
-        overridePaths: paths,
+        overridePaths: resolvedPaths,
         fieldIds: cloneComponentValue(fieldIds),
         keyIds,
         fieldBaselines: cloneComponentValue(fieldBaselines),
@@ -1497,7 +1545,7 @@ export function resetComponentInstanceOverrides(
       ...new Set([...(link.overridePaths ?? []), ...differences(snapshot(layer), link.baseline)]),
     ];
     const keep = all.filter((path) => !matches(path));
-    const restored = mergeOverrides(
+    const { layer: restored, paths: restoredPaths } = mergeLayerOverrides(
       { ...cloneComponentValue(baseline), componentLink: null },
       layer,
       keep,
@@ -1505,7 +1553,7 @@ export function resetComponentInstanceOverrides(
     if (layer.exportKey === undefined) delete restored.exportKey;
     else restored.exportKey = layer.exportKey;
     if (paths) restoreDeletedPoseTracks(restored, baseline, all.filter(matches));
-    restored.componentLink = { ...cloneComponentValue(link), overridePaths: keep };
+    restored.componentLink = { ...cloneComponentValue(link), overridePaths: restoredPaths };
     assignJson(layer, restored);
     if (!paths) {
       const consumed = new Set([
