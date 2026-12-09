@@ -102,8 +102,10 @@ function Picture({
 }) {
   const [imageFailed, setImageFailed] = useState(false);
   const [videoFailed, setVideoFailed] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   useEffect(() => setImageFailed(false), [image]);
   useEffect(() => setVideoFailed(false), [video]);
+  useEffect(() => setVideoPlaying(false), [video, playing]);
   return (
     <span className="project-explorer-picture">
       {image && !imageFailed ? (
@@ -114,11 +116,13 @@ function Picture({
       {playing && video && !videoFailed && (
         <video
           src={video}
+          className={videoPlaying ? 'is-playing' : undefined}
           autoPlay
           muted
           loop
           playsInline
           disablePictureInPicture
+          onPlaying={() => setVideoPlaying(true)}
           onError={() => setVideoFailed(true)}
         />
       )}
