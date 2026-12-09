@@ -16,6 +16,7 @@ import { arrangeSelectedLayers, type LayerArrangeAction } from '../state/layerZO
 import './AddElementToolbar.css';
 import { usePatternDialogStore } from '../state/patternDialogStore';
 import { runDiscreteHistoryStep } from '../state/historyStore';
+import { ShapeToolButton } from './ShapeToolButton';
 import { useCanvasBackdropStore, type CanvasBackdropMode } from '../state/canvasBackdropStore';
 import { onAirFrame } from '../state/onAirFrame';
 import { canvasInsertion } from './canvasInsertion';
@@ -44,11 +45,16 @@ const KINDS: { kind: NewLayerKind; label: string }[] = [
   { kind: 'image-sequence', label: 'Image Sequence' },
 ];
 
-const SHAPES: { kind: ParametricShapeKind; label: string }[] = [
-  { kind: 'donut', label: 'Donut' },
-  { kind: 'star', label: 'Star' },
-  { kind: 'polygon', label: 'Polygon' },
-];
+const SHAPE_ALTERNATIVES: Record<
+  'rectangle' | 'ellipse',
+  Array<{ kind: ParametricShapeKind; label: string }>
+> = {
+  rectangle: [
+    { kind: 'polygon', label: 'Polygon' },
+    { kind: 'star', label: 'Star' },
+  ],
+  ellipse: [{ kind: 'donut', label: 'Donut' }],
+};
 
 function ElementIcon({ kind }: { kind: NewLayerKind }) {
   return (
@@ -347,58 +353,54 @@ export function AddElementToolbar() {
         <option value="countdown">Countdown</option>
       </select>
       <div className="element-tools" role="group" aria-label="Add element">
-        <select
-          className="recipe-select"
-          aria-label="Add shape"
-          defaultValue=""
-          onChange={(event) => {
-            const shape = SHAPES.find(({ kind }) => kind === event.currentTarget.value);
-            event.currentTarget.value = '';
-            if (shape) addPlacedLayer(shape.kind, shape.label);
-          }}
-        >
-          <option value="" disabled>
-            + Shapes…
-          </option>
-          {SHAPES.map(({ kind, label }) => (
-            <option key={kind} value={kind}>
-              {label}
-            </option>
-          ))}
-        </select>
-        {KINDS.map(({ kind, label }) => (
-          <button
-            key={kind}
-            type="button"
-            className="element-tool-button"
-            data-editor-shortcuts="allow"
-            aria-label={`Add ${label}`}
-            title={`Add ${label}`}
-            data-tooltip={label}
-            onClick={() => {
-              if (kind === 'image') {
-                const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
-                const placement = canvasInsertion(
-                  root,
-                  composition,
-                  kind,
-                  selectedLayerIds,
-                  currentFrame,
-                );
-                const size = defaultTransformFor(kind);
-                setImagePlacement({
-                  position: { x: placement.x + size.width / 2, y: placement.y + size.height / 2 },
-                  groupId: placement.groupId,
-                  parentId: placement.parentId,
-                });
-                setImagePickerOpen(true);
-              } else if (kind === 'pattern') usePatternDialogStore.getState().open();
-              else addPlacedLayer(kind, label);
-            }}
-          >
-            <ElementIcon kind={kind} />
-          </button>
-        ))}
+        {KINDS.map(({ kind, label }) =>
+          kind === 'rectangle' || kind === 'ellipse' ? (
+            <ShapeToolButton
+              key={kind}
+              label={label}
+              addDefault={() => addPlacedLayer(kind, label)}
+              items={[{ kind, label }, ...SHAPE_ALTERNATIVES[kind]].map((shape) => ({
+                id: shape.kind,
+                label: shape.label,
+                onSelect: () => addPlacedLayer(shape.kind, shape.label),
+              }))}
+            >
+              <ElementIcon kind={kind} />
+            </ShapeToolButton>
+          ) : (
+            <button
+              key={kind}
+              type="button"
+              className="element-tool-button"
+              data-editor-shortcuts="allow"
+              aria-label={`Add ${label}`}
+              title={`Add ${label}`}
+              data-tooltip={label}
+              onClick={() => {
+                if (kind === 'image') {
+                  const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
+                  const placement = canvasInsertion(
+                    root,
+                    composition,
+                    kind,
+                    selectedLayerIds,
+                    currentFrame,
+                  );
+                  const size = defaultTransformFor(kind);
+                  setImagePlacement({
+                    position: { x: placement.x + size.width / 2, y: placement.y + size.height / 2 },
+                    groupId: placement.groupId,
+                    parentId: placement.parentId,
+                  });
+                  setImagePickerOpen(true);
+                } else if (kind === 'pattern') usePatternDialogStore.getState().open();
+                else addPlacedLayer(kind, label);
+              }}
+            >
+              <ElementIcon kind={kind} />
+            </button>
+          ),
+        )}
         <button
           type="button"
           className="element-tool-button"

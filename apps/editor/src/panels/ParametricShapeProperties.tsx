@@ -5,7 +5,11 @@ import {
   MIN_PARAMETRIC_SHAPE_RATIO,
   type ParametricShape,
 } from '@ograf-editor/scene-model';
+import { useEffect, useLayoutEffect, useRef } from 'react';
 import { PropertyRow } from '../components/PropertyRow';
+import { beginFocusedHistoryEdit } from '../state/historyStore';
+
+type ShapeParameter = 'holeRatio' | 'points' | 'innerRatio' | 'sides';
 
 interface ShapeNumberProps {
   label: string;
@@ -20,11 +24,31 @@ function ShapeNumber({ label, help, value, locked, percentage, onChange }: Shape
   const displayed = percentage ? Number((value * 100).toFixed(4)) : value;
   const min = percentage ? MIN_PARAMETRIC_SHAPE_RATIO * 100 : MIN_PARAMETRIC_SHAPE_COUNT;
   const max = percentage ? MAX_PARAMETRIC_SHAPE_RATIO * 100 : MAX_PARAMETRIC_SHAPE_COUNT;
+  const inputRef = useRef<HTMLInputElement>(null);
+  const editRef = useRef<{
+    history: ReturnType<typeof beginFocusedHistoryEdit>;
+    initialValue: number;
+    lastValue: number;
+  } | null>(null);
+  const cancelOnBlur = useRef(false);
+
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (locked) {
+      editRef.current?.history.commit();
+      editRef.current = null;
+    }
+    if (input && (locked || input.ownerDocument.activeElement !== input))
+      input.value = String(displayed);
+  }, [displayed, locked]);
+
+  useEffect(() => () => editRef.current?.history.commit(), []);
+
   return (
     <PropertyRow help={help} className="inspector-row">
       <span>{label}</span>
       <input
-        key={displayed}
+        ref={inputRef}
         aria-label={label}
         type="number"
         min={min}
@@ -32,20 +56,45 @@ function ShapeNumber({ label, help, value, locked, percentage, onChange }: Shape
         step={percentage ? 'any' : 1}
         defaultValue={displayed}
         disabled={locked}
-        onBlur={(event) => {
+        onChange={(event) => {
           const input = event.currentTarget;
           const number = input.valueAsNumber;
-          if (!input.validity.valid || !Number.isFinite(number)) {
+          if (locked || !input.validity.valid || !Number.isFinite(number)) return;
+          const existing = editRef.current;
+          const current = existing?.history.isActive() ? existing : null;
+          if (number === (current?.lastValue ?? displayed)) return;
+          // Numeric scrubbing can emit input before focus. Give it the same edit boundary as typing.
+          if (input.ownerDocument.activeElement !== input) input.focus();
+          const edit = current ?? {
+            history: beginFocusedHistoryEdit('Edit shape geometry'),
+            initialValue: displayed,
+            lastValue: displayed,
+          };
+          editRef.current = edit;
+          if (edit.history.apply(() => onChange(percentage ? number / 100 : number)))
+            edit.lastValue = number;
+        }}
+        onBlur={(event) => {
+          const input = event.currentTarget;
+          const edit = editRef.current;
+          const cancel = cancelOnBlur.current;
+          editRef.current = null;
+          cancelOnBlur.current = false;
+          if (!edit?.history.isActive()) {
             input.value = String(displayed);
-          } else if (number !== displayed && !onChange(percentage ? number / 100 : number)) {
-            input.value = String(displayed);
+          } else if (cancel || edit.lastValue === edit.initialValue) {
+            edit.history.cancel();
+            input.value = String(edit.initialValue);
+          } else {
+            edit.history.commit();
+            input.value = String(edit.lastValue);
           }
         }}
         onKeyDown={(event) => {
           if (event.key !== 'Enter' && event.key !== 'Escape') return;
           event.preventDefault();
           event.stopPropagation();
-          if (event.key === 'Escape') event.currentTarget.value = String(displayed);
+          cancelOnBlur.current = event.key === 'Escape';
           event.currentTarget.blur();
         }}
       />
@@ -60,7 +109,7 @@ export function ParametricShapeProperties({
 }: {
   shape: ParametricShape;
   locked: boolean;
-  onChange: (next: ParametricShape) => boolean;
+  onChange: (parameter: ShapeParameter, value: number) => boolean;
 }) {
   switch (shape.kind) {
     case 'donut':
@@ -71,7 +120,7 @@ export function ParametricShapeProperties({
           value={shape.holeRatio}
           locked={locked}
           percentage
-          onChange={(holeRatio) => onChange({ ...shape, holeRatio })}
+          onChange={(holeRatio) => onChange('holeRatio', holeRatio)}
         />
       );
     case 'star':
@@ -82,7 +131,7 @@ export function ParametricShapeProperties({
             help="Number of outer points."
             value={shape.points}
             locked={locked}
-            onChange={(points) => onChange({ ...shape, points })}
+            onChange={(points) => onChange('points', points)}
           />
           <ShapeNumber
             label="Inner radius (%)"
@@ -90,7 +139,7 @@ export function ParametricShapeProperties({
             value={shape.innerRatio}
             locked={locked}
             percentage
-            onChange={(innerRatio) => onChange({ ...shape, innerRatio })}
+            onChange={(innerRatio) => onChange('innerRatio', innerRatio)}
           />
         </>
       );
@@ -101,7 +150,7 @@ export function ParametricShapeProperties({
           help="Number of sides of the regular polygon."
           value={shape.sides}
           locked={locked}
-          onChange={(sides) => onChange({ ...shape, sides })}
+          onChange={(sides) => onChange('sides', sides)}
         />
       );
   }
