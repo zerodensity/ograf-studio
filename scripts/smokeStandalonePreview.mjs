@@ -49,6 +49,73 @@ async function readEndpoint(url) {
   return result?.ok ? result.json() : null;
 }
 
+async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
+  assert.equal(new URL(dockUrl).pathname, '/dock/');
+  assert.equal(new URL(operatorUrl).pathname, '/control/');
+  const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' });
+  try {
+    const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
+    const send = (method, params) => chrome.send(method, params, sessionId);
+    const evaluate = async (fn, ...args) => {
+      const response = await send('Runtime.evaluate', {
+        expression: `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(',')})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (response.exceptionDetails)
+        throw new Error(
+          response.exceptionDetails.exception?.description ?? response.exceptionDetails.text,
+        );
+      return response.result.value;
+    };
+    await send('Page.enable');
+    await send('Page.navigate', { url: dockUrl });
+    await waitFor('the fixed Dock pairing form', () =>
+      evaluate(
+        () => location.pathname === '/dock/' && !!document.querySelector('form #code'),
+      ).catch(() => false),
+    );
+    assert.equal(
+      await evaluate(async () => (await fetch('./state')).status),
+      401,
+      'The new browser was already authorized before pairing',
+    );
+    await evaluate((value) => {
+      const input = document.querySelector('#code');
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.form.requestSubmit();
+    }, code);
+    const authorized = (entry) =>
+      waitFor(`the paired ${new URL(entry).pathname} view`, () =>
+        evaluate(async (expected) => {
+          if (location.href !== expected || !document.querySelector('#layout')) return false;
+          const response = await fetch('./state');
+          return response.ok && (await response.json()).canControl === true;
+        }, entry).catch(() => false),
+      );
+    await authorized(dockUrl);
+    const beforeReload = (await send('Page.getFrameTree')).frameTree.frame.loaderId;
+    await send('Page.reload');
+    await waitFor('the Dock document to reload', async () => {
+      const frame = (await send('Page.getFrameTree')).frameTree.frame;
+      return frame.url === dockUrl && frame.loaderId !== beforeReload;
+    });
+    await authorized(dockUrl);
+    await send('Page.navigate', { url: operatorUrl });
+    await authorized(operatorUrl);
+    for (const entry of [dockUrl, operatorUrl]) {
+      const parsed = new URL(entry);
+      assert.equal(parsed.search, '', 'A fixed browser link exposed a query capability');
+      assert.equal(parsed.hash, '', 'A fixed browser link exposed a fragment capability');
+      assert(!entry.includes(code), 'A fixed browser link exposed the pairing code');
+    }
+    console.log('Fixed Dock paired, survived refresh, and authorized the fixed Control view.');
+  } finally {
+    await chrome.send('Target.closeTarget', { targetId });
+  }
+}
+
 async function checkPreview(chrome, origin) {
   const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' });
   const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
@@ -335,6 +402,32 @@ async function checkPreview(chrome, origin) {
     return toggle && !toggle.checked && !toggle.disabled;
   });
   console.log('Playback mode, Shared Live controls, and independent external transport verified.');
+  const playoutLinks = 'section[aria-label="Shared LAN playout"]';
+  await waitFor('the Studio pairing button', () =>
+    evaluate((selector) => {
+      const section = document.querySelector(selector);
+      const button = Array.from(section?.querySelectorAll('button') ?? []).find(
+        (item) => item.textContent.trim() === 'Create pairing code',
+      );
+      if (!button || button.disabled) return false;
+      const details = section.closest('details');
+      if (details && !details.open) details.querySelector('summary')?.click();
+      button.click();
+      return true;
+    }, playoutLinks),
+  );
+  const pairing = await waitFor('the pairing code and fixed links in Studio', () =>
+    evaluate((selector) => {
+      const section = document.querySelector(selector);
+      const code = section?.querySelector('[aria-label="Browser pairing code"]')?.textContent;
+      if (!code) return null;
+      const links = Array.from(section.querySelectorAll('a'));
+      const dockUrl = links.find((link) => link.textContent.trim() === 'Dock link')?.href;
+      const operatorUrl = links.find((link) => link.textContent.trim() === 'Operator link')?.href;
+      return dockUrl && operatorUrl ? { code, dockUrl, operatorUrl } : null;
+    }, playoutLinks),
+  );
+  await checkBrowserPairing(chrome, pairing);
 }
 
 const executable = process.argv[2];

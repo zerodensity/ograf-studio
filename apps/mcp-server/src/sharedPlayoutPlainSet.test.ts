@@ -30,6 +30,7 @@ function graphic(id: string) {
 const inventory = (ids = ['a', 'b']) => ({
   plainSet: { activeTemplateId: ids[0]!, templates: ids.map(graphic) },
 });
+const legacyOperatorKey = 'legacy-test-key'.padEnd(32, 'x');
 type State = {
   publicationId: string;
   manifestUrl: string;
@@ -56,7 +57,7 @@ async function listen(server: Server) {
 }
 async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2]) {
   const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
-  const host = createSharedPlayoutHost('127.0.0.1', assets, limits);
+  const host = createSharedPlayoutHost('127.0.0.1', assets, limits, legacyOperatorKey);
   hosts.push(host);
   const lan = await listen(host.httpServer);
   const app = express();
@@ -68,7 +69,10 @@ async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2]) {
     lan,
     editor,
     api,
-    operator: host.operatorEntryUrl().href,
+    // Retain the legacy capability coverage while adding fixed paired-browser cases below.
+    operator: `${lan}control/${legacyOperatorKey}/`,
+    fixedOperator: host.operatorEntryUrl().href,
+    dock: host.entryLinks().dockUrl,
     viewer: host.viewerEntryUrl().href,
     output: host.outputEntryUrl().href,
   };
@@ -79,7 +83,30 @@ const post = (url: string, body: unknown, origin?: string) =>
     headers: { 'Content-Type': 'application/json', ...(origin ? { Origin: origin } : {}) },
     body: JSON.stringify(body),
   });
-const state = async (url: string) => (await (await fetch(`${url}state`)).json()) as State;
+const state = async (url: string, cookie?: string) =>
+  (await (
+    await fetch(`${url}state`, cookie ? { headers: { Cookie: cookie } } : {})
+  ).json()) as State;
+async function pairedBrowser(api: string, entry: string) {
+  const issued = await post(`${api}pairing-code`, {}, new URL(api).origin);
+  expect(issued.status).toBe(200);
+  const { code } = (await issued.json()) as { code: string };
+  const redeemed = await post(`${entry}pair`, { code }, new URL(entry).origin);
+  expect(redeemed.status).toBe(204);
+  const cookie = redeemed.headers.get('set-cookie')?.split(';')[0];
+  expect(cookie).toBeTruthy();
+  return cookie!;
+}
+const pairedPost = (url: string, body: unknown, cookie: string, origin = new URL(url).origin) =>
+  fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+      ...(origin ? { Origin: origin } : {}),
+    },
+    body: JSON.stringify(body),
+  });
 async function publish(api: string, body = inventory()) {
   const response = await post(`${api}publish`, body);
   expect(response.status).toBe(201);
@@ -115,6 +142,88 @@ afterEach(async () => {
 });
 
 describe('shared plain-template inventory', () => {
+  it('protects native candidate modules, resources and images under both fixed paired roots', async () => {
+    const { api, fixedOperator, dock, viewer, output } = await setup();
+    await publish(api);
+    const cookie = await pairedBrowser(api, fixedOperator);
+    for (const entry of [fixedOperator, dock]) {
+      expect((await fetch(entry + 'state')).status).toBe(401);
+      const pairedState = await state(entry, cookie);
+      expect(pairedState.dockTemplates?.templates).toHaveLength(2);
+      const candidate = pairedState.dockTemplates!.templates[1]!;
+      expect(candidate.manifestUrl).toContain(`${new URL(entry).pathname}catalog/`);
+      expect(candidate.manifestUrl).not.toContain(legacyOperatorKey);
+      for (const url of [
+        candidate.manifestUrl,
+        new URL('main.js', candidate.manifestUrl).href,
+        candidate.thumbnailUrl!,
+      ]) {
+        expect((await fetch(url)).status).toBe(401);
+        expect((await fetch(url, { headers: { Cookie: cookie } })).status).toBe(200);
+      }
+    }
+    for (const entry of [viewer, output]) {
+      const publicState = await state(entry, cookie);
+      expect(publicState).not.toHaveProperty('dockTemplates');
+      expect(JSON.stringify(publicState)).not.toContain('/catalog/');
+    }
+  });
+
+  it('takes a native candidate only for a paired same-origin browser at the current revision', async () => {
+    const { api, fixedOperator, dock } = await setup();
+    await publish(api);
+    const cookie = await pairedBrowser(api, dock);
+    const before = await state(fixedOperator, cookie);
+    const payload = {
+      publicationId: before.publicationId,
+      expectedRevision: before.revision,
+      templateId: 'b',
+      data: { headline: 'Paired candidate edit' },
+    };
+    expect((await post(`${dock}take-template`, payload, new URL(dock).origin)).status).toBe(401);
+    expect((await pairedPost(`${dock}take-template`, payload, cookie, '')).status).toBe(403);
+    expect(
+      (await pairedPost(`${dock}take-template`, payload, cookie, 'http://elsewhere.invalid'))
+        .status,
+    ).toBe(403);
+    expect(await state(fixedOperator, cookie)).toEqual(before);
+    const response = await pairedPost(`${dock}take-template`, payload, cookie);
+    expect(response.status).toBe(200);
+    const receipt = (await response.json()) as { publicationId: string; revision: number };
+    expect(receipt.publicationId).toBe(before.publicationId);
+    expect(receipt.revision).toBeGreaterThan(before.revision);
+    const after = await state(fixedOperator, cookie);
+    expect(after.dockTemplates?.activeTemplateId).toBe('b');
+    expect(after.dockTemplates?.id).toBe(before.dockTemplates?.id);
+    expect(after.manifestRevision).toBeGreaterThan(before.manifestRevision!);
+    expect(
+      after.commands.some((entry) =>
+        JSON.stringify(entry.command).includes('Paired candidate edit'),
+      ),
+    ).toBe(true);
+    expect((await pairedPost(`${fixedOperator}take-template`, payload, cookie)).status).toBe(409);
+    const current = { ...payload, expectedRevision: after.revision };
+    expect(
+      (
+        await pairedPost(
+          `${fixedOperator}take-template`,
+          { ...current, templateId: 'missing' },
+          cookie,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await pairedPost(
+          `${fixedOperator}take-template`,
+          { ...current, data: { privateField: 'hidden' } },
+          cookie,
+        )
+      ).status,
+    ).toBe(400);
+    expect(await state(fixedOperator, cookie)).toEqual(after);
+  });
+
   it('exposes catalog candidates only to authenticated operators and loopback Studio, never public routes', async () => {
     const { api, lan, editor, operator, viewer, output } = await setup();
     await publish(api);

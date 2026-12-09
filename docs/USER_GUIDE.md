@@ -590,7 +590,7 @@ use your browser's Downloads list to locate the file. Keep Studio's tab in front
 
 ### Show the Live session in OBS
 
-The **Live** screen in **Preview & Export** lists an **Output link** beside the viewer and operator
+The **Export** section in **Preview & Export** lists an **Output link** beside the viewer and operator
 links. Choose **Copy output link**, add a **Browser** source in OBS, paste the link as its URL and
 set the source's width and height to the template's output size. The page shows the graphic alone
 on a transparent background, so the layers below it in OBS stay visible.
@@ -602,8 +602,19 @@ source that accepts a URL works the same way, such as one in a vision mixer.
 
 To control the session from inside OBS, choose **Copy dock link**, open **Docks → Custom Browser
 Docks…** in OBS, give the dock a name and paste the link as its URL. The dock and operator links
-stay the same after Studio restarts, so OBS reconnects by itself. Anyone on the network who has
-either link can control the session; treat them like a password.
+use the fixed paths **`/dock/`** and **`/control/`** on the shared playout address and stay the same
+after Studio restarts.
+
+On first use, choose **Create pairing code** beside Studio's playout links. Enter that eight-digit
+code in the browser or OBS dock that asks to pair. It expires after five minutes, works once, and
+creating another code replaces the previous one. Pair each browser profile separately: entering
+the code in Chrome does not pair OBS's own browser. The paired profile remembers authorization
+when reloaded, including the OBS dock. Clearing its browser data requires a new code. Pairing is
+available before opening a template. The page waits for Studio to publish one.
+
+Use the address and port in the copied link. Another Studio instance or browser profile needs its
+own pairing. Existing links containing a secret control key still work. Treat those older links
+like a password.
 
 The dock shows two small monitors, **Preview** and **Program**, with the controls and data fields
 open below them. Every command has a button in each of two sets:

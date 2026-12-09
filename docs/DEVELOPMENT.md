@@ -159,13 +159,28 @@ The **Dock link** is the operator page laid out as a panel for a custom browser 
 controls stay open below two monitors. **Program** is the shared session. **Preview** is a second
 copy of the graphic that the page loads for itself, off air; the **Preview** set of buttons runs
 its commands on that copy only and sends nothing to the server, so no other page sees them. The
-dock therefore runs two copies of the graphic. The operator and dock links contain a key that Studio
-creates once and keeps in `playout-operator-key` in the user's Studio settings folder
+dock therefore runs two copies of the graphic.
+
+The fixed operator and dock entry points are `/control/` and `/dock/` on the shared playout
+listener. First use pairs that browser profile using an eight-digit code created from Studio's
+existing playout-links section. `POST /api/shared-playout/pairing-code` is a same-origin Studio
+request without a body and returns `{code, expiresAt}` with the expiry in epoch milliseconds.
+Codes last five minutes, work once, and are replaced when Studio generates a new code. Pairing
+works before a publication exists. OBS and Chrome pair separately, and each remembers pairing
+on reload.
+
+Keep pairing scoped to the playout address and port. Browser cookies are not intrinsically
+port-scoped, so separate listeners must not reuse another listener's authorization. The editor/MCP
+port remains distinct from the playout port. Viewer and Output links provide read-only access.
+Operators still press Take to bring a graphic on air after pairing.
+
+Legacy secret-bearing control links remain supported. Studio creates their key once and keeps it
+in `playout-operator-key` in the user's Studio settings folder
 (`%LOCALAPPDATA%\OGrafStudio` on Windows, `~/Library/Application Support/OGrafStudio` on macOS,
 `$XDG_CONFIG_HOME/OGrafStudio` or `~/.config/OGrafStudio` on Linux), so both links stay the same
-after a restart on the same playout address and port. Delete that file and restart Studio to
-retire every operator and dock link given out so far. If the file cannot be read or written,
-Studio warns in the console and uses a key for that run only.
+after a restart on the same playout address and port. Deleting that file and restarting Studio
+revokes paired browsers as well as old secret-bearing links. If the file cannot be read or
+written, Studio warns in the console and uses a key for that run only.
 
 Use `--playout-host 127.0.0.1` for a viewer on this workstation, or specify another assigned IP
 and port with `--playout-host` and `--playout-port`. Use `--no-playout` to start Studio without
