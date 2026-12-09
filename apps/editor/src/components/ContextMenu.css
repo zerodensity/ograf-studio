@@ -23,6 +23,22 @@
   cursor: pointer;
 }
 
+.context-menu-icons {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 3px;
+}
+
+.context-menu-icons button {
+  display: grid;
+  width: 26px;
+  height: var(--ui-row-height);
+  padding: 0;
+  place-items: center;
+}
+
 .context-menu-color {
   display: flex;
   align-items: center;

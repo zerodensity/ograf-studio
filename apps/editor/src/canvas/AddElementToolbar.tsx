@@ -69,6 +69,18 @@ function ElementIcon({ kind }: { kind: NewLayerKind }) {
       )}
       {kind === 'rectangle' && <rect x="3.5" y="5" width="17" height="14" rx="1.4" />}
       {kind === 'ellipse' && <ellipse cx="12" cy="12" rx="8.5" ry="6.8" />}
+      {kind === 'donut' && (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4.25" />
+        </>
+      )}
+      {kind === 'polygon' && (
+        <polygon points="12,3.5 19.36,7.75 19.36,16.25 12,20.5 4.64,16.25 4.64,7.75" />
+      )}
+      {kind === 'star' && (
+        <polygon points="12,3.5 14.5,8.56 20.08,9.37 16.04,13.31 17,18.88 12,16.25 7,18.88 7.96,13.31 3.92,9.37 9.5,8.56" />
+      )}
       {kind === 'text' && (
         <>
           <path d="M4 5.5h16M12 5.5v13M8.2 18.5h7.6" />
@@ -362,6 +374,7 @@ export function AddElementToolbar() {
               items={[{ kind, label }, ...SHAPE_ALTERNATIVES[kind]].map((shape) => ({
                 id: shape.kind,
                 label: shape.label,
+                icon: <ElementIcon kind={shape.kind} />,
                 onSelect: () => addPlacedLayer(shape.kind, shape.label),
               }))}
             >

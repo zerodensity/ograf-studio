@@ -1,12 +1,13 @@
 import { ColorInput } from './ColorInput';
 import { useEditorWindow } from '../layout/EditorWindow';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import './ContextMenu.css';
 
 export interface ContextMenuItem {
   id: string;
   label: string;
+  icon?: ReactElement;
   onSelect: () => void;
   colorValue?: string;
   onColorChange?: (value: string) => void;
@@ -28,6 +29,7 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: Contex
   const { window, document } = useEditorWindow();
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ x, y });
+  const iconsOnly = items.length > 0 && items.every((item) => item.icon);
 
   useLayoutEffect(() => {
     const menu = menuRef.current;
@@ -89,7 +91,7 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: Contex
   return createPortal(
     <div
       ref={menuRef}
-      className="context-menu"
+      className={iconsOnly ? 'context-menu context-menu-icons' : 'context-menu'}
       role="menu"
       tabIndex={-1}
       aria-label={ariaLabel}
@@ -135,9 +137,10 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: Contex
             key={item.id}
             type="button"
             role="menuitem"
+            aria-label={item.icon ? item.label : undefined}
             className={item.separatorBefore ? 'with-separator' : undefined}
             disabled={item.disabled}
-            title={item.title}
+            title={item.title ?? (item.icon ? item.label : undefined)}
             tabIndex={trigger ? -1 : undefined}
             onClick={() => {
               if (item.disabled) return;
@@ -146,7 +149,7 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: Contex
               trigger?.focus({ preventScroll: true });
             }}
           >
-            {item.label}
+            {item.icon ?? item.label}
           </button>
         ),
       )}
