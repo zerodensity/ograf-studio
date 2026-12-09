@@ -133,9 +133,9 @@ export function SharedPlayoutLinks() {
             )}
           </div>
           <p className="preview-export-status">
-            Enter the code inside the browser or OBS dock you want to pair. Valid for five minutes
-            and one use; a new code replaces it. Reloading keeps pairing. OBS and Chrome pair
-            separately.
+            Enter the code in the browser or OBS dock you want to pair. Each code works once and
+            expires after five minutes. Creating a new code replaces the previous one. OBS and
+            Chrome pair separately, and each remembers pairing on reload.
           </p>
           {pairingStatus && (
             <p className="preview-export-status" role="status">

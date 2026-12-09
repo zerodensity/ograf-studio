@@ -610,10 +610,10 @@ code in the browser or OBS dock that asks to pair. It expires after five minutes
 creating another code replaces the previous one. Pair each browser profile separately: entering
 the code in Chrome does not pair OBS's own browser. The paired profile remembers authorization
 when reloaded, including the OBS dock. Clearing its browser data requires a new code. Pairing is
-available before opening a template; the page waits for Studio to publish one.
+available before opening a template. The page waits for Studio to publish one.
 
 Use the address and port in the copied link. Another Studio instance or browser profile needs its
-own pairing. Existing links containing a secret control key still work; treat those older links
+own pairing. Existing links containing a secret control key still work. Treat those older links
 like a password.
 
 The dock shows two small monitors, **Preview** and **Program**, with the controls and data fields
