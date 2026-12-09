@@ -229,11 +229,33 @@ function clearDockTemplates() {
 
 function installDockTemplateResize() {
   const divider = document.querySelector('#dock-templates-resize');
+  const preferenceKey = 'ograf-dock-templates';
+  const maxPreferredWidth = 360;
   let preferredWidth = 164;
   let pointer;
 
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(preferenceKey) ?? 'null');
+    if (Number.isInteger(saved?.width) && saved.width > 0 && saved.width <= maxPreferredWidth)
+      preferredWidth = saved.width;
+    if (typeof saved?.collapsed === 'boolean') templatesCollapsed = saved.collapsed;
+  } catch {
+    // Docks with unavailable or invalid storage use the initial width and visibility.
+  }
+
+  const savePreference = () => {
+    try {
+      window.localStorage.setItem(
+        preferenceKey,
+        JSON.stringify({ width: preferredWidth, collapsed: templatesCollapsed }),
+      );
+    } catch {
+      // The current dock stays interactive when storage is disabled.
+    }
+  };
+
   const applyWidth = (requestedWidth) => {
-    const maxWidth = Math.max(1, Math.min(360, Math.floor(window.innerWidth * 0.45)));
+    const maxWidth = Math.max(1, Math.min(maxPreferredWidth, Math.floor(window.innerWidth * 0.45)));
     const minWidth = Math.min(108, maxWidth);
     const width = Math.min(maxWidth, Math.max(minWidth, Math.round(requestedWidth)));
     layout.style.setProperty('--dock-templates-width', `${width}px`);
@@ -255,13 +277,21 @@ function installDockTemplateResize() {
       id: event.pointerId,
       startX: event.clientX,
       startWidth: dockTemplates.getBoundingClientRect().width,
+      preferredWidth,
     };
   });
   divider.addEventListener('pointermove', (event) => {
     if (pointer?.id !== event.pointerId || templatesCollapsed) return;
-    preferredWidth = applyWidth(pointer.startWidth + event.clientX - pointer.startX);
+    const distance = event.clientX - pointer.startX;
+    if (distance === 0) {
+      preferredWidth = pointer.preferredWidth;
+      applyWidth(preferredWidth);
+    } else {
+      preferredWidth = applyWidth(pointer.startWidth + distance);
+    }
   });
   divider.addEventListener('lostpointercapture', () => {
+    if (pointer && pointer.preferredWidth !== preferredWidth) savePreference();
     pointer = undefined;
   });
 
@@ -270,6 +300,12 @@ function installDockTemplateResize() {
     if (change === undefined) return;
     event.preventDefault();
     preferredWidth = applyWidth(dockTemplates.getBoundingClientRect().width + change);
+    savePreference();
+  });
+
+  dockTemplatesToggle.addEventListener('click', () => {
+    setTemplatesCollapsed(!templatesCollapsed);
+    savePreference();
   });
 }
 
@@ -2330,7 +2366,6 @@ if (dock) {
       // The current dock can still use the selected view.
     }
   });
-  dockTemplatesToggle.addEventListener('click', () => setTemplatesCollapsed(!templatesCollapsed));
   installDockTemplateResize();
   if (typeof ResizeObserver === 'function')
     new ResizeObserver(() => {
