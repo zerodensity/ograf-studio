@@ -58,7 +58,7 @@ export function ShapeToolButton({
         aria-haspopup="menu"
         aria-expanded={menu !== null}
         aria-keyshortcuts="ArrowDown Shift+F10 ContextMenu"
-        title={`Add ${label}. Hold for more shapes.`}
+        title={menu ? undefined : `Add ${label}. Hold for more shapes.`}
         data-tooltip={`${label} · hold for more shapes`}
         onPointerDown={(event) => {
           if (event.button !== 0 || !event.isPrimary || press.current) return;

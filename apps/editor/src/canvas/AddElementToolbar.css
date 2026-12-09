@@ -166,6 +166,10 @@
   transform: translate(-50%, 0);
 }
 
+.shape-tool-button[aria-expanded='true']::after {
+  display: none;
+}
+
 .add-element-toolbar .recipe-select {
   min-height: var(--ui-row-height);
   border: 1px solid #444;
