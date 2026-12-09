@@ -36,9 +36,10 @@ function timelineMarqueeRect(origin: Point, end: Point): MarqueeRect {
   };
 }
 
-function timelineKeysInRect(content: HTMLDivElement, rect: MarqueeRect): SelectedLayerKeyframe[] {
+function timelineKeysInRect(content: HTMLDivElement, rect: MarqueeRect) {
   const origin = content.getBoundingClientRect();
   const hits: SelectedLayerKeyframe[] = [];
+  let primaryElement: HTMLElement | undefined;
   for (const dot of content.querySelectorAll<HTMLElement>('[data-marquee-key]')) {
     const bounds = dot.getBoundingClientRect();
     const x = bounds.left + bounds.width / 2 - origin.left;
@@ -54,16 +55,21 @@ function timelineKeysInRect(content: HTMLDivElement, rect: MarqueeRect): Selecte
         keyframeId: dot.dataset.marqueeKey!,
         property: (dot.dataset.marqueeProperty as AnimatableLayerProperty | undefined) ?? null,
       });
+      primaryElement = dot;
     }
   }
-  return hits;
+  return { hits, primaryElement };
 }
 
 export function useTimelineKeyMarquee(
   contentRef: RefObject<HTMLDivElement | null>,
   tracksRef: RefObject<HTMLDivElement | null>,
   rulerRef: RefObject<HTMLDivElement | null>,
-  onSelect: (hits: SelectedLayerKeyframe[], additive: boolean) => void,
+  onSelect: (
+    hits: SelectedLayerKeyframe[],
+    additive: boolean,
+    primaryElement?: HTMLElement,
+  ) => void,
 ) {
   const { window } = useEditorWindow();
   const gesture = useRef<MarqueeGesture | null>(null);
@@ -151,9 +157,9 @@ export function useTimelineKeyMarquee(
     if (!active || active.pointerId !== event.pointerId) return;
     if (active.dragged) {
       const finalRect = timelineMarqueeRect(active.origin, contentPoint(event, active.content));
-      const hits = timelineKeysInRect(active.content, finalRect);
+      const { hits, primaryElement } = timelineKeysInRect(active.content, finalRect);
       cancel();
-      onSelect(hits, active.additive);
+      onSelect(hits, active.additive, primaryElement);
     } else {
       cancel();
       if (!active.additive) {

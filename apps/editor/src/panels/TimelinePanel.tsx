@@ -654,19 +654,25 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     );
   }, [viewSelection]);
   const showAnimationGraph = timelineView === 'graph';
-  const marquee = useTimelineKeyMarquee(contentRef, tracksRef, rulerRef, (keys, additive) => {
-    if (keys.length === 0) {
-      if (!additive) {
-        clearLayerKeyframe();
-        keySelectionAnchorRef.current = null;
+  const marquee = useTimelineKeyMarquee(
+    contentRef,
+    tracksRef,
+    rulerRef,
+    (keys, additive, primaryElement) => {
+      if (keys.length === 0) {
+        if (!additive) {
+          clearLayerKeyframe();
+          keySelectionAnchorRef.current = null;
+        }
+        return;
       }
-      return;
-    }
-    const current = useSelectionStore.getState().selectedLayerKeyframes;
-    const primary = keys.at(-1)!;
-    keySelectionAnchorRef.current = primary;
-    selectLayerKeyframes(additive ? [...current, ...keys] : keys, primary);
-  });
+      const current = useSelectionStore.getState().selectedLayerKeyframes;
+      const primary = keys.at(-1)!;
+      keySelectionAnchorRef.current = primary;
+      selectLayerKeyframes(additive ? [...current, ...keys] : keys, primary);
+      primaryElement?.focus({ preventScroll: true });
+    },
+  );
   const cancelMarquee = marquee.cancel;
   useEffect(() => cancelMarquee, [cancelMarquee, viewSelection.contextId, showAnimationGraph]);
 
