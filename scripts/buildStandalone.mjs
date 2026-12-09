@@ -13,6 +13,7 @@ await verifyBundledStudioPluginDistribution(editorRoot);
 const runtimeFile = resolve(repositoryRoot, 'packages/ograf-runtime/dist/graphic-runtime.js');
 const playoutSources = {
   'shared-playout.html': 'packages/ograf-web-player/shared-playout.html',
+  'shared-playout-pair.html': 'packages/ograf-web-player/shared-playout-pair.html',
   'shared-playout.js': 'packages/ograf-web-player/shared-playout.js',
   'shared-input.js': 'packages/ograf-web-player/shared-input.js',
   'ograf-player.js': 'packages/ograf-web-player/ograf-player.js',

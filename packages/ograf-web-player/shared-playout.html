@@ -9,7 +9,7 @@
       // The output link is on air in a browser source and the dock link sits in a narrow panel:
       // mark them before the first paint.
       if (location.pathname.startsWith('/output/')) document.documentElement.dataset.output = '';
-      else if (new URLSearchParams(location.search).has('dock'))
+      else if (location.pathname === '/dock/' || new URLSearchParams(location.search).has('dock'))
         document.documentElement.dataset.dock = '';
     </script>
     <link rel="stylesheet" href="./preview-controls.css" />

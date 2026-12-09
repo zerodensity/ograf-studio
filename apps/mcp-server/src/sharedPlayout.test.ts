@@ -30,6 +30,7 @@ const pkg = {
 };
 const secondPkg = { ...pkg, mainJs: `${pkg.mainJs}\n// Second publication.` };
 const autoplay = { revision: 1, command: { kind: 'play', delta: 1 } };
+const legacyOperatorKey = 'legacy-test-key'.padEnd(32, 'x');
 const lane = {
   type: 'object',
   properties: { stateId: { type: 'string', enum: ['', 'main', 'other'] } },
@@ -93,11 +94,11 @@ const streamDeckSet = {
 const servers: Server[] = [];
 const hosts: ReturnType<typeof createSharedPlayoutHost>[] = [];
 
-async function listen(server: Server): Promise<string> {
+async function listen(server: Server, port = 0): Promise<string> {
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
+    server.listen(port, '127.0.0.1', () => {
       server.off('error', reject);
       resolve();
     });
@@ -114,11 +115,11 @@ afterEach(async () => {
   );
 });
 
-async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2]) {
+async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2], publicPort = 0) {
   const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
-  const host = createSharedPlayoutHost('127.0.0.1', assets, limits);
+  const host = createSharedPlayoutHost('127.0.0.1', assets, limits, legacyOperatorKey);
   hosts.push(host);
-  const lan = await listen(host.httpServer);
+  const lan = await listen(host.httpServer, publicPort);
   const editor = await listen(createOGrafAuthoringHost({ sharedPlayout: host }).httpServer);
   return { editor, lan, host };
 }
@@ -134,13 +135,247 @@ function post(url: string, body: unknown, origin?: string) {
 async function publish(editor: string, body: unknown = pkg) {
   const response = await post(editor + 'api/shared-playout/publish', body);
   expect(response.status).toBe(201);
-  return (await response.json()) as {
+  const links = (await response.json()) as {
     publicationId: string;
     viewerUrl: string;
     outputUrl: string;
     operatorUrl: string;
+    dockUrl: string;
+  };
+  // Existing cue/transport cases deliberately keep exercising the supported token routes.
+  // Fixed browser entry points and their pairing boundary have separate coverage below.
+  return {
+    ...links,
+    fixedOperatorUrl: links.operatorUrl,
+    operatorUrl: new URL(`../control/${legacyOperatorKey}/`, links.viewerUrl).href,
   };
 }
+
+async function issuePairingCode(editor: string) {
+  const response = await post(
+    `${editor}api/shared-playout/pairing-code`,
+    {},
+    new URL(editor).origin,
+  );
+  expect(response.status).toBe(200);
+  const value = (await response.json()) as { code: string; expiresAt: number };
+  expect(typeof value.code).toBe('string');
+  expect(value.code.length).toBeGreaterThanOrEqual(6);
+  expect(value.expiresAt).toBeGreaterThan(Date.now());
+  return value;
+}
+
+async function pairBrowser(editor: string, entry: string) {
+  const { code } = await issuePairingCode(editor);
+  const response = await post(`${entry}pair`, { code }, new URL(entry).origin);
+  expect(response.status).toBe(204);
+  const setCookie = response.headers.get('set-cookie');
+  expect(setCookie).toBeTruthy();
+  expect(setCookie).toMatch(/;\s*HttpOnly/i);
+  expect(setCookie).toMatch(/;\s*SameSite=Strict/i);
+  expect(setCookie).toMatch(/;\s*(?:Max-Age=[1-9]\d*|Expires=)/i);
+  return { cookie: setCookie!.split(';')[0]!, setCookie: setCookie! };
+}
+
+function pairedPost(url: string, body: unknown, cookie: string, origin = new URL(url).origin) {
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Cookie: cookie,
+      ...(origin ? { Origin: origin } : {}),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+describe('fixed browser playout pairing', () => {
+  it('advertises fixed links without the operator key and serves a public pairing shell', async () => {
+    const { editor, lan, host } = await setup();
+    const expected = {
+      viewerUrl: `${lan}preview/`,
+      outputUrl: `${lan}output/`,
+      operatorUrl: `${lan}control/`,
+      dockUrl: `${lan}dock/`,
+    };
+    expect(host.entryLinks()).toEqual(expected);
+    const status = await (await fetch(`${editor}api/shared-playout/status`)).json();
+    expect(status).toEqual({ enabled: true, ...expected });
+    const published = await (await post(`${editor}api/shared-playout/publish`, pkg)).json();
+    expect(published).toMatchObject(expected);
+    expect(JSON.stringify({ status, published })).not.toContain(legacyOperatorKey);
+    for (const entry of [expected.operatorUrl, expected.dockUrl]) {
+      const bare = await fetch(entry.slice(0, -1), { redirect: 'manual' });
+      expect(bare.status).toBe(307);
+      expect(bare.headers.get('location')).toBe(new URL(entry).pathname);
+      const page = await fetch(entry);
+      expect(page.status).toBe(200);
+      expect(page.headers.get('cache-control')).toContain('no-store');
+      const html = await page.text();
+      expect(html).toBe('shared-playout-pair.html');
+      expect(html).not.toContain(legacyOperatorKey);
+    }
+  });
+
+  it('requires the exact authoring Origin to issue a code, keeping issuance off the LAN listener', async () => {
+    const { editor, lan } = await setup();
+    const route = `${editor}api/shared-playout/pairing-code`;
+    expect((await post(route, {})).status).toBe(403);
+    expect((await post(route, {}, 'http://elsewhere.invalid')).status).toBe(403);
+    expect((await post(`${lan}api/shared-playout/pairing-code`, {})).status).toBe(404);
+    const issued = await issuePairingCode(editor);
+    expect(JSON.stringify(issued)).not.toContain(legacyOperatorKey);
+  });
+
+  it('rejects wrong, reused and malformed codes without exposing them in errors', async () => {
+    const { editor, lan } = await setup();
+    const { code } = await issuePairingCode(editor);
+    const pair = `${lan}control/pair`;
+    const origin = new URL(lan).origin;
+    expect((await post(pair, { code: 123456 }, origin)).status).toBe(400);
+    expect((await post(pair, { code, extra: 'not accepted' }, origin)).status).toBe(400);
+    const wrongCode = `${code.startsWith('0') ? '1' : '0'}${code.slice(1)}`;
+    const wrong = await post(pair, { code: wrongCode }, origin);
+    expect(wrong.status).toBe(403);
+    expect(await wrong.text()).not.toContain(code);
+    expect((await post(pair, { code }, origin)).status).toBe(204);
+    const reused = await post(`${lan}dock/pair`, { code }, origin);
+    expect(reused.status).toBe(403);
+    expect(await reused.text()).not.toContain(code);
+  });
+
+  it('rejects an expired code without waiting for a real expiry timer', async () => {
+    const { editor, lan } = await setup();
+    const { code, expiresAt } = await issuePairingCode(editor);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(expiresAt + 1);
+    try {
+      expect((await post(`${lan}control/pair`, { code }, new URL(lan).origin)).status).toBe(403);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it('checks pairing Origin without consuming a valid code for a foreign page', async () => {
+    const { editor, lan } = await setup();
+    const { code } = await issuePairingCode(editor);
+    const route = `${lan}dock/pair`;
+    expect((await post(route, { code })).status).toBe(403);
+    expect((await post(route, { code }, 'http://elsewhere.invalid')).status).toBe(403);
+    expect((await post(route, { code }, new URL(lan).origin)).status).toBe(204);
+  });
+
+  it('gates fixed state, events, mutations and runtime assets while the pairing shell stays loadable', async () => {
+    const { editor, lan } = await setup();
+    await publish(editor);
+    for (const path of ['control/', 'dock/']) {
+      const entry = lan + path;
+      for (const api of ['state', 'events']) expect((await fetch(entry + api)).status).toBe(401);
+      for (const action of ['command', 'mode', 'input', 'take-template'])
+        expect((await post(entry + action, {}, new URL(lan).origin)).status).toBe(401);
+      expect(
+        (await fetch(entry + 'state', { headers: { Cookie: 'not-a-session=bad' } })).status,
+      ).toBe(401);
+      for (const asset of ['shared-playout.js', 'ograf-player.js', 'preview-controls.css'])
+        expect((await fetch(entry + asset)).status).toBe(401);
+    }
+  });
+
+  it('pairs one browser for both fixed views while a separate browser remains unpaired', async () => {
+    const { editor, lan } = await setup();
+    const { publicationId, viewerUrl, dockUrl, fixedOperatorUrl } = await publish(editor);
+    const { cookie, setCookie } = await pairBrowser(editor, dockUrl);
+    expect(setCookie).not.toContain(legacyOperatorKey);
+    for (const entry of [fixedOperatorUrl, dockUrl]) {
+      const page = await fetch(entry, { headers: { Cookie: cookie } });
+      expect(await page.text()).toBe('shared-playout.html');
+      expect(
+        await (await fetch(entry + 'state', { headers: { Cookie: cookie } })).json(),
+      ).toMatchObject({ publicationId, canControl: true });
+      expect((await fetch(entry + 'state')).status).toBe(401);
+      for (const asset of ['shared-playout.js', 'ograf-player.js', 'preview-controls.css'])
+        expect((await fetch(entry + asset, { headers: { Cookie: cookie } })).status).toBe(200);
+      const streamAbort = new AbortController();
+      const stream = await fetch(entry + 'events', {
+        headers: { Cookie: cookie },
+        signal: streamAbort.signal,
+      });
+      try {
+        expect(stream.status).toBe(200);
+        expect(stream.headers.get('content-type')).toContain('text/event-stream');
+        const reader = stream.body!.getReader();
+        const first = await reader.read();
+        expect(new TextDecoder().decode(first.value)).toContain('event: snapshot');
+        await reader.cancel();
+      } finally {
+        streamAbort.abort();
+      }
+    }
+    expect(
+      await (await fetch(viewerUrl + 'state', { headers: { Cookie: cookie } })).json(),
+    ).toMatchObject({ canControl: false });
+    expect((await fetch(`${lan}output/state`, { headers: { Cookie: cookie } })).status).toBe(200);
+  });
+
+  it('requires exact Origin on paired commands and mode changes, preserving view-only routes', async () => {
+    const { editor, lan } = await setup();
+    const { publicationId } = await publish(editor);
+    const { cookie } = await pairBrowser(editor, `${lan}control/`);
+    for (const prefix of ['control/', 'dock/']) {
+      for (const action of ['command', 'mode', 'input', 'take-template']) {
+        const route = lan + prefix + action;
+        expect((await pairedPost(route, {}, cookie, '')).status).toBe(403);
+        expect((await pairedPost(route, {}, cookie, 'http://elsewhere.invalid')).status).toBe(403);
+      }
+    }
+    for (const prefix of ['preview/', 'output/'])
+      expect((await pairedPost(lan + prefix + 'command', {}, cookie)).status).toBe(403);
+    expect((await pairedPost(`${lan}dock/mode`, { syncViewers: false }, cookie)).status).toBe(200);
+    const command = {
+      publicationId,
+      expectedRevision: 1,
+      requestId: 'paired-stop',
+      command: { kind: 'stop' },
+    };
+    expect(await (await pairedPost(`${lan}control/command`, command, cookie)).json()).toEqual({
+      revision: 2,
+    });
+  });
+
+  it('keeps a paired cookie valid after restarting at the same origin with the same stored key', async () => {
+    const first = await setup();
+    const { cookie } = await pairBrowser(first.editor, `${first.lan}control/`);
+    const port = Number(new URL(first.lan).port);
+    first.host.disconnectClients();
+    await new Promise<void>((resolve) => first.host.httpServer.close(() => resolve()));
+    const restarted = await setup(undefined, port);
+    expect(restarted.lan).toBe(first.lan);
+    expect(
+      await (await fetch(`${restarted.lan}dock/state`, { headers: { Cookie: cookie } })).json(),
+    ).toMatchObject({ canControl: true });
+  });
+
+  it('separates cookies by listener port and rejects a signature copied under another cookie name', async () => {
+    const first = await setup();
+    const second = await setup();
+    const a = await pairBrowser(first.editor, `${first.lan}control/`);
+    const b = await pairBrowser(second.editor, `${second.lan}control/`);
+    const split = (cookie: string) =>
+      [cookie.slice(0, cookie.indexOf('=')), cookie.slice(cookie.indexOf('=') + 1)] as const;
+    const [firstName, firstValue] = split(a.cookie);
+    const [secondName] = split(b.cookie);
+    expect(firstName).not.toBe(secondName);
+    expect(
+      (await fetch(`${second.lan}control/state`, { headers: { Cookie: a.cookie } })).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${second.lan}control/state`, {
+          headers: { Cookie: `${secondName}=${firstValue}` },
+        })
+      ).status,
+    ).toBe(401);
+  });
+});
 
 describe('Stream Deck transport over Shared Live', () => {
   it('sends Take In, Next, Previous and Out to the published graphic', async () => {
@@ -610,17 +845,19 @@ describe('shared playout host', () => {
     }
   });
 
-  it('serves the operator and dock links under a stored operator key', async () => {
+  it('keeps stored operator-token pages compatible while advertising fixed browser entry points', async () => {
     const key = 'stored-operator-key-0123456789AB';
     const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
     const host = createSharedPlayoutHost('127.0.0.1', assets, {}, key);
     hosts.push(host);
     const lan = await listen(host.httpServer);
     const { operatorUrl, dockUrl } = host.entryLinks();
-    expect(operatorUrl).toBe(`${lan}control/${key}/`);
-    expect(dockUrl).toBe(`${lan}control/${key}/?dock=1`);
-    expect(await (await fetch(dockUrl)).text()).toBe('shared-playout.html');
-    expect(await (await fetch(operatorUrl + 'state')).json()).toMatchObject({ canControl: true });
+    expect(operatorUrl).toBe(`${lan}control/`);
+    expect(dockUrl).toBe(`${lan}dock/`);
+    expect(await (await fetch(`${lan}control/${key}/?dock=1`)).text()).toBe('shared-playout.html');
+    expect(await (await fetch(`${lan}control/${key}/state`)).json()).toMatchObject({
+      canControl: true,
+    });
     expect((await fetch(`${lan}control/another-operator-key-0123456789A/?dock=1`)).status).toBe(
       404,
     );
@@ -629,15 +866,15 @@ describe('shared playout host', () => {
   it('switches connected viewers to each new publication at stable preview and control links', async () => {
     const { editor, lan, host } = await setup();
     const viewerUrl = host.viewerEntryUrl().href;
-    const operatorUrl = host.operatorEntryUrl().href;
+    const operatorUrl = `${lan}control/${legacyOperatorKey}/`;
     expect(viewerUrl).toBe(lan + 'preview/');
-    expect(host.operatorEntryUrl().pathname).toMatch(/^\/control\/[A-Za-z0-9_-]{32}\/$/);
+    expect(host.operatorEntryUrl().pathname).toBe('/control/');
     expect(await (await fetch(editor + 'api/shared-playout/status')).json()).toEqual({
       enabled: true,
       viewerUrl,
       outputUrl: lan + 'output/',
-      operatorUrl,
-      dockUrl: operatorUrl + '?dock=1',
+      operatorUrl: `${lan}control/`,
+      dockUrl: `${lan}dock/`,
     });
     const waiting = await fetch(viewerUrl);
     expect(waiting.headers.get('cache-control')).toContain('no-store');

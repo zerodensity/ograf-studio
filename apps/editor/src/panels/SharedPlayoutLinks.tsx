@@ -1,18 +1,74 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useEditorWindow } from '../layout/EditorWindow';
 import { useSharedPlayoutEditor } from '../state/sharedPlayoutEditor';
+import {
+  createSharedPlayoutPairingCode,
+  type SharedPlayoutPairingCode,
+} from '../state/sharedPlayoutPairing';
 
 export function SharedPlayoutLinks() {
   const { window } = useEditorWindow();
   const { checking, links, preparingName, publicationName, error, retry } =
     useSharedPlayoutEditor();
   const [copyStatus, setCopyStatus] = useState('');
+  const [pairingCode, setPairingCode] = useState<SharedPlayoutPairingCode | null>(null);
+  const [pairingBusy, setPairingBusy] = useState(false);
+  const [pairingStatus, setPairingStatus] = useState('');
+  const [pairingError, setPairingError] = useState('');
+  const pairingRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => pairingRequest.current?.abort(), []);
+  useEffect(() => {
+    if (!pairingCode) return;
+    const timeout = window.setTimeout(
+      () => {
+        setPairingCode(null);
+        setPairingStatus('Pairing code expired. Create a new code.');
+      },
+      Math.max(0, Math.min(300_000, pairingCode.expiresAt - Date.now())),
+    );
+    return () => window.clearTimeout(timeout);
+  }, [pairingCode, window]);
+  const createPairingCode = async () => {
+    if (pairingRequest.current) return;
+    const controller = new AbortController();
+    pairingRequest.current = controller;
+    setPairingBusy(true);
+    setPairingCode(null);
+    setPairingStatus('');
+    setPairingError('');
+    setCopyStatus('');
+    try {
+      const code = await createSharedPlayoutPairingCode(
+        controller.signal,
+        window.fetch.bind(window),
+      );
+      if (!controller.signal.aborted) setPairingCode(code);
+    } catch (cause) {
+      if (!controller.signal.aborted)
+        setPairingError(
+          cause instanceof Error ? cause.message : 'Could not create a pairing code.',
+        );
+    } finally {
+      if (pairingRequest.current === controller) {
+        pairingRequest.current = null;
+        if (!controller.signal.aborted) setPairingBusy(false);
+      }
+    }
+  };
   const copyLink = async (label: string, url: string) => {
     try {
       await window.navigator.clipboard.writeText(url);
       setCopyStatus(`${label} link copied.`);
     } catch {
       setCopyStatus(`Use the ${label.toLowerCase()} link menu to copy its URL.`);
+    }
+  };
+  const copyPairingCode = async (code: string) => {
+    try {
+      await window.navigator.clipboard.writeText(code);
+      setCopyStatus('Pairing code copied.');
+    } catch {
+      setCopyStatus('Select and copy the pairing code.');
     }
   };
 
@@ -59,8 +115,38 @@ export function SharedPlayoutLinks() {
           </p>
           <p className="preview-export-status">
             Add the dock link as a custom browser dock in OBS to control this session from there.
-            The operator and dock links stay the same after Studio restarts.
+            The fixed dock and operator links stay the same after Studio restarts.
           </p>
+          <div className="preview-controls-row">
+            <button type="button" disabled={pairingBusy} onClick={() => void createPairingCode()}>
+              {pairingBusy
+                ? 'Creating code…'
+                : pairingCode
+                  ? 'Create new pairing code'
+                  : 'Create pairing code'}
+            </button>
+            {pairingCode && <code aria-label="Browser pairing code">{pairingCode.code}</code>}
+            {pairingCode && (
+              <button type="button" onClick={() => void copyPairingCode(pairingCode.code)}>
+                Copy code
+              </button>
+            )}
+          </div>
+          <p className="preview-export-status">
+            Enter the code inside the browser or OBS dock you want to pair. Valid for five minutes
+            and one use; a new code replaces it. Reloading keeps pairing. OBS and Chrome pair
+            separately.
+          </p>
+          {pairingStatus && (
+            <p className="preview-export-status" role="status">
+              {pairingStatus}
+            </p>
+          )}
+          {pairingError && (
+            <p className="preview-validation invalid" role="alert">
+              {pairingError}
+            </p>
+          )}
         </>
       )}
       {error && (

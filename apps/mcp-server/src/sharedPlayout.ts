@@ -2,7 +2,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname } from 'node:path';
-import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import express, {
+  type Express,
+  type NextFunction,
+  type Request,
+  type RequestHandler,
+  type Response,
+} from 'express';
 import * as z from 'zod/v4';
 import {
   MAX_PLAYOUT_DATA_BYTES,
@@ -10,9 +16,11 @@ import {
 } from '@ograf-editor/agent-tools/playout';
 import { validateManifest } from '@ograf-editor/validation';
 import { createSharedPlayoutOperatorKey } from './sharedPlayoutOperatorKey';
+import { createSharedPlayoutPairing } from './sharedPlayoutPairing';
 
 export const SHARED_PLAYOUT_ASSET_FILES = [
   'shared-playout.html',
+  'shared-playout-pair.html',
   'shared-playout.js',
   'shared-input.js',
   'ograf-player.js',
@@ -379,8 +387,8 @@ function inputLimiter(perSecond: number, burst: number) {
 }
 
 /**
- * The listener serves one live preview and the immutable packages it references. `operatorToken` is
- * the secret in the operator and dock links; pass a stored one to keep those links across restarts.
+ * The listener serves one live preview and the immutable packages it references. The stored
+ * operator key validates legacy links and keeps paired browsers authorized across restarts.
  */
 export function createSharedPlayoutHost(
   host: string,
@@ -390,7 +398,7 @@ export function createSharedPlayoutHost(
 ) {
   const cap = { ...defaults, ...limits };
   const packages = new Map<string, Publication>();
-  const subscribers = new Map<Response, Audience>();
+  const subscribers = new Map<Response, { audience: Audience; root: string }>();
   const operatorPath = `/control/${operatorToken}/`;
   const inputReceipts = new Map<string, { sequence: number; fingerprint: string }>();
   const acceptMovement = inputLimiter(cap.inputMoveRate, cap.inputMoveBurst);
@@ -410,26 +418,26 @@ export function createSharedPlayoutHost(
       throw new PlayoutError(503, 'The shared playout listener is disabled.');
     return new URL(`http://${host.includes(':') ? `[${host}]` : host}:${address.port}`);
   };
+  const pairing = createSharedPlayoutPairing(operatorToken, origin);
 
   const viewerEntryUrl = (): URL => new URL('/preview/', origin());
   const outputEntryUrl = (): URL => new URL('/output/', origin());
-  const operatorEntryUrl = (): URL => new URL(operatorPath, origin());
-  // The operator page laid out as a panel: its controls stay open under a small preview.
-  const dockEntryUrl = (): URL => new URL(`${operatorPath}?dock=1`, origin());
+  const operatorEntryUrl = (): URL => new URL('/control/', origin());
+  const dockEntryUrl = (): URL => new URL('/dock/', origin());
   const entryLinks = () => ({
     viewerUrl: viewerEntryUrl().href,
     outputUrl: outputEntryUrl().href,
     operatorUrl: operatorEntryUrl().href,
     dockUrl: dockEntryUrl().href,
   });
-  const dockTemplates = (audience: Audience) => {
+  const dockTemplates = (audience: Audience, root: string) => {
     if (!plainSet || (audience !== 'studio' && audience !== 'operator')) return {};
     const catalog = plainSet;
     const candidateUrl = (candidate: PreparedPackage, path: string) => {
       const suffix = `${catalog.id}/${candidate.assetToken}/package/${encodePackagePath(path)}`;
       return audience === 'studio'
         ? `${studioApiPath}/catalog/${suffix}`
-        : new URL(`${operatorPath}catalog/${suffix}`, origin()).href;
+        : new URL(`${root}catalog/${suffix}`, origin()).href;
     };
     return {
       dockTemplates: {
@@ -446,12 +454,12 @@ export function createSharedPlayoutHost(
       },
     };
   };
-  const snapshot = (audience: Audience) => ({
+  const snapshot = (audience: Audience, root = operatorPath) => ({
     publicationId: current?.id ?? null,
     manifestUrl:
       (audience === 'studio' ? current?.studioManifestUrl : current?.manifestUrl) ?? null,
     canControl: audience === 'operator' || audience === 'studio',
-    ...dockTemplates(audience),
+    ...dockTemplates(audience, root),
     ...(current?.manifestRevision !== undefined
       ? { manifestRevision: current.manifestRevision }
       : {}),
@@ -473,27 +481,39 @@ export function createSharedPlayoutHost(
     next();
   }
 
-  function requirePlayoutOrigin(request: Request, _response: Response, next: NextFunction) {
-    const source = request.get('origin');
-    if (source && source !== origin().origin)
-      throw new PlayoutError(403, 'Invalid playout origin.');
+  function requirePairedOperator(request: Request, _response: Response, next: NextFunction) {
+    if (!pairing.hasPairedBrowser(request))
+      throw new PlayoutError(401, 'Pair this browser in Studio to control playout.');
     next();
   }
+
+  const requirePlayoutOrigin =
+    (required: boolean): RequestHandler =>
+    (request, _response, next) => {
+      const source = request.get('origin');
+      if ((required || source) && source !== origin().origin)
+        throw new PlayoutError(403, 'Invalid playout origin.');
+      next();
+    };
 
   function writeToSubscriber(response: Response, message: string) {
     if (response.writableLength > cap.maxJournalBytes + cap.maxFeedBytes) response.destroy();
     else response.write(message);
   }
 
-  function sendSnapshot(response: Response, audience: Audience) {
-    writeToSubscriber(response, `event: snapshot\ndata: ${JSON.stringify(snapshot(audience))}\n\n`);
+  function sendSnapshot(response: Response, audience: Audience, root: string) {
+    writeToSubscriber(
+      response,
+      `event: snapshot\ndata: ${JSON.stringify(snapshot(audience, root))}\n\n`,
+    );
   }
 
   function broadcastSnapshot() {
-    for (const [subscriber, audience] of subscribers) sendSnapshot(subscriber, audience);
+    for (const [subscriber, { audience, root }] of subscribers)
+      sendSnapshot(subscriber, audience, root);
   }
 
-  function subscribe(response: Response, audience: Audience) {
+  function subscribe(response: Response, audience: Audience, root = operatorPath) {
     if (subscribers.size >= cap.maxSubscribers)
       throw new PlayoutError(503, 'Too many connected previews.');
     response.set({ 'Content-Type': 'text/event-stream', 'X-Accel-Buffering': 'no' });
@@ -503,8 +523,8 @@ export function createSharedPlayoutHost(
       clearInterval(keepAlive);
       subscribers.delete(response);
     });
-    subscribers.set(response, audience);
-    sendSnapshot(response, audience);
+    subscribers.set(response, { audience, root });
+    sendSnapshot(response, audience, root);
   }
 
   app.use(playoutHeaders);
@@ -514,33 +534,51 @@ export function createSharedPlayoutHost(
     next();
   });
 
-  function mountView(path: string, audience: 'viewer' | 'output' | 'operator') {
-    const canControl = audience === 'operator';
-    const authorize = canControl
-      ? requireOperator
-      : (_request: Request, _response: Response, next: NextFunction) => next();
-    app.get(path, authorize, (_request, response) => {
-      response.redirect(307, canControl ? operatorPath : `${path}/`);
+  const allowView: RequestHandler = (_request, _response, next) => next();
+  const operatorRoutes = [
+    { path: '/control', root: '/control/', access: 'paired' },
+    { path: '/dock', root: '/dock/', access: 'paired' },
+    { path: '/control/:token', root: operatorPath, access: 'legacy' },
+  ] as const;
+  type OperatorRoute = (typeof operatorRoutes)[number];
+  const operatorGuard = (access: OperatorRoute['access']) =>
+    access === 'paired' ? requirePairedOperator : requireOperator;
+
+  function mountView(
+    view:
+      { path: string; audience: 'viewer' | 'output' } | (OperatorRoute & { audience: 'operator' }),
+  ) {
+    const { path, audience } = view;
+    const root = audience === 'operator' ? view.root : `${path}/`;
+    const authorize = audience === 'operator' ? operatorGuard(view.access) : allowView;
+    const paired = audience === 'operator' && view.access === 'paired';
+    const authorizePage = paired ? allowView : authorize;
+    app.get(path, authorizePage, (_request, response) => {
+      response.redirect(307, root);
     });
-    app.get(`${path}/`, authorize, (_request, response) => {
-      response.type('html').send(assets.get('shared-playout.html'));
+    app.get(`${path}/`, authorizePage, (request, response) => {
+      const page =
+        paired && !pairing.hasPairedBrowser(request)
+          ? 'shared-playout-pair.html'
+          : 'shared-playout.html';
+      response.type('html').send(assets.get(page));
     });
     for (const name of SHARED_PLAYOUT_ASSET_FILES) {
-      if (name === 'shared-playout.html') continue;
+      if (name.endsWith('.html')) continue;
       app.get(`${path}/${name}`, authorize, (_request, response) => {
         response.type(extname(name)).send(assets.get(name));
       });
     }
     app.get(`${path}/state`, authorize, (_request, response) => {
-      response.json(snapshot(audience));
+      response.json(snapshot(audience, root));
     });
     app.get(`${path}/events`, authorize, (_request, response) => {
-      subscribe(response, audience);
+      subscribe(response, audience, root);
     });
   }
-  mountView('/preview', 'viewer');
-  mountView('/output', 'output');
-  mountView('/control/:token', 'operator');
+  mountView({ path: '/preview', audience: 'viewer' });
+  mountView({ path: '/output', audience: 'output' });
+  for (const route of operatorRoutes) mountView({ ...route, audience: 'operator' });
 
   function servePackageContents(
     request: Request,
@@ -595,11 +633,6 @@ export function createSharedPlayoutHost(
     servePackageContents(request, response, candidate);
   }
   app.get('/s/:token/package/*path', servePackage);
-  app.get(
-    '/control/:token/catalog/:catalogId/:candidateToken/package/*path',
-    requireOperator,
-    serveDockCandidate,
-  );
   app.post(
     ['/preview', '/output'].flatMap((path) =>
       ['command', 'mode', 'input', 'take-template'].map((action) => `${path}/${action}`),
@@ -609,34 +642,55 @@ export function createSharedPlayoutHost(
     },
   );
 
+  const pairingCodeBody = z.strictObject({ code: z.string().regex(/^\d{8}$/) });
   app.post(
-    '/control/:token/command',
-    requireOperator,
-    requirePlayoutOrigin,
-    express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
-    handleCommand,
+    ['/control/pair', '/dock/pair'],
+    requirePlayoutOrigin(true),
+    express.json({ limit: 128 }),
+    (request, response) => {
+      const body = pairingCodeBody.safeParse(request.body);
+      if (!body.success) throw new PlayoutError(400, 'Enter the eight-digit pairing code.');
+      if (!pairing.redeemCode(body.data.code, response))
+        throw new PlayoutError(
+          403,
+          'Pairing code is invalid or expired. Get a new code in Studio.',
+        );
+      response.status(204).end();
+    },
   );
-  app.post(
-    '/control/:token/mode',
-    requireOperator,
-    requirePlayoutOrigin,
-    express.json({ limit: 256 }),
-    handleMode,
-  );
-  app.post(
-    '/control/:token/input',
-    requireOperator,
-    requirePlayoutOrigin,
-    express.json({ limit: inputBodyLimit }),
-    handleInput,
-  );
-  app.post(
-    '/control/:token/take-template',
-    requireOperator,
-    requirePlayoutOrigin,
-    express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
-    handleTakeTemplate,
-  );
+
+  function mountOperatorActions({ path, access }: OperatorRoute) {
+    const authorize = operatorGuard(access);
+    const validateOrigin = requirePlayoutOrigin(access === 'paired');
+    app.get(
+      `${path}/catalog/:catalogId/:candidateToken/package/*path`,
+      authorize,
+      serveDockCandidate,
+    );
+    app.post(
+      `${path}/command`,
+      authorize,
+      validateOrigin,
+      express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
+      handleCommand,
+    );
+    app.post(`${path}/mode`, authorize, validateOrigin, express.json({ limit: 256 }), handleMode);
+    app.post(
+      `${path}/input`,
+      authorize,
+      validateOrigin,
+      express.json({ limit: inputBodyLimit }),
+      handleInput,
+    );
+    app.post(
+      `${path}/take-template`,
+      authorize,
+      validateOrigin,
+      express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
+      handleTakeTemplate,
+    );
+  }
+  for (const route of operatorRoutes) mountOperatorActions(route);
   app.use(sendErrors);
 
   function handleMode(request: Request, response: Response) {
@@ -1091,6 +1145,7 @@ export function createSharedPlayoutHost(
     outputEntryUrl,
     operatorEntryUrl,
     entryLinks,
+    issuePairingCode: pairing.issueCode,
     readStudioState: () => snapshot('studio'),
     subscribeStudio: (response: Response) => subscribe(response, 'studio'),
     servePackage,
@@ -1131,6 +1186,11 @@ export function installSharedPlayoutPublishing(app: Express, host?: SharedPlayou
   });
   router.get('/state', (_request, response) => {
     response.json(activeHost().readStudioState());
+  });
+  router.post('/pairing-code', requireAuthoringOrigin, (request, response) => {
+    if (request.get('origin') !== `http://${request.get('host')}`)
+      throw new PlayoutError(403, 'Invalid authoring origin.');
+    response.json(activeHost().issuePairingCode());
   });
   router.get('/events', (_request, response) => {
     activeHost().subscribeStudio(response);
