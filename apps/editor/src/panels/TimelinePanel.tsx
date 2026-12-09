@@ -60,6 +60,7 @@ import { LoopTimingEditor } from './LoopTimingEditor';
 import { buildTimelineEntries } from './timelineFolders';
 import { buildTimelineLoopBadges } from './timelineLoopBadges';
 import { isTimelineKeyDrag } from './timelinePointerIntent';
+import { useTimelineKeyMarquee } from './useTimelineKeyMarquee';
 import {
   collectTimelineKeyframeFrames,
   jumpTimelineKeyframe,
@@ -569,6 +570,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   const gutterRef = useRef<HTMLDivElement>(null);
   const timelineBodyRef = useRef<HTMLDivElement>(null);
   const tracksRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const rulerRef = useRef<HTMLDivElement>(null);
   const keySelectionAnchorRef = useRef<SelectedLayerKeyframe | null>(null);
 
@@ -632,8 +634,13 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     selectedLayer && selectedLayerProperty ? `${selectedLayer.id}:${selectedLayerProperty}` : null;
   const channelAnimated = selectedPropertyTrack.length > 0;
   const viewSelection = useMemo(
-    () => ({ contextId: `${projectId}:${composition.id}`, channelId, animated: channelAnimated }),
-    [projectId, composition.id, channelId, channelAnimated],
+    () => ({
+      contextId: `${projectId}:${composition.id}`,
+      channelId,
+      animated: channelAnimated,
+      hasSelectedKeyframe: selectedLayerKeyframeId !== null,
+    }),
+    [projectId, composition.id, channelId, channelAnimated, selectedLayerKeyframeId],
   );
   const previousViewSelection = useRef(viewSelection);
   const [timelineView, setTimelineView] = useState<TimelineViewMode>(() =>
@@ -647,6 +654,21 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     );
   }, [viewSelection]);
   const showAnimationGraph = timelineView === 'graph';
+  const marquee = useTimelineKeyMarquee(contentRef, tracksRef, rulerRef, (keys, additive) => {
+    if (keys.length === 0) {
+      if (!additive) {
+        clearLayerKeyframe();
+        keySelectionAnchorRef.current = null;
+      }
+      return;
+    }
+    const current = useSelectionStore.getState().selectedLayerKeyframes;
+    const primary = keys.at(-1)!;
+    keySelectionAnchorRef.current = primary;
+    selectLayerKeyframes(additive ? [...current, ...keys] : keys, primary);
+  });
+  const cancelMarquee = marquee.cancel;
+  useEffect(() => cancelMarquee, [cancelMarquee, viewSelection.contextId, showAnimationGraph]);
 
   const synchronizeGraphViewport = () => {
     const body = timelineBodyRef.current;
@@ -1043,6 +1065,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   ) => {
     if (e.button !== 0) return;
     e.stopPropagation();
+    e.preventDefault();
     const clicked: SelectedLayerKeyframe = { layerId, keyframeId, property };
     const currentSelection = useSelectionStore.getState().selectedLayerKeyframes;
     const alreadySelected = currentSelection.some((selection) =>
@@ -1050,11 +1073,17 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     );
     const additive = e.ctrlKey || e.metaKey;
     const anchor = keySelectionAnchorRef.current;
+    const rangeAnchor = e.shiftKey && anchor && isSameKeyTrack(anchor, clicked) ? anchor : null;
+    // A modified click removes a selected key. A drag from the same key keeps the group.
+    const toggleOffOnClick = additive && alreadySelected && !rangeAnchor;
+    const toggleOff = () => {
+      selectLayerKeyframes(currentSelection.filter((key) => !isSameSelectedKey(key, clicked)));
+    };
     let nextSelection: SelectedLayerKeyframe[];
 
-    if (e.shiftKey && anchor && isSameKeyTrack(anchor, clicked)) {
+    if (rangeAnchor) {
       const ordered = [...trackKeyframes].sort((left, right) => left.frame - right.frame);
-      const anchorIndex = ordered.findIndex((keyframe) => keyframe.id === anchor.keyframeId);
+      const anchorIndex = ordered.findIndex((keyframe) => keyframe.id === rangeAnchor.keyframeId);
       const clickedIndex = ordered.findIndex((keyframe) => keyframe.id === keyframeId);
       const range =
         anchorIndex >= 0 && clickedIndex >= 0
@@ -1063,41 +1092,39 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
               .map((keyframe) => ({ layerId, keyframeId: keyframe.id, property }))
           : [clicked];
       nextSelection = additive ? [...currentSelection, ...range] : range;
-    } else if (additive) {
-      nextSelection = alreadySelected
-        ? currentSelection.filter((selection) => !isSameSelectedKey(selection, clicked))
-        : [...currentSelection, clicked];
-      keySelectionAnchorRef.current = clicked;
-    } else if (!additive && alreadySelected) {
+    } else if (alreadySelected) {
       // Preserve the complete selection on pointer-down so dragging any selected key moves all.
       nextSelection = currentSelection;
       keySelectionAnchorRef.current = clicked;
     } else {
-      nextSelection = [clicked];
+      nextSelection = additive ? [...currentSelection, clicked] : [clicked];
       keySelectionAnchorRef.current = clicked;
     }
-    selectLayerKeyframes(
-      nextSelection,
-      nextSelection.some((key) => isSameSelectedKey(key, clicked)) ? clicked : null,
-    );
-    if (!nextSelection.some((selection) => isSameSelectedKey(selection, clicked))) return;
+    if (!toggleOffOnClick) selectLayerKeyframes(nextSelection, clicked);
+    const pointerTarget = e.currentTarget as HTMLElement;
+    if (!toggleOffOnClick) pointerTarget.focus({ preventScroll: true });
     seekTimelineKeyframeOnSelect(startFrame, e);
-    if (composition.layers.find((layer) => layer.id === layerId)?.isLocked) return;
+    if (composition.layers.find((layer) => layer.id === layerId)?.isLocked) {
+      if (toggleOffOnClick) toggleOff();
+      return;
+    }
     const startX = e.clientX;
     let isDragging = false;
     let appliedDelta = 0;
-    const pointerTarget = e.currentTarget as HTMLElement;
     pointerTarget.setPointerCapture?.(e.pointerId);
     const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', cleanup);
+      window.removeEventListener('blur', cleanup);
       if (pointerTarget.hasPointerCapture?.(e.pointerId)) {
         pointerTarget.releasePointerCapture(e.pointerId);
       }
     };
     const onMove = (event: PointerEvent) => {
+      if (event.pointerId !== e.pointerId) return;
       if (!isDragging && !isTimelineKeyDrag(startX, event.clientX)) return;
+      if (!isDragging && toggleOffOnClick) selectLayerKeyframes(nextSelection, clicked);
       isDragging = true;
       event.preventDefault();
       const requestedDelta = Math.round((event.clientX - startX) / pixelsPerFrame);
@@ -1106,12 +1133,15 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
       appliedDelta += movedDelta;
       useTimelineStore.getState().controller?.seek(startFrame + appliedDelta);
     };
-    const onUp = () => {
+    const onUp = (event: PointerEvent) => {
+      if (event.pointerId !== e.pointerId) return;
+      if (!isDragging && toggleOffOnClick) toggleOff();
       cleanup();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', cleanup);
+    window.addEventListener('blur', cleanup);
   };
 
   const handleTrackContextMenu = (
@@ -1817,6 +1847,20 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
           >
             <div
               className="timeline-content"
+              ref={contentRef}
+              onPointerDown={(event) => {
+                if (showAnimationGraph || !isDomElement(event.target)) return;
+                if (
+                  event.target === event.currentTarget ||
+                  event.target.classList.contains('timeline-folder-track')
+                ) {
+                  marquee.start(event);
+                }
+              }}
+              onPointerMove={marquee.move}
+              onPointerUp={marquee.finish}
+              onPointerCancel={marquee.cancelPointer}
+              onLostPointerCapture={marquee.cancelPointer}
               style={{
                 width: contentWidth,
                 backgroundImage: showAnimationGraph
@@ -2056,8 +2100,8 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                       className={`timeline-track${selectedLayerIds.includes(layer.id) ? ' selected' : ''}`}
                       key={layer.id}
                       style={layerColorStyle}
-                      onPointerDown={() => {
-                        selectLayer(layer.id);
+                      onPointerDown={(event) => {
+                        marquee.start(event, () => selectLayer(layer.id));
                       }}
                       onDoubleClick={(event) => {
                         if (layer.isLocked) return;
@@ -2122,9 +2166,12 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                           <div
                             key={keyframe.id}
                             className={`timeline-keyframe-dot${keyIsSelected ? ' active' : ''}${hasLoopBadge ? ' has-loop' : ''}`}
+                            data-marquee-key={layer.isLocked ? undefined : keyframe.id}
+                            data-marquee-layer={layer.id}
                             style={{ left: keyframe.frame * pixelsPerFrame }}
                             role="button"
                             tabIndex={0}
+                            aria-pressed={keyIsSelected}
                             aria-label={`${layer.name} key at frame ${keyframe.frame}${loopTitle}`}
                             data-timeline-tooltip={`${layer.name} · frame ${keyframe.frame} · Click selects and seeks · Ctrl/Cmd-click adds · Shift-click selects range · Drag or Alt+Left/Right moves selection${loopTitle}`}
                             onFocus={() => {
@@ -2230,8 +2277,8 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                             '--layer-color': timelineTrackColorForProperty(property),
                           } as LayerColorStyle
                         }
-                        onPointerDown={() => {
-                          selectLayerProperty(layer.id, property);
+                        onPointerDown={(event) => {
+                          marquee.start(event, () => selectLayerProperty(layer.id, property));
                         }}
                         onDoubleClick={(event) => {
                           if (layer.isLocked) return;
@@ -2273,7 +2320,11 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                               className={`timeline-keyframe-dot property${keyIsSelected ? ' active' : ''}${hasLoopBadge ? ' has-loop' : ''}`}
                               style={{ left: keyframe.frame * pixelsPerFrame }}
                               role="button"
+                              data-marquee-key={layer.isLocked ? undefined : keyframe.id}
+                              data-marquee-layer={layer.id}
+                              data-marquee-property={property}
                               tabIndex={0}
+                              aria-pressed={keyIsSelected}
                               aria-label={`${animatablePropertyLabel(property, layer)} key at frame ${keyframe.frame}${hasLoopBadge ? ' · Loop activates here' : ''}`}
                               data-timeline-tooltip={`${animatablePropertyLabel(property, layer)} · frame ${keyframe.frame} · value ${keyframe.value.toFixed(3)} · Ctrl/Cmd-click adds · Shift-click selects range · Drag or Alt+Left/Right moves selection${hasLoopBadge ? ' · Loop activates here' : ''}`}
                               onFocus={() => {
@@ -2425,6 +2476,12 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                   );
                 })}
 
+              <div
+                ref={marquee.overlayRef}
+                className="timeline-key-marquee"
+                aria-hidden="true"
+                hidden
+              />
               <div
                 className={`timeline-playhead${isScrubbing ? ' scrubbing' : ''}`}
                 style={{ left: currentFrame * pixelsPerFrame }}

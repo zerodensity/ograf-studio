@@ -895,6 +895,14 @@
   pointer-events: none;
 }
 
+.timeline-key-marquee {
+  position: absolute;
+  z-index: 6;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  pointer-events: none;
+}
+
 .timeline-gridline {
   position: absolute;
   top: 0;
