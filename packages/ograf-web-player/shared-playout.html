@@ -276,12 +276,13 @@
         display: none !important;
       }
       :root[data-dock] #layout[data-templates='expanded'] {
-        --dock-rail-width: 164px;
+        --dock-rail-width: var(--dock-templates-width, 164px);
       }
       :root[data-dock] #layout[data-templates='collapsed'] {
         --dock-rail-width: 30px;
       }
       :root[data-dock] #dock-templates {
+        position: relative;
         display: flex;
         flex-direction: column;
         grid-area: 1 / 1 / -1 / 2;
@@ -313,7 +314,24 @@
         overscroll-behavior: contain;
         padding: 5px;
       }
-      #layout[data-templates='collapsed'] :is(#dock-template-list, .dock-templates-label) {
+      #layout[data-templates='expanded'] #dock-templates {
+        padding-right: 8px;
+      }
+      #dock-templates-resize {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: 8px;
+        box-sizing: border-box;
+        border-left: 1px solid #343c49;
+        background: #252d38;
+        cursor: col-resize;
+        touch-action: none;
+      }
+      #dock-templates-resize:is(:hover, :focus-visible, :active) {
+        background: var(--accent);
+      }
+      #layout[data-templates='collapsed']
+        :is(#dock-template-list, .dock-templates-label, #dock-templates-resize) {
         display: none;
       }
       .dock-template-lane {
@@ -452,18 +470,6 @@
       :is(.dock-color-swatch, .dock-number-slider)[data-unset='true'] {
         opacity: 0.5;
       }
-      @media (max-width: 600px) {
-        :root[data-dock] #layout[data-templates] {
-          --dock-rail-width: 30px;
-        }
-        :root[data-dock] #layout[data-templates='expanded'] #dock-templates {
-          position: absolute;
-          inset: 0 auto 0 0;
-          z-index: 3;
-          width: min(180px, 80vw);
-          box-shadow: 4px 0 12px #0008;
-        }
-      }
       [hidden] {
         display: none !important;
       }
@@ -492,6 +498,15 @@
         <strong class="dock-templates-label">Templates</strong>
       </button>
       <div id="dock-template-list"></div>
+      <div
+        id="dock-templates-resize"
+        role="separator"
+        tabindex="0"
+        aria-label="Resize Templates pane"
+        aria-orientation="vertical"
+        aria-controls="dock-templates"
+        title="Drag to resize Templates"
+      ></div>
     </aside>
     <p id="preview-caption" class="monitor-caption">Preview <span id="preview-state"></span></p>
     <p id="program-caption" class="monitor-caption">Program <span id="program-state"></span></p>
