@@ -1324,10 +1324,15 @@ mirrored to the array field's `maxItems`.
 
 ### Parametric shapes
 
-Use **Add shape** in the canvas toolbar to add a **Donut**, **Star**, or **Polygon**.
+Hold the **Ellipse** button in the canvas toolbar to choose **Donut**, or hold **Rectangle**
+to choose **Polygon** or **Star**. The lower-right triangle marks a button with more shapes.
+A quick click adds the original ellipse or rectangle. With the button focused, press
+**Down Arrow** to open its menu.
+
 In Properties, adjust the donut’s **Hole size**, the star’s **Star points** and **Inner radius**,
-or the polygon’s **Polygon sides**. Use the existing fill, stroke, transforms, and layer animation
-controls to style and animate the shape.
+or the polygon’s **Polygon sides**. The canvas updates as you enter a valid value.
+Press **Enter** to finish editing or **Escape** to restore the value from before the edit.
+Use the existing fill, stroke, transforms, and layer animation controls to style and animate the shape.
 
 The parameters stay editable in saved Studio projects. Choose **Convert to Path** to move
 individual vertices with the path editor. Undo restores the parameter controls and the previous

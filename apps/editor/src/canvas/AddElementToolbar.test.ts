@@ -68,6 +68,17 @@ describe('add element toolbar', () => {
     expect(html).not.toContain('aria-label="Canvas zoom"');
   });
 
+  it('groups alternate shapes under the existing default shape buttons', () => {
+    const markup = renderToStaticMarkup(createElement(AddElementToolbar));
+    expect(markup).not.toContain('aria-label="Add shape"');
+    expect(markup).not.toContain('+ Shapes…');
+    expect(markup.match(/class="element-tool-button shape-tool-button"/g)).toHaveLength(2);
+    for (const shape of ['Rectangle', 'Ellipse'])
+      expect(markup).toContain(
+        `aria-label="Add ${shape}" aria-description="Hold or press the down arrow for more shapes." aria-haspopup="menu" aria-expanded="false"`,
+      );
+  });
+
   it('keeps a reserved action slot and offers local and shared presentation sources', () => {
     const render = () => renderToStaticMarkup(createElement(AddElementToolbar));
     const dark = render();

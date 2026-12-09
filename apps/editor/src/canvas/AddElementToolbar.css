@@ -119,6 +119,21 @@
   stroke-dasharray: 1.5 1.5;
 }
 
+.shape-tool-button {
+  touch-action: manipulation;
+  -webkit-touch-callout: none;
+}
+
+.shape-tool-button::before {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  border-bottom: 4px solid currentColor;
+  border-left: 4px solid transparent;
+  content: '';
+  pointer-events: none;
+}
+
 .element-tool-button::after,
 .arrange-tool-button::after {
   position: absolute;
