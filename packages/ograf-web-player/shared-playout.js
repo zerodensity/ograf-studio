@@ -227,6 +227,52 @@ function clearDockTemplates() {
   delete layout.dataset.templates;
 }
 
+function installDockTemplateResize() {
+  const divider = document.querySelector('#dock-templates-resize');
+  let preferredWidth = 164;
+  let pointer;
+
+  const applyWidth = (requestedWidth) => {
+    const maxWidth = Math.max(1, Math.min(360, Math.floor(window.innerWidth * 0.45)));
+    const minWidth = Math.min(108, maxWidth);
+    const width = Math.min(maxWidth, Math.max(minWidth, Math.round(requestedWidth)));
+    layout.style.setProperty('--dock-templates-width', `${width}px`);
+    divider.setAttribute('aria-valuemin', String(minWidth));
+    divider.setAttribute('aria-valuemax', String(maxWidth));
+    divider.setAttribute('aria-valuenow', String(width));
+    return width;
+  };
+
+  applyWidth(preferredWidth);
+  window.addEventListener('resize', () => applyWidth(preferredWidth));
+
+  divider.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 || !event.isPrimary || pointer) return;
+    event.preventDefault();
+    divider.focus({ preventScroll: true });
+    divider.setPointerCapture(event.pointerId);
+    pointer = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startWidth: dockTemplates.getBoundingClientRect().width,
+    };
+  });
+  divider.addEventListener('pointermove', (event) => {
+    if (pointer?.id !== event.pointerId || templatesCollapsed) return;
+    preferredWidth = applyWidth(pointer.startWidth + event.clientX - pointer.startX);
+  });
+  divider.addEventListener('lostpointercapture', () => {
+    pointer = undefined;
+  });
+
+  divider.addEventListener('keydown', (event) => {
+    const change = { ArrowLeft: -10, ArrowRight: 10, Home: -Infinity, End: Infinity }[event.key];
+    if (change === undefined) return;
+    event.preventDefault();
+    preferredWidth = applyWidth(dockTemplates.getBoundingClientRect().width + change);
+  });
+}
+
 function setTemplatesCollapsed(collapsed) {
   templatesCollapsed = collapsed;
   layout.dataset.templates = collapsed ? 'collapsed' : 'expanded';
@@ -2285,6 +2331,7 @@ if (dock) {
     }
   });
   dockTemplatesToggle.addEventListener('click', () => setTemplatesCollapsed(!templatesCollapsed));
+  installDockTemplateResize();
   if (typeof ResizeObserver === 'function')
     new ResizeObserver(() => {
       fitStage();

@@ -30,6 +30,7 @@ class TestNode {
   children: unknown[] = [];
   parent: TestNode | undefined;
   classList = { add: vi.fn(), remove: vi.fn() };
+  focus = vi.fn();
   private properties = new Map<string, string>();
   private attributes = new Map<string, string>();
   style = {
@@ -393,6 +394,7 @@ describe('shared playout startup recovery', () => {
         '#dock-templates',
         '#dock-templates-toggle',
         '#dock-templates-chevron',
+        '#dock-templates-resize',
         '#dock-template-list',
         '#dock-workflow',
       ].map((selector) => [selector, new TestNode()]),
@@ -834,6 +836,49 @@ describe('shared playout startup recovery', () => {
     node('#dock-templates-toggle').click();
     expect(node('#layout').dataset.templates).toBe('collapsed');
     expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('keeps the preferred dock width while the window or Templates pane shrinks', async () => {
+    dom.documentElement.dataset.dock = '';
+    const viewport = window as unknown as TestNode & { innerWidth: number };
+    viewport.innerWidth = 578;
+    const program = coordinatedPlayer();
+    mountGraphic
+      .mockResolvedValueOnce(program.copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('0'));
+
+    const divider = node('#dock-templates-resize');
+    const rail = node('#dock-templates');
+    const toggle = node('#dock-templates-toggle');
+    const layout = node('#layout');
+    const width = () => layout.style.getPropertyValue('--dock-templates-width');
+    expect(width()).toBe('164px');
+    toggle.click();
+    rail.boundsWidth = 164;
+    divider.emit('pointerdown', { pointerId: 1, button: 0, isPrimary: true, clientX: 160 });
+    expect(divider.hasPointerCapture(1)).toBe(true);
+    divider.emit('pointermove', { pointerId: 1, clientX: 230 });
+    expect(width()).toBe('234px');
+    expect(divider.getAttribute('aria-valuenow')).toBe('234');
+    divider.emit('lostpointercapture');
+    divider.emit('pointermove', { pointerId: 1, clientX: 190 });
+    expect(width()).toBe('234px');
+
+    toggle.click();
+    toggle.click();
+    expect(width()).toBe('234px');
+    viewport.innerWidth = 360;
+    viewport.emit('resize');
+    expect(width()).toBe('162px');
+    viewport.innerWidth = 578;
+    viewport.emit('resize');
+    expect(width()).toBe('234px');
+    divider.emit('keydown', { key: 'End' });
+    expect(width()).toBe('260px');
+    expect(divider.getAttribute('aria-valuemax')).toBe('260');
   });
 
   it.each([
