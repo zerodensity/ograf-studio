@@ -2083,10 +2083,14 @@ playout behavior. With the timeline focused, **Space** toggles play/pause and **
 steps one frame; **Ctrl/Cmd+Left/Right** jumps to a neighboring keyframe.
 
 The **Current time** field accepts seconds, milliseconds, frames and timecode, such as **1s**,
-**500ms**, **25f** or **00:00:01:00**. Plain key selection seeks to that key; modifier selection
-keeps multi-selection available. **Keys** and **Graph** are exclusive views. Selecting an animated
-property switches the keyframe rows to **Graph**; **Keys** returns to the keyframe view, and **Graph**
-opens it manually. The ruler, zoom, horizontal scroll, left channel navigator and right Keyframe editor
+**500ms**, **25f** or **00:00:01:00**. In **Keys**, drag from empty track space to draw a box around
+keyframes across tracks. Hold **Ctrl** (**Cmd** on macOS) to add a box to the selection, or hold it
+while clicking individual keys to add or remove them. Drag any selected key to move the selection
+together while keeping the spacing between keys. Plain key selection seeks to that key.
+
+**Keys** and **Graph** are exclusive views. Selecting an animated channel in the channel navigator
+opens **Graph**. Click **Keys** to return to the keyframe view, or **Graph** to open the graph
+manually. The ruler, zoom, horizontal scroll, left channel navigator and right Keyframe editor
 remain shared. Graph axes stay fixed during a drag, and releasing commits one undoable
 time/value edit. Property easing applies to the selected property's key. Deleting graph keys keeps
 **Graph** active, even when the channel has no keys left.
