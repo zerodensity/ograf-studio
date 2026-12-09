@@ -836,6 +836,9 @@ const ImageLookupControl = memo(function ImageLookupControl({
 export function InspectorPanel() {
   const { window } = useEditorWindow();
   const composition = useActiveComposition();
+  const projectId = useProjectStore((state) => state.project.id);
+  const documentLoadRevision = useProjectStore((state) => state.documentLoadRevision);
+  const activeTemplateId = useProjectSetStore((state) => state.activeTemplateId);
   const testValues = useTestDataStore((state) => state.values);
   const playheadFrame = useTimelineStore((s) => s.currentFrame);
   const viewMode = useCanvasViewStore((s) => s.mode);
@@ -2283,15 +2286,37 @@ export function InspectorPanel() {
 
           {parametricShape && (
             <ParametricShapeProperties
-              key={layer.id}
+              key={JSON.stringify([
+                projectId,
+                documentLoadRevision,
+                activeTemplateId,
+                composition.id,
+                layer.id,
+                parametricShape.kind,
+              ])}
               shape={parametricShape}
               locked={layer.isLocked}
-              onChange={(shape) =>
-                runDiscreteHistoryStep(
-                  () => setElement({ parametricShape: shape }),
-                  'Edit shape geometry',
+              onChange={(parameter, value) => {
+                const current = useProjectStore.getState();
+                const selection = useSelectionStore.getState();
+                if (
+                  current.project.id !== projectId ||
+                  current.documentLoadRevision !== documentLoadRevision ||
+                  useProjectSetStore.getState().activeTemplateId !== activeTemplateId ||
+                  current.activeCompositionId !== composition.id ||
+                  selection.selectedLayerId !== layer.id ||
+                  selection.selectedLayerIds.length !== 1
                 )
-              }
+                  return false;
+                const target = current.project.compositions
+                  .find((candidate) => candidate.id === composition.id)
+                  ?.layers.find((candidate) => candidate.id === layer.id);
+                if (target?.isLocked || target?.element.type !== 'path') return false;
+                const shape = target.element.parametricShape;
+                if (shape?.kind !== parametricShape.kind || !Object.hasOwn(shape, parameter))
+                  return false;
+                return setElement({ parametricShape: { ...shape, [parameter]: value } });
+              }}
             />
           )}
 

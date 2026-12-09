@@ -21,9 +21,10 @@ interface ContextMenuProps {
   ariaLabel: string;
   items: ContextMenuItem[];
   onClose: () => void;
+  trigger?: HTMLButtonElement;
 }
 
-export function ContextMenu({ x, y, ariaLabel, items, onClose }: ContextMenuProps) {
+export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: ContextMenuProps) {
   const { window, document } = useEditorWindow();
   const menuRef = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ x, y });
@@ -55,6 +56,14 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose }: ContextMenuProp
         event.preventDefault();
         event.stopPropagation();
         onClose();
+        trigger?.focus({ preventScroll: true });
+      } else if (
+        trigger &&
+        event.key === 'Tab' &&
+        menuRef.current?.contains(document.activeElement)
+      ) {
+        onClose();
+        trigger.focus({ preventScroll: true });
       }
     };
     window.addEventListener('pointerdown', handlePointerDown, true);
@@ -75,7 +84,7 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose }: ContextMenuProp
       window.removeEventListener('resize', onClose);
       document.removeEventListener('scroll', handleScroll, true);
     };
-  }, [onClose, window, document]);
+  }, [onClose, trigger, window, document]);
 
   return createPortal(
     <div
@@ -86,6 +95,24 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose }: ContextMenuProp
       aria-label={ariaLabel}
       style={{ left: position.x, top: position.y }}
       onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        if (!trigger || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+        const options = Array.from(
+          event.currentTarget.querySelectorAll<HTMLButtonElement>(
+            'button[role="menuitem"]:not(:disabled)',
+          ),
+        );
+        if (!options.length) return;
+        const current = options.findIndex((option) => option === document.activeElement);
+        event.preventDefault();
+        event.stopPropagation();
+        const last = options.length - 1;
+        let next = 0;
+        if (event.key === 'End') next = last;
+        if (event.key === 'ArrowDown') next = (current + 1) % options.length;
+        if (event.key === 'ArrowUp') next = current > 0 ? current - 1 : last;
+        options[next]?.focus({ preventScroll: true });
+      }}
     >
       {items.map((item) =>
         item.colorValue && item.onColorChange ? (
@@ -111,10 +138,12 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose }: ContextMenuProp
             className={item.separatorBefore ? 'with-separator' : undefined}
             disabled={item.disabled}
             title={item.title}
+            tabIndex={trigger ? -1 : undefined}
             onClick={() => {
               if (item.disabled) return;
               item.onSelect();
               onClose();
+              trigger?.focus({ preventScroll: true });
             }}
           >
             {item.label}
