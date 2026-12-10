@@ -168,6 +168,10 @@ const MAX_RULE_CUSTOM_ACTION_DEPTH = 4;
 
 /** Blanks the host through CSS: captures and inline-style checks must not see it as hidden. */
 const PRESENTATION_SUSPENDED_ATTRIBUTE = 'data-ograf-presentation-suspended';
+/** Blanks a graphic whose loaded data a Function rejected, until an update validates. */
+const DATA_REJECTED_ATTRIBUTE = 'data-ograf-data-rejected';
+/** The answer to data a Function refused: the request was understood, its content was not acceptable. */
+const DATA_REJECTED_STATUS_CODE = 422;
 const SINGLE_INSTANCE_ID = 'single';
 /** A stuck capture may show an old picture after this long, but never leaves the graphic blank. */
 const PRESENTATION_REVEAL_TIMEOUT_MS = 1000;
@@ -423,6 +427,8 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #disposeKeyboard: (() => void) | null = null;
   #keyboardOnAir = false;
   #loaded = false;
+  /** The reason a Function refused the loaded data; set while the graphic is blank and cannot go IN. */
+  #dataRejected: string | null = null;
   #sharedInput = createSharedInputCapture(
     this,
     () => this.#loaded && this.#renderType === 'realtime',
@@ -1644,7 +1650,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         return `@font-face { font-family: "${family}"; src: url("${source}") format("${format}"); font-style: ${font.style || 'normal'}; font-weight: ${font.weight || '100 900'}; font-display: block; }`;
       })
       .join('\n');
-    style.textContent = `${fontFaces}\n:host { display: block; position: relative; overflow: hidden; isolation: isolate; }\n:host([${PRESENTATION_SUSPENDED_ATTRIBUTE}]) { opacity: 0; }`;
+    style.textContent = `${fontFaces}\n:host { display: block; position: relative; overflow: hidden; isolation: isolate; }\n:host([${PRESENTATION_SUSPENDED_ATTRIBUTE}]), :host([${DATA_REJECTED_ATTRIBUTE}]) { opacity: 0; }`;
     shadow.appendChild(style);
 
     const mediaCueHost = document.createElement('div');
@@ -2210,6 +2216,37 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     );
   }
 
+  #setDataRejected(reason: string | null): void {
+    this.#dataRejected = reason;
+    this.toggleAttribute?.(DATA_REJECTED_ATTRIBUTE, reason !== null);
+  }
+
+  /**
+   * Asks Functions that declared `validate` about the data the graphic is about to hold. Returns the
+   * 422 answer when one refuses, else null; an accepting answer also lifts a rejected load. Graphics
+   * without such Functions skip it entirely.
+   */
+  async #rejectData(params: UpdateActionParams, replace: boolean): Promise<ReturnPayload | null> {
+    const logic = this.#logicFunctions;
+    if (!logic?.validates) return null;
+    try {
+      const base = {
+        ...this.#lastData,
+        ...(replace ? { ...this.#unappliedUpdateData, ...this.#preparingUpdateData } : null),
+      };
+      const data = this.resolveExternalData(params.data, base);
+      const reason = await logic.validate({
+        ...base,
+        ...(data && typeof data === 'object' ? (data as Record<string, unknown>) : {}),
+      });
+      if (reason !== null) return { statusCode: DATA_REJECTED_STATUS_CODE, statusMessage: reason };
+      this.#setDataRejected(null);
+      return null;
+    } catch (err) {
+      return errorPayload(err);
+    }
+  }
+
   #disposeLogicFunctions(): void {
     this.#functionGeneration++;
     this.#logicFunctions?.dispose();
@@ -2493,6 +2530,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     this.#disposeLogicFunctions();
     this.#keyboardOnAir = false;
     this.#loaded = false;
+    this.#setDataRejected(null);
     this.#disposeKeyboard?.();
     this.#disposeKeyboard = null;
     try {
@@ -2528,11 +2566,16 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (!this.#timeline) this.#buildDom();
       const defaults = this.descriptor.dataDefaults ?? {};
       const externalData = this.resolveExternalData(params.data, defaults);
-      this.#replaceData({
+      const loadData = {
         ...defaults,
         ...(externalData && typeof externalData === 'object' ? externalData : {}),
-      });
+      };
+      this.#replaceData(loadData);
       await this.#initializeLogicFunctions();
+      // The graphic still finishes loading, so a later update that validates can recover it.
+      const rejection = this.#logicFunctions?.validates
+        ? await this.#logicFunctions.validate(loadData)
+        : null;
       this.#remountAnimatedCanvasContent();
       this.#setContentRenderingMode();
       this.#renderAnimatedContentAt(0);
@@ -2557,6 +2600,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         );
       }
       this.#loaded = true;
+      if (rejection !== null) {
+        this.#setDataRejected(rejection);
+        return { statusCode: DATA_REJECTED_STATUS_CODE, statusMessage: rejection };
+      }
       return { statusCode: 200 };
     } catch (err) {
       this.#disposeLogicFunctions();
@@ -2606,11 +2653,15 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   async updateAction(params: UpdateActionParams): Promise<ReturnPayload | undefined> {
     const imageEpoch = this.#imageUpdateEpoch;
     if ((this.descriptor.updateInterruption ?? 'queue') === 'replace') {
+      const rejected = await this.#rejectData(params, true);
+      if (rejected) return rejected;
       return this.#replaceRunningUpdate(params, imageEpoch);
     }
-    return this.#serializeUpdate(() =>
-      this.#updateActionUnlocked(params, ++this.#updateGeneration, imageEpoch),
-    );
+    return this.#serializeUpdate(async () => {
+      const rejected = await this.#rejectData(params, false);
+      if (rejected) return rejected;
+      return this.#updateActionUnlocked(params, ++this.#updateGeneration, imageEpoch);
+    });
   }
 
   /** Out/Load/Dispose cannot wait behind a network image request they supersede. */
@@ -2858,6 +2909,13 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       const previousStep = this.#currentStep;
       const target = this.#resolvePlayTarget(previousStep, params);
       const arrives = target.currentStep !== undefined;
+      // A graphic whose data a Function refused stays off air; Out and Clear still work.
+      if (arrives && this.#dataRejected !== null)
+        return {
+          statusCode: DATA_REJECTED_STATUS_CODE,
+          statusMessage: this.#dataRejected,
+          ...(previousStep !== undefined ? { currentStep: previousStep } : {}),
+        };
       /** What a Take in or Step change answers when a Take out kept it from arriving. */
       const cutShort = (): PlayActionReturnPayload => ({
         statusCode: 200,

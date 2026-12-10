@@ -1157,3 +1157,96 @@ describe('function wake, lifecycle and document ownership', () => {
     expect(f.errors).not.toHaveBeenCalled();
   });
 });
+
+describe('validate event', () => {
+  it('asks only Functions that declared it, with candidate inputs and cloned state, and commits nothing', async () => {
+    const f = fixture([
+      definition({ validate: true }),
+      definition({ id: 'other', name: 'Other', outputs: {}, media: {}, emits: {} }),
+    ]);
+    const seenState: unknown[] = [];
+    f.setHandler((ctx) => {
+      if (ctx.event.type !== 'validate') return {};
+      seenState.push(structuredClone(ctx.state));
+      (ctx.state as { count: number }).count = 99;
+      return {
+        state: { count: 5 },
+        data: { result: 'ignored' },
+        ...((ctx.data.settings as { value: number }).value > 3 ? { reject: 'too big' } : {}),
+      };
+    });
+    const runtime = f.create();
+    await runtime.ready;
+    expect(runtime.validates).toBe(true);
+    const calls = () => f.sandboxes.map((sandbox) => sandbox.invoke.mock.calls.length);
+    expect(await runtime.validate({ config: { value: 2 } })).toBeNull();
+    expect(await runtime.validate({ config: { value: 4 }, secret: 'x' })).toBe('too big');
+    // One load call each, plus two validations for the Function that declared it.
+    expect(calls()).toEqual([3, 1]);
+    const context = f.sandboxes[0]!.invoke.mock.calls.at(-1)![0] as LogicFunctionContext;
+    expect(context.event).toEqual({ type: 'validate' });
+    expect(context.data).toEqual({ settings: { value: 4 } });
+    expect(seenState).toEqual([{ count: 0 }, { count: 0 }]);
+    expect(f.commit).not.toHaveBeenCalled();
+    expect(f.errors).not.toHaveBeenCalled();
+  });
+
+  it('reports no validators and skips the sandbox when nothing declared validate', async () => {
+    const f = fixture([definition()]);
+    const runtime = f.create();
+    await runtime.ready;
+    expect(runtime.validates).toBe(false);
+    expect(await runtime.validate({ config: { value: 1 } })).toBeNull();
+    expect(f.sandboxes[0]!.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores reject on other events and treats an empty reason as a rejection', async () => {
+    const f = fixture([definition({ validate: true })]);
+    f.setHandler((ctx) => ({ reject: ctx.event.type === 'validate' ? '' : 'ignored' }));
+    const runtime = f.create();
+    await runtime.ready;
+    expect(f.errors).not.toHaveBeenCalled();
+    expect(await runtime.validate({})).toBe('Rejected by function "Main".');
+  });
+
+  it('serializes validation behind queued Function calls', async () => {
+    const f = fixture([definition({ validate: true })]);
+    const gate = deferred<LogicFunctionResult>();
+    const order: string[] = [];
+    f.setHandler(async (ctx) => {
+      order.push(ctx.event.type);
+      return ctx.event.type === 'load' ? gate.promise : {};
+    });
+    const runtime = f.create();
+    const verdict = runtime.validate({});
+    await flush();
+    expect(order).toEqual(['load']);
+    gate.resolve({});
+    expect(await verdict).toBeNull();
+    expect(order).toEqual(['load', 'validate']);
+  });
+
+  it('disables a Function that throws while validating and accepts the data', async () => {
+    const f = fixture([definition({ validate: true })]);
+    f.setHandler((ctx) => {
+      if (ctx.event.type === 'validate') throw new Error('boom');
+      return {};
+    });
+    const runtime = f.create();
+    await runtime.ready;
+    expect(await runtime.validate({})).toBeNull();
+    expect(f.errors).toHaveBeenCalledOnce();
+    expect(runtime.validates).toBe(false);
+  });
+
+  it('fails a Function whose reject is not a string', async () => {
+    const f = fixture([definition({ validate: true })]);
+    f.setHandler((ctx) =>
+      ctx.event.type === 'validate' ? ({ reject: 7 } as unknown as LogicFunctionResult) : {},
+    );
+    const runtime = f.create();
+    await runtime.ready;
+    expect(await runtime.validate({})).toBeNull();
+    expect(f.errors.mock.calls[0]![0].message).toContain('reject must be a string');
+  });
+});

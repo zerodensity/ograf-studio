@@ -406,3 +406,109 @@ describe('GraphicElement function integration', () => {
     expect(fixture.dispose).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('GraphicElement data rejection', () => {
+  const refuseBad = async (ctx: LogicFunctionContext): Promise<LogicFunctionResult> =>
+    ctx.event.type === 'validate' && ctx.data.value === 'bad'
+      ? { reject: 'label does not fit' }
+      : {};
+  const validating = (interruption: 'queue' | 'replace' = 'queue') => {
+    const compiled = descriptor();
+    compiled.functions![0]!.validate = true;
+    compiled.updateInterruption = interruption;
+    return compiled;
+  };
+  const make = (compiled: CompiledGraphicDescriptor) => {
+    class Graphic extends GraphicElement {
+      static descriptor = compiled;
+    }
+    const instance = new Graphic();
+    instance.connectedCallback();
+    return instance;
+  };
+  const load = (instance: GraphicElement, data: Record<string, unknown>) =>
+    instance.load({
+      renderType: 'realtime',
+      renderCharacteristics: { resolution: { width: 640, height: 360 }, frameRate: 10 },
+      data,
+    });
+
+  for (const mode of ['queue', 'replace'] as const)
+    it(`answers 422 and keeps the previous frame when an update is rejected (${mode})`, async () => {
+      fixture.invoke.mockImplementation(refuseBad);
+      const instance = make(validating(mode));
+      expect(await load(instance, { label: 'first' })).toEqual({ statusCode: 200 });
+      expect(await instance.updateAction({ data: { label: 'bad' }, skipAnimation: true })).toEqual({
+        statusCode: 422,
+        statusMessage: 'label does not fit',
+      });
+      expect(label(instance)).toBe('first');
+      // The refused data never became current: a partial update validates against the old values.
+      expect(await instance.updateAction({ data: { settings: { amount: 2 } } })).toEqual({
+        statusCode: 200,
+      });
+      expect(label(instance)).toBe('first');
+      expect(await instance.updateAction({ data: { label: 'second' } })).toEqual({
+        statusCode: 200,
+      });
+      expect(label(instance)).toBe('second');
+      await instance.dispose();
+    });
+
+  it('answers 422 to a rejected load, stays blank and off air, and recovers on a valid update', async () => {
+    fixture.invoke.mockImplementation(refuseBad);
+    const instance = make(validating());
+    const result = await load(instance, { label: 'bad' });
+    expect(result).toEqual({ statusCode: 422, statusMessage: 'label does not fit' });
+    expect(await instance.playAction({ skipAnimation: true })).toEqual({
+      statusCode: 422,
+      statusMessage: 'label does not fit',
+    });
+    // Still rejected while the bad value remains part of the data.
+    expect(await instance.updateAction({ data: { settings: { amount: 3 } } })).toMatchObject({
+      statusCode: 422,
+    });
+    expect(await instance.playAction({ skipAnimation: true })).toMatchObject({ statusCode: 422 });
+    expect(await instance.stopAction({ skipAnimation: true })).toEqual({ statusCode: 200 });
+    expect(await instance.updateAction({ data: { label: 'fits' }, skipAnimation: true })).toEqual({
+      statusCode: 200,
+    });
+    expect(label(instance)).toBe('fits');
+    expect(await instance.playAction({ skipAnimation: true })).toEqual({
+      statusCode: 200,
+      currentStep: 0,
+    });
+    await instance.dispose();
+  });
+
+  it('marks the host while the load is rejected and clears it when an update validates', async () => {
+    fixture.invoke.mockImplementation(refuseBad);
+    const instance = make(validating());
+    const attributes = new Set<string>();
+    Object.assign(instance, {
+      toggleAttribute: (name: string, force?: boolean) =>
+        force ? attributes.add(name) : attributes.delete(name),
+    });
+    await load(instance, { label: 'bad' });
+    expect(attributes.has('data-ograf-data-rejected')).toBe(true);
+    await instance.updateAction({ data: { label: 'fits' }, skipAnimation: true });
+    expect(attributes.has('data-ograf-data-rejected')).toBe(false);
+    await instance.dispose();
+  });
+
+  it('leaves Functions that did not declare validate untouched', async () => {
+    fixture.invoke.mockImplementation(async (ctx) => ({
+      reject: 'always',
+      ...(await refuseBad(ctx)),
+    }));
+    const instance = make(descriptor());
+    expect(await load(instance, { label: 'bad' })).toEqual({ statusCode: 200 });
+    expect(label(instance)).toBe('bad');
+    expect(await instance.updateAction({ data: { label: 'other' }, skipAnimation: true })).toEqual({
+      statusCode: 200,
+    });
+    expect(fixture.invoke.mock.calls.some(([ctx]) => ctx.event.type === 'validate')).toBe(false);
+    expect(await instance.playAction({ skipAnimation: true })).toMatchObject({ statusCode: 200 });
+    await instance.dispose();
+  });
+});

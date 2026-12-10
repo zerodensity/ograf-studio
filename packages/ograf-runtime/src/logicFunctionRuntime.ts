@@ -70,7 +70,8 @@ interface Effects {
 }
 const MAX_DEPTH = 16,
   MAX_PENDING = 64,
-  MAX_EFFECTS = 64;
+  MAX_EFFECTS = 64,
+  MAX_REJECT_LENGTH = 512;
 const MAX_RESULT_BYTES = 512 * 1024,
   MAX_DATA_BYTES = 64 * 1024;
 const clone = <T>(value: T): T => structuredClone(value);
@@ -165,8 +166,10 @@ export function createLogicFunctionRuntime(options: LogicFunctionRuntimeOptions)
       /* Reporting must not create a second failure. */
     }
   };
-  const inputData = (entry: Entry): Record<string, LogicJsonValue> => {
-    const source = options.readData();
+  const inputData = (
+    entry: Entry,
+    source: Record<string, unknown> = options.readData(),
+  ): Record<string, LogicJsonValue> => {
     const result = Object.fromEntries(
       Object.entries(entry.definition.inputs).flatMap(([alias, key]) =>
         Object.hasOwn(source, key) && source[key] !== undefined ? [[alias, source[key]]] : [],
@@ -179,7 +182,9 @@ export function createLogicFunctionRuntime(options: LogicFunctionRuntimeOptions)
   function validate(entry: Entry, raw: unknown): LogicFunctionResult {
     if (
       !object(raw) ||
-      Object.keys(raw).some((key) => !['state', 'data', 'actions', 'media', 'wakeAt'].includes(key))
+      Object.keys(raw).some(
+        (key) => !['state', 'data', 'actions', 'media', 'wakeAt', 'reject'].includes(key),
+      )
     )
       throw new Error(
         'Return a function result object with state, data, actions, media or wakeAt.',
@@ -200,6 +205,8 @@ export function createLogicFunctionRuntime(options: LogicFunctionRuntimeOptions)
         Object.keys(raw.data).some((alias) => !Object.hasOwn(entry.definition.outputs, alias)))
     )
       throw new Error('Function data can write only its declared output aliases.');
+    if (raw.reject !== undefined && typeof raw.reject !== 'string')
+      throw new Error('reject must be a string reason.');
     if (
       raw.wakeAt !== undefined &&
       raw.wakeAt !== null &&
@@ -475,6 +482,50 @@ export function createLogicFunctionRuntime(options: LogicFunctionRuntimeOptions)
           throw cause;
         }
         return false;
+      })
+      .finally(() => {
+        pending.delete(token);
+      });
+  }
+  /**
+   * Runs one Function's `validate` event on the shared queue against candidate data. It commits
+   * nothing: no state, data, actions, media or wake time. A throw disables the Function, like any
+   * other event, and the candidate is then accepted.
+   */
+  function validateEntry(entry: Entry, candidate: Record<string, unknown>): Promise<string | null> {
+    if (disposed || entry.failed || entry.suspended || entry.recovering || !entry.sandbox)
+      return Promise.resolve(null);
+    const sandbox = entry.sandbox,
+      token = Symbol('function-validate');
+    pending.add(token);
+    // A pure query: focus and Out changes bump the generation but must not turn it into an accept.
+    const stale = () => disposed || entry.failed || sandbox !== entry.sandbox;
+    const job = queue.then(async (): Promise<string | null> => {
+      if (stale()) return null;
+      await sandbox.ready;
+      if (stale()) return null;
+      const raw = await sandbox.invoke({
+        state: clone(entry.state),
+        data: inputData(entry, candidate),
+        event: { type: 'validate' },
+        nowMs: now(),
+        ...(options.clock ? {} : { clockOriginMs: epoch }),
+        ...(entry.definition.pointer === true ? { pointer: null } : {}),
+      });
+      if (stale()) return null;
+      const { reject } = validate(entry, raw);
+      return reject === undefined
+        ? null
+        : reject.slice(0, MAX_REJECT_LENGTH) || `Rejected by function "${entry.definition.name}".`;
+    });
+    queue = job.then(
+      () => undefined,
+      () => undefined,
+    );
+    return job
+      .catch((cause: unknown) => {
+        if (!stale()) fail(entry, cause);
+        return null;
       })
       .finally(() => {
         pending.delete(token);
@@ -939,6 +990,27 @@ export function createLogicFunctionRuntime(options: LogicFunctionRuntimeOptions)
       });
       lifecycle = operation.catch(() => undefined);
       return operation;
+    },
+    /** True when at least one running Function declared `validate`; callers skip the round trip otherwise. */
+    get validates(): boolean {
+      return (
+        !disposed && entries.some((entry) => !entry.failed && entry.definition.validate === true)
+      );
+    },
+    /**
+     * Asks every Function that declared `validate` whether it accepts the candidate data (the complete
+     * data the graphic would hold). Resolves the first reason given, or null when all accept. Nothing
+     * is committed.
+     */
+    async validate(candidate: Record<string, unknown>): Promise<string | null> {
+      if (disposed) return null;
+      await ready.catch(() => undefined);
+      for (const entry of entries) {
+        if (entry.definition.validate !== true) continue;
+        const reason = await validateEntry(entry, candidate);
+        if (reason !== null) return reason;
+      }
+      return null;
     },
     dataChanged(previous: Record<string, unknown>, next: Record<string, unknown>): void {
       if (disposed) return;

@@ -366,6 +366,15 @@ export function FunctionsEditor({
                 />
                 Mouse input
               </label>
+              <label className="functions-pointer-input">
+                <input
+                  type="checkbox"
+                  aria-label="Function data validation"
+                  checked={selected.validate === true}
+                  onChange={(event) => updateSelected({ validate: event.target.checked })}
+                />
+                Validate data
+              </label>
               <p className="functions-note">
                 Adds ctx.pointer: the latest mouse position in composition pixels, or null outside
                 the preview. Read it during an action or scheduled tick; moving the mouse does not
@@ -479,6 +488,8 @@ export function FunctionsEditor({
                 The function receives ctx.state, ctx.data, ctx.event and ctx.nowMs; Mouse input adds
                 ctx.pointer. State is temporary playback state. Return state, an output data patch,
                 mapped actions/media, or wakeAt (a future time in milliseconds, null to stop ticks).
+                Validate data adds a validate event whose result reject: "reason" refuses the load
+                or update.
               </p>
               <pre className="functions-api">
                 {

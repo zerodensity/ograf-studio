@@ -1986,6 +1986,7 @@ const engineOperationVariants = [
               name: z.string().min(1).max(128),
               enabled: z.boolean(),
               pointer: z.boolean().optional(),
+              validate: z.boolean().optional(),
               source: z
                 .string()
                 .min(1)

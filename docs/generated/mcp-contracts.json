@@ -1692,6 +1692,7 @@
                           "name": { "$ref": "#/$defs/h" },
                           "enabled": { "type": "boolean" },
                           "pointer": { "type": "boolean" },
+                          "validate": { "type": "boolean" },
                           "source": { "$ref": "#/$defs/4" },
                           "inputs": {},
                           "outputs": {},

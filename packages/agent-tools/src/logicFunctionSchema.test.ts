@@ -56,3 +56,10 @@ describe('generic function operation schema', () => {
     ).toBe(false);
   });
 });
+
+describe('validate declaration', () => {
+  it('accepts the validate flag only as a boolean', () => {
+    expect(parse([{ ...definition, validate: true }]).success).toBe(true);
+    expect(parse([{ ...definition, validate: 'yes' }]).success).toBe(false);
+  });
+});

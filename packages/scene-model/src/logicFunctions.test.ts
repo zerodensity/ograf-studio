@@ -176,3 +176,26 @@ describe('reusable function contracts', () => {
     expect(logicFunctionJsonErrors(Object.assign(Object.create(null), { score: 7 }))).toEqual([]);
   });
 });
+
+describe('validate declaration', () => {
+  it('accepts a boolean validate flag and rejects other values', () => {
+    const composition = { dataFields: [], customActions: [], mediaCues: [] };
+    const base = {
+      type: 'javascript',
+      version: 1,
+      id: 'a',
+      name: 'A',
+      enabled: true,
+      source: '() => ({})',
+      inputs: {},
+      outputs: {},
+      actions: [],
+    };
+    expect(validateLogicFunctionDefinitions([{ ...base, validate: true }], composition)).toEqual(
+      [],
+    );
+    expect(
+      validateLogicFunctionDefinitions([{ ...base, validate: 1 }], composition).join(),
+    ).toContain('validate must be a boolean');
+  });
+});

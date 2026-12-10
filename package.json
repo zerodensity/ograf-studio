@@ -54,7 +54,8 @@
     "license:generate": "node scripts/generateStudioRuntimeLicense.mjs",
     "license:check": "node scripts/generateStudioRuntimeLicense.mjs --check",
     "hooks:install": "node scripts/installGitHooks.mjs",
-    "hooks:test": "node --test scripts/installGitHooks.test.mjs"
+    "hooks:test": "node --test scripts/installGitHooks.test.mjs",
+    "e2e:logic-reject": "tsx --test scripts/e2eLogicFunctionReject.test.ts"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",
