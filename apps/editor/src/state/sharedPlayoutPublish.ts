@@ -52,6 +52,8 @@ export interface SharedPlayoutLinks {
   operatorUrl: string;
   /** The operator controls laid out as a panel, for a custom browser dock in OBS. */
   dockUrl: string;
+  /** Whether this server requires a pairing code even for a same-computer Dock. */
+  dockPairingRequired?: boolean;
 }
 
 export type SharedPlayoutFeedTarget =
@@ -95,6 +97,7 @@ function browserLinks(value: Partial<SharedPlayoutLinks>): SharedPlayoutLinks {
     outputUrl: link(value.outputUrl),
     operatorUrl: link(value.operatorUrl),
     dockUrl: link(value.dockUrl),
+    dockPairingRequired: value.dockPairingRequired !== false,
   };
 }
 

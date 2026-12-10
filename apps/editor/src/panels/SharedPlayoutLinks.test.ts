@@ -14,6 +14,7 @@ vi.mock('../state/sharedPlayoutEditor', () => ({
       outputUrl: 'http://127.0.0.1:4320/output/',
       operatorUrl: 'http://127.0.0.1:4320/control/',
       dockUrl: 'http://127.0.0.1:4320/dock/',
+      dockPairingRequired: false,
     },
     preparingName: null,
     publicationName: null,
@@ -29,6 +30,7 @@ it('allows explicit browser pairing before a template is published without issui
   expect(html).toContain('Open a template to start the shared Live session.');
   expect(html).toContain('href="http://127.0.0.1:4320/control/"');
   expect(html).toContain('href="http://127.0.0.1:4320/dock/"');
+  expect(html).toContain('The Dock opens directly on the Studio computer.');
   expect(html).toMatch(/<button type="button">Create pairing code<\/button>/);
   expect(html).not.toContain('aria-label="Browser pairing code"');
   expect(issue).not.toHaveBeenCalled();

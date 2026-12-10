@@ -10,7 +10,7 @@ export interface StandaloneServerOptions {
   help: boolean;
   printSetupPrompt?: true;
   exportSkillPath?: string;
-  playout?: { host: string; port: number };
+  playout?: { host: string; port: number; requireDockPairing: boolean };
 }
 
 export const OGRAF_STUDIO_STANDALONE_VERSION = '0.40.1';
@@ -125,6 +125,7 @@ export function parseStandaloneServerOptions(
   let playoutPort: number | undefined;
   let playoutHost: string | undefined;
   let noPlayout = false;
+  let requireDockPairing = false;
   const { exportFlag, promptFlag } = OGRAF_CLIENT_SETUP;
 
   for (let index = 0; index < args.length; index += 1) {
@@ -135,6 +136,10 @@ export function parseStandaloneServerOptions(
     }
     if (argument === '--no-open') {
       openBrowser = false;
+      continue;
+    }
+    if (argument === '--require-dock-pairing') {
+      requireDockPairing = true;
       continue;
     }
     if (argument === '--no-playout') {
@@ -184,8 +189,8 @@ export function parseStandaloneServerOptions(
 
   if (printSetupPrompt && exportSkillPath)
     throw new Error(`Choose either ${promptFlag} or ${exportFlag}.`);
-  if (noPlayout && (playoutHost || playoutPort))
-    throw new Error('--no-playout cannot be combined with a shared playout address or port.');
+  if (noPlayout && (playoutHost || playoutPort || requireDockPairing))
+    throw new Error('--no-playout cannot be combined with shared playout options.');
   if (playoutPort === port)
     throw new Error('--playout-port must differ from the editor and MCP port.');
   const defaultPlayoutPort = port <= 65_533 ? port + 2 : port - 2;
@@ -201,6 +206,7 @@ export function parseStandaloneServerOptions(
           playout: {
             host: playoutHost ?? defaultPlayoutHost(interfaces),
             port: playoutPort ?? defaultPlayoutPort,
+            requireDockPairing,
           },
         }
       : {}),
@@ -215,6 +221,7 @@ Options:
   --port <number>       HTTP/MCP port (default: 4318)
   --playout-port <number>  Live preview port (default: editor port + 2)
   --playout-host <IP>      Live preview interface IP (default: private LAN IPv4 or loopback)
+  --require-dock-pairing  Require a pairing code for the Dock on this computer
   --no-playout            Disable the live preview listener
   --workspace <path>   Writable project workspace
   --open               Open the editor in the default browser

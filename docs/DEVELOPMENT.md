@@ -162,17 +162,21 @@ its commands on that copy only and sends nothing to the server, so no other page
 dock therefore runs two copies of the graphic.
 
 The fixed operator and dock entry points are `/control/` and `/dock/` on the shared playout
-listener. First use pairs that browser profile using an eight-digit code created from Studio's
-existing playout-links section. `POST /api/shared-playout/pairing-code` is a same-origin Studio
-request without a body and returns `{code, expiresAt}` with the expiry in epoch milliseconds.
-Codes last five minutes, work once, and are replaced when Studio generates a new code. Pairing
-works before a publication exists. OBS and Chrome pair separately, and each remembers pairing
-on reload.
+listener. A Dock browser connecting directly from the Studio computer opens without a code.
+Launch Studio with `--require-dock-pairing` to require pairing there too. The server compares the
+connection's TCP endpoints with the bound interface to recognize same-computer traffic, so a
+reverse proxy on the Studio computer should use `--require-dock-pairing`. The Operator link and
+connections from other computers require pairing.
+
+`POST /api/shared-playout/pairing-code` is a same-origin Studio request without a body and returns
+`{code, expiresAt}` with the expiry in epoch milliseconds. Codes last five minutes, work once, and
+are replaced when Studio generates a new code. Pairing works before a publication exists. OBS and
+Chrome pair separately, and each remembers pairing on reload.
 
 Keep pairing scoped to the playout address and port. Browser cookies are not intrinsically
 port-scoped, so separate listeners must not reuse another listener's authorization. The editor/MCP
 port remains distinct from the playout port. Viewer and Output links provide read-only access.
-Operators still press Take to bring a graphic on air after pairing.
+Operators press Take to bring a graphic on air.
 
 Legacy secret-bearing control links remain supported. Studio creates their key once and keeps it
 in `playout-operator-key` in the user's Studio settings folder

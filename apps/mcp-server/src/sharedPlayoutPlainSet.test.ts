@@ -57,7 +57,9 @@ async function listen(server: Server) {
 }
 async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2]) {
   const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
-  const host = createSharedPlayoutHost('127.0.0.1', assets, limits, legacyOperatorKey);
+  const host = createSharedPlayoutHost('127.0.0.1', assets, limits, legacyOperatorKey, {
+    requireDockPairing: true,
+  });
   hosts.push(host);
   const lan = await listen(host.httpServer);
   const app = express();

@@ -68,11 +68,21 @@ async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
         );
       return response.result.value;
     };
+    const authorized = (entry) =>
+      waitFor(`the authorized ${new URL(entry).pathname} view`, () =>
+        evaluate(async (expected) => {
+          if (location.href !== expected || !document.querySelector('#layout')) return false;
+          const response = await fetch('./state');
+          return response.ok && (await response.json()).canControl === true;
+        }, entry).catch(() => false),
+      );
     await send('Page.enable');
     await send('Page.navigate', { url: dockUrl });
-    await waitFor('the fixed Dock pairing form', () =>
+    await authorized(dockUrl);
+    await send('Page.navigate', { url: operatorUrl });
+    await waitFor('the fixed Operator pairing form', () =>
       evaluate(
-        () => location.pathname === '/dock/' && !!document.querySelector('form #code'),
+        () => location.pathname === '/control/' && !!document.querySelector('form #code'),
       ).catch(() => false),
     );
     assert.equal(
@@ -86,23 +96,13 @@ async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
       input.dispatchEvent(new Event('input', { bubbles: true }));
       input.form.requestSubmit();
     }, code);
-    const authorized = (entry) =>
-      waitFor(`the paired ${new URL(entry).pathname} view`, () =>
-        evaluate(async (expected) => {
-          if (location.href !== expected || !document.querySelector('#layout')) return false;
-          const response = await fetch('./state');
-          return response.ok && (await response.json()).canControl === true;
-        }, entry).catch(() => false),
-      );
-    await authorized(dockUrl);
+    await authorized(operatorUrl);
     const beforeReload = (await send('Page.getFrameTree')).frameTree.frame.loaderId;
     await send('Page.reload');
-    await waitFor('the Dock document to reload', async () => {
+    await waitFor('the Operator document to reload', async () => {
       const frame = (await send('Page.getFrameTree')).frameTree.frame;
-      return frame.url === dockUrl && frame.loaderId !== beforeReload;
+      return frame.url === operatorUrl && frame.loaderId !== beforeReload;
     });
-    await authorized(dockUrl);
-    await send('Page.navigate', { url: operatorUrl });
     await authorized(operatorUrl);
     for (const entry of [dockUrl, operatorUrl]) {
       const parsed = new URL(entry);
@@ -110,7 +110,7 @@ async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
       assert.equal(parsed.hash, '', 'A fixed browser link exposed a fragment capability');
       assert(!entry.includes(code), 'A fixed browser link exposed the pairing code');
     }
-    console.log('Fixed Dock paired, survived refresh, and authorized the fixed Control view.');
+    console.log('Local Dock opened directly and fixed Operator pairing survived refresh.');
   } finally {
     await chrome.send('Target.closeTarget', { targetId });
   }
