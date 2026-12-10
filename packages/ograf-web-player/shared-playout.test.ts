@@ -868,11 +868,20 @@ describe('shared playout startup recovery', () => {
     divider.emit('pointermove', { pointerId: 1, clientX: 230 });
     expect(width()).toBe('234px');
     expect(divider.getAttribute('aria-valuenow')).toBe('234');
+    expect(storage.setItem).toHaveBeenCalledTimes(1);
     divider.emit('lostpointercapture');
+    expect(storage.setItem).toHaveBeenLastCalledWith(
+      'ograf-dock-templates',
+      JSON.stringify({ width: 234, collapsed: false }),
+    );
     divider.emit('pointermove', { pointerId: 1, clientX: 190 });
     expect(width()).toBe('234px');
 
     toggle.click();
+    expect(storage.setItem).toHaveBeenLastCalledWith(
+      'ograf-dock-templates',
+      JSON.stringify({ width: 234, collapsed: true }),
+    );
     toggle.click();
     expect(width()).toBe('234px');
     viewport.innerWidth = 360;
@@ -881,9 +890,54 @@ describe('shared playout startup recovery', () => {
     viewport.innerWidth = 578;
     viewport.emit('resize');
     expect(width()).toBe('234px');
+    expect(storage.setItem).toHaveBeenCalledTimes(4);
     divider.emit('keydown', { key: 'End' });
+    expect(storage.setItem).toHaveBeenLastCalledWith(
+      'ograf-dock-templates',
+      JSON.stringify({ width: 260, collapsed: false }),
+    );
     expect(width()).toBe('260px');
     expect(divider.getAttribute('aria-valuemax')).toBe('260');
+  });
+
+  it.each([
+    { width: 230, collapsed: true, expected: 'collapsed' },
+    { width: 230, collapsed: false, expected: 'expanded' },
+  ])('restores a saved $expected Templates sidebar without writing on load', async (preference) => {
+    dom.documentElement.dataset.dock = '';
+    Object.assign(window, { innerWidth: 578 });
+    storage.getItem.mockImplementation((key) =>
+      key === 'ograf-dock-templates' ? JSON.stringify(preference) : null,
+    );
+    mountGraphic
+      .mockResolvedValueOnce(coordinatedPlayer().copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.templates).toBe(preference.expected));
+    expect(node('#layout').style.getPropertyValue('--dock-templates-width')).toBe('230px');
+    expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('keeps the Templates sidebar interactive when local storage is unavailable', async () => {
+    dom.documentElement.dataset.dock = '';
+    Object.assign(window, { innerWidth: 578 });
+    storage.getItem.mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+    storage.setItem.mockImplementation(() => {
+      throw new Error('Storage unavailable');
+    });
+    mountGraphic
+      .mockResolvedValueOnce(coordinatedPlayer().copy)
+      .mockResolvedValueOnce(coordinatedPlayer().copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.templates).toBe('collapsed'));
+    node('#dock-templates-toggle').click();
+    expect(node('#layout').dataset.templates).toBe('expanded');
+    node('#dock-templates-resize').emit('keydown', { key: 'End' });
+    expect(node('#layout').style.getPropertyValue('--dock-templates-width')).toBe('260px');
   });
 
   it.each([
