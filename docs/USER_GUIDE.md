@@ -605,19 +605,22 @@ Docks…** in OBS, give the dock a name and paste the link as its URL. The dock 
 use the fixed paths **`/dock/`** and **`/control/`** on the shared playout address and stay the same
 after Studio restarts.
 
-On first use, choose **Create pairing code** beside Studio's playout links. Enter that eight-digit
-code in the browser or OBS dock that asks to pair. It expires after five minutes, works once, and
-creating another code replaces the previous one. Pair each browser profile separately: entering
-the code in Chrome does not pair OBS's own browser. The paired profile remembers authorization
-when reloaded, including the OBS dock. Clearing its browser data requires a new code. Pairing is
+The Dock opens directly on the Studio computer. Pairing is required for the Operator link and for
+a Dock running on a different computer. To require pairing on the Studio computer as well, start
+Studio with `--require-dock-pairing`.
+
+When a page asks to pair, choose **Create pairing code** beside Studio's playout links and enter the
+eight-digit code there. It expires after five minutes, works once, and creating another code replaces
+the previous one. Chrome and OBS each need their own code when pairing is required. A paired profile
+keeps authorization on reload and needs a new code after its browser data is cleared. Pairing is
 available before opening a template. The page waits for Studio to publish one.
 
-Use the address and port in the copied link. Another Studio instance or browser profile needs its
-own pairing. Existing links containing a secret control key still work. Treat those older links
-like a password.
+Use the address and port in the copied link. Existing links containing a secret control key still
+work. Treat those older links like a password.
 
-The dock shows two small monitors, **Preview** and **Program**, with the controls and data fields
-open below them. Every command has a button in each of two sets:
+The dock shows two small monitors, **Preview** and **Program**. Playback buttons are immediately
+below the monitors, followed by data fields and custom actions. The controls are grouped into two
+sets:
 
 - **Program** buttons act on the Live session, so the Output link and every viewer follow, as do
   the controls in Studio.

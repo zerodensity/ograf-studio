@@ -115,6 +115,8 @@ export function SharedPlayoutLinks() {
           </p>
           <p className="preview-export-status">
             Add the dock link as a custom browser dock in OBS to control this session from there.
+            {links.dockPairingRequired === false &&
+              ' The Dock opens directly on the Studio computer.'}{' '}
             The fixed dock and operator links stay the same after Studio restarts.
           </p>
           <div className="preview-controls-row">
@@ -133,9 +135,9 @@ export function SharedPlayoutLinks() {
             )}
           </div>
           <p className="preview-export-status">
-            Enter the code in the browser or OBS dock you want to pair. Each code works once and
-            expires after five minutes. Creating a new code replaces the previous one. OBS and
-            Chrome pair separately, and each remembers pairing on reload.
+            When the Operator link or Dock asks to pair, enter the code in that browser. Each code
+            works once and expires after five minutes. Creating a new code replaces the previous
+            one. OBS and Chrome pair separately, and each remembers pairing on reload.
           </p>
           {pairingStatus && (
             <p className="preview-export-status" role="status">

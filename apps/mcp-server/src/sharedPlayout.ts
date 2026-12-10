@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { isIP } from 'node:net';
 import { extname } from 'node:path';
 import express, {
   type Express,
@@ -395,6 +396,7 @@ export function createSharedPlayoutHost(
   assets: Assets,
   limits: Partial<typeof defaults> = {},
   operatorToken = createSharedPlayoutOperatorKey(),
+  { requireDockPairing = false }: { requireDockPairing?: boolean } = {},
 ) {
   const cap = { ...defaults, ...limits };
   const packages = new Map<string, Publication>();
@@ -429,6 +431,7 @@ export function createSharedPlayoutHost(
     outputUrl: outputEntryUrl().href,
     operatorUrl: operatorEntryUrl().href,
     dockUrl: dockEntryUrl().href,
+    dockPairingRequired: requireDockPairing,
   });
   const dockTemplates = (audience: Audience, root: string) => {
     if (!plainSet || (audience !== 'studio' && audience !== 'operator')) return {};
@@ -474,18 +477,6 @@ export function createSharedPlayoutHost(
           .sort((a, b) => a.sequence - b.sequence)
       : [],
   });
-
-  function requireOperator(request: Request, _response: Response, next: NextFunction) {
-    if (request.params.token !== operatorToken)
-      throw new PlayoutError(404, 'Unknown playout link.');
-    next();
-  }
-
-  function requirePairedOperator(request: Request, _response: Response, next: NextFunction) {
-    if (!pairing.hasPairedBrowser(request))
-      throw new PlayoutError(401, 'Pair this browser in Studio to control playout.');
-    next();
-  }
 
   const requirePlayoutOrigin =
     (required: boolean): RequestHandler =>
@@ -536,13 +527,43 @@ export function createSharedPlayoutHost(
 
   const allowView: RequestHandler = (_request, _response, next) => next();
   const operatorRoutes = [
-    { path: '/control', root: '/control/', access: 'paired' },
-    { path: '/dock', root: '/dock/', access: 'paired' },
+    { path: '/control', root: '/control/', access: 'fixed' },
+    { path: '/dock', root: '/dock/', access: 'fixed' },
     { path: '/control/:token', root: operatorPath, access: 'legacy' },
   ] as const;
   type OperatorRoute = (typeof operatorRoutes)[number];
-  const operatorGuard = (access: OperatorRoute['access']) =>
-    access === 'paired' ? requirePairedOperator : requireOperator;
+
+  function operatorAccess(request: Request, route: OperatorRoute) {
+    if (route.access === 'legacy') return request.params.token === operatorToken ? 'legacy' : null;
+    if (pairing.hasPairedBrowser(request)) return 'paired';
+    if (route.path !== '/dock' || requireDockPairing) return null;
+
+    // A browser connecting directly through this machine's LAN address uses that address
+    // at both endpoints. Forwarding headers can signal a proxy, never authorize a client.
+    const forwarded = Object.keys(request.headers).some(
+      (name) => name === 'forwarded' || name === 'x-real-ip' || name.startsWith('x-forwarded-'),
+    );
+    const { localAddress, remoteAddress } = request.socket;
+    const bound = httpServer.address();
+    const sameHost =
+      !forwarded &&
+      remoteAddress !== undefined &&
+      isIP(remoteAddress) !== 0 &&
+      remoteAddress === localAddress &&
+      typeof bound === 'object' &&
+      bound?.address === localAddress;
+    return sameHost ? 'local' : null;
+  }
+
+  const operatorGuard =
+    (route: OperatorRoute): RequestHandler =>
+    (request, _response, next) => {
+      if (!operatorAccess(request, route)) {
+        if (route.access === 'legacy') throw new PlayoutError(404, 'Unknown playout link.');
+        throw new PlayoutError(401, 'Pair this browser in Studio to control playout.');
+      }
+      next();
+    };
 
   function mountView(
     view:
@@ -550,17 +571,16 @@ export function createSharedPlayoutHost(
   ) {
     const { path, audience } = view;
     const root = audience === 'operator' ? view.root : `${path}/`;
-    const authorize = audience === 'operator' ? operatorGuard(view.access) : allowView;
-    const paired = audience === 'operator' && view.access === 'paired';
-    const authorizePage = paired ? allowView : authorize;
+    const authorize = audience === 'operator' ? operatorGuard(view) : allowView;
+    const fixedOperator = audience === 'operator' && view.access === 'fixed';
+    const authorizePage = fixedOperator ? allowView : authorize;
     app.get(path, authorizePage, (_request, response) => {
       response.redirect(307, root);
     });
     app.get(`${path}/`, authorizePage, (request, response) => {
-      const page =
-        paired && !pairing.hasPairedBrowser(request)
-          ? 'shared-playout-pair.html'
-          : 'shared-playout.html';
+      const access = fixedOperator ? operatorAccess(request, view) : null;
+      if (access === 'local') response.set('Content-Security-Policy', "frame-ancestors 'self'");
+      const page = fixedOperator && !access ? 'shared-playout-pair.html' : 'shared-playout.html';
       response.type('html').send(assets.get(page));
     });
     for (const name of SHARED_PLAYOUT_ASSET_FILES) {
@@ -659,9 +679,10 @@ export function createSharedPlayoutHost(
     },
   );
 
-  function mountOperatorActions({ path, access }: OperatorRoute) {
-    const authorize = operatorGuard(access);
-    const validateOrigin = requirePlayoutOrigin(access === 'paired');
+  function mountOperatorActions(route: OperatorRoute) {
+    const { path, access } = route;
+    const authorize = operatorGuard(route);
+    const validateOrigin = requirePlayoutOrigin(access === 'fixed');
     app.get(
       `${path}/catalog/:catalogId/:candidateToken/package/*path`,
       authorize,
