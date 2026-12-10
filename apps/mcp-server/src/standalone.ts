@@ -110,6 +110,7 @@ async function main(): Promise<void> {
         await loadSharedPlayoutAssets(embeddedPlayoutAssets),
         {},
         operatorKey,
+        { requireDockPairing: options.playout.requireDockPairing },
       );
     } catch (error) {
       warnPlayoutUnavailable(error);

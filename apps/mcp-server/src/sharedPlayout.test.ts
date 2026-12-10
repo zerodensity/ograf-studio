@@ -1,5 +1,6 @@
-import type { Server } from 'node:http';
+import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { networkInterfaces } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   loadTransitionTargets,
@@ -94,16 +95,16 @@ const streamDeckSet = {
 const servers: Server[] = [];
 const hosts: ReturnType<typeof createSharedPlayoutHost>[] = [];
 
-async function listen(server: Server, port = 0): Promise<string> {
+async function listen(server: Server, port = 0, host = '127.0.0.1'): Promise<string> {
   servers.push(server);
   await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
-    server.listen(port, '127.0.0.1', () => {
+    server.listen(port, host, () => {
       server.off('error', reject);
       resolve();
     });
   });
-  return `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  return `http://${host}:${(server.address() as AddressInfo).port}/`;
 }
 
 afterEach(async () => {
@@ -115,11 +116,17 @@ afterEach(async () => {
   );
 });
 
-async function setup(limits?: Parameters<typeof createSharedPlayoutHost>[2], publicPort = 0) {
+async function setup(
+  limits?: Parameters<typeof createSharedPlayoutHost>[2],
+  publicPort = 0,
+  { bindHost = '127.0.0.1', requireDockPairing = true } = {},
+) {
   const assets = new Map(SHARED_PLAYOUT_ASSET_FILES.map((name) => [name, Buffer.from(name)]));
-  const host = createSharedPlayoutHost('127.0.0.1', assets, limits, legacyOperatorKey);
+  const host = createSharedPlayoutHost(bindHost, assets, limits, legacyOperatorKey, {
+    requireDockPairing,
+  });
   hosts.push(host);
-  const lan = await listen(host.httpServer, publicPort);
+  const lan = await listen(host.httpServer, publicPort, bindHost);
   const editor = await listen(createOGrafAuthoringHost({ sharedPlayout: host }).httpServer);
   return { editor, lan, host };
 }
@@ -189,6 +196,104 @@ function pairedPost(url: string, body: unknown, cookie: string, origin = new URL
   });
 }
 
+describe('same-computer fixed Dock access', () => {
+  it('opens the Dock without a cookie while the Operator and write origins remain protected', async () => {
+    const { editor, lan, host } = await setup(undefined, 0, { requireDockPairing: false });
+    const { dockUrl, fixedOperatorUrl, publicationId } = await publish(editor);
+    expect(host.entryLinks().dockPairingRequired).toBe(false);
+    const localPage = await fetch(dockUrl);
+    expect(localPage.headers.get('content-security-policy')).toBe("frame-ancestors 'self'");
+    expect(await localPage.text()).toBe('shared-playout.html');
+    expect(await (await fetch(fixedOperatorUrl)).text()).toBe('shared-playout-pair.html');
+    const { cookie } = await pairBrowser(editor, fixedOperatorUrl);
+    const pairedPage = await fetch(dockUrl, { headers: { Cookie: cookie } });
+    expect(pairedPage.headers.has('content-security-policy')).toBe(false);
+    expect(await pairedPage.text()).toBe('shared-playout.html');
+    for (const prefix of ['preview/', 'output/'])
+      expect((await fetch(lan + prefix)).headers.has('content-security-policy')).toBe(false);
+    const proxied = await fetch(dockUrl + 'state', { headers: { 'X-Forwarded-For': '127.0.0.1' } });
+    expect(proxied.status).toBe(401);
+    expect((await fetch(dockUrl + 'shared-playout.js')).status).toBe(200);
+    expect(await (await fetch(dockUrl + 'state')).json()).toMatchObject({
+      publicationId,
+      canControl: true,
+    });
+    const stream = await fetch(dockUrl + 'events');
+    try {
+      expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    } finally {
+      await stream.body?.cancel();
+    }
+    const origin = new URL(lan).origin;
+    const command = {
+      publicationId,
+      expectedRevision: 1,
+      requestId: 'local-dock-stop',
+      command: { kind: 'stop' },
+    };
+    expect((await post(dockUrl + 'command', command)).status).toBe(403);
+    expect((await post(dockUrl + 'command', command, 'http://elsewhere.invalid')).status).toBe(403);
+    expect((await post(fixedOperatorUrl + 'command', command, origin)).status).toBe(401);
+    expect(await (await post(dockUrl + 'command', command, origin)).json()).toEqual({
+      revision: 2,
+    });
+  });
+
+  it('requires a different TCP peer to pair regardless of forwarded headers', async () => {
+    const { lan } = await setup(undefined, 0, { requireDockPairing: false });
+    const fromDifferentPeer = (path: string, method = 'GET') =>
+      new Promise<{ status?: number; body: string }>((resolve, reject) => {
+        request(
+          new URL(path, lan),
+          {
+            method,
+            localAddress: '127.0.0.2',
+            headers: {
+              Origin: new URL(lan).origin,
+              Forwarded: 'for=127.0.0.1',
+              'X-Forwarded-For': '127.0.0.1',
+            },
+          },
+          (response) => {
+            let body = '';
+            response.setEncoding('utf8');
+            response.on('data', (chunk) => (body += chunk));
+            response.on('end', () => resolve({ status: response.statusCode, body }));
+            response.on('error', reject);
+          },
+        )
+          .on('error', reject)
+          .end();
+      });
+    expect(await fromDifferentPeer('dock/')).toEqual({
+      status: 200,
+      body: 'shared-playout-pair.html',
+    });
+    expect((await fromDifferentPeer('dock/state')).status).toBe(401);
+    expect((await fromDifferentPeer('dock/command', 'POST')).status).toBe(401);
+  });
+
+  const privateInterface = Object.values(networkInterfaces())
+    .flat()
+    .find(
+      (entry) =>
+        entry?.family === 'IPv4' &&
+        !entry.internal &&
+        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address),
+    );
+  it.skipIf(!privateInterface)(
+    'recognizes the Studio computer at its advertised LAN address',
+    async () => {
+      const { lan } = await setup(undefined, 0, {
+        bindHost: privateInterface!.address,
+        requireDockPairing: false,
+      });
+      expect(await (await fetch(lan + 'dock/')).text()).toBe('shared-playout.html');
+      expect(await (await fetch(lan + 'dock/state')).json()).toMatchObject({ canControl: true });
+    },
+  );
+});
+
 describe('fixed browser playout pairing', () => {
   it('advertises fixed links without the operator key and serves a public pairing shell', async () => {
     const { editor, lan, host } = await setup();
@@ -197,6 +302,7 @@ describe('fixed browser playout pairing', () => {
       outputUrl: `${lan}output/`,
       operatorUrl: `${lan}control/`,
       dockUrl: `${lan}dock/`,
+      dockPairingRequired: true,
     };
     expect(host.entryLinks()).toEqual(expected);
     const status = await (await fetch(`${editor}api/shared-playout/status`)).json();
@@ -875,6 +981,7 @@ describe('shared playout host', () => {
       outputUrl: lan + 'output/',
       operatorUrl: `${lan}control/`,
       dockUrl: `${lan}dock/`,
+      dockPairingRequired: true,
     });
     const waiting = await fetch(viewerUrl);
     expect(waiting.headers.get('cache-control')).toContain('no-store');

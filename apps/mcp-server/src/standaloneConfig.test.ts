@@ -37,7 +37,7 @@ describe('standalone server configuration', () => {
       workspaceRoot,
       openBrowser: true,
       help: false,
-      playout: { host: '127.0.0.1', port: 4402 },
+      playout: { host: '127.0.0.1', port: 4402, requireDockPairing: false },
     });
   });
 
@@ -63,10 +63,12 @@ describe('standalone server configuration', () => {
     ).toEqual({
       host: '192.168.0.4',
       port: 4320,
+      requireDockPairing: false,
     });
     expect(parseStandaloneServerOptions([], {}, undefined, {}).playout).toEqual({
       host: '127.0.0.1',
       port: 4320,
+      requireDockPairing: false,
     });
     expect(parseStandaloneServerOptions(['--port=65535'], {}, undefined, {}).playout?.port).toBe(
       65533,
@@ -80,18 +82,20 @@ describe('standalone server configuration', () => {
     ).toEqual({
       host: '127.0.0.1',
       port: 4401,
+      requireDockPairing: false,
     });
     expect(
       parseStandaloneServerOptions(['--playout-port', '4401', '--playout-host', '192.168.0.4'], {})
         .playout,
-    ).toEqual({ host: '192.168.0.4', port: 4401 });
+    ).toEqual({ host: '192.168.0.4', port: 4401, requireDockPairing: false });
     expect(
       parseStandaloneServerOptions(['--playout-port=4401', '--playout-host=::1'], {}).playout,
-    ).toEqual({ host: '::1', port: 4401 });
+    ).toEqual({ host: '::1', port: 4401, requireDockPairing: false });
     expect(() => parseStandaloneServerOptions(['--playout-port=4318'], {})).toThrow(/differ/);
     expect(parseStandaloneServerOptions(['--playout-host=192.168.0.4'], {}).playout).toEqual({
       host: '192.168.0.4',
       port: 4320,
+      requireDockPairing: false,
     });
     expect(() => parseStandaloneServerOptions(['--no-playout', '--playout-port=4401'], {})).toThrow(
       /cannot be combined/,
@@ -102,6 +106,16 @@ describe('standalone server configuration', () => {
     expect(() =>
       parseStandaloneServerOptions(['--playout-port=4401', '--playout-host=0.0.0.0'], {}),
     ).toThrow(/interface IP/);
+  });
+
+  it('can require pairing for the Dock on the Studio computer', () => {
+    expect(
+      parseStandaloneServerOptions(['--require-dock-pairing'], {}, undefined, {}).playout,
+    ).toEqual({ host: '127.0.0.1', port: 4320, requireDockPairing: true });
+    expect(() =>
+      parseStandaloneServerOptions(['--no-playout', '--require-dock-pairing'], {}),
+    ).toThrow(/cannot be combined/);
+    expect(STANDALONE_HELP).toContain('--require-dock-pairing');
   });
 
   it('parses setup commands and retains the requested prompt port', () => {
