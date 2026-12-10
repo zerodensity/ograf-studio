@@ -628,9 +628,10 @@ sets:
   them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
 
 Use **View** at the top of the dock to switch between **Preview + Program** and **Single monitor**.
-Single monitor shows what's on air with the Program controls below it. Selecting a template still
-requires a **Take** before it goes live. The dock remembers your choice in this browser, and changing
-views leaves the live graphic running.
+In Single monitor, use **Monitor** to show **Program** (the default) or the local **Preview**, with
+that monitor's controls below it. Both copies keep their playback state and data drafts when you
+switch monitors. Use a Program **Take** to put a selected template on air. The dock remembers the
+view and monitor choices in this browser. Returning to Preview + Program shows both monitors again.
 
 **Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
 as changed; **Update data** then sends them to the Live session. In a template set, each lane has
