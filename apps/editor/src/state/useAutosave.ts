@@ -24,20 +24,23 @@ export function startAutosave(delayMs = 500): () => void {
       () =>
         void (async () => {
           const project = useProjectStore.getState().project;
-          saveAutosave(project);
           const { projectSet, activeTemplateId } = useProjectSetStore.getState();
           if (projectSet) {
             try {
               const snapshot = activeTemplateId
                 ? saveProjectSetTemplateEdits(projectSet, activeTemplateId, project)
                 : projectSet;
-              if (!(await saveProjectSetAutosave({ projectSet: snapshot, activeTemplateId }))) {
-                await clearProjectSetAutosave();
-              }
-            } catch {
-              await clearProjectSetAutosave();
+              if (
+                !(await saveProjectSetAutosave({ projectSet: snapshot, activeTemplateId })) &&
+                useProjectSetStore.getState().projectSet === projectSet &&
+                useProjectStore.getState().project === project
+              )
+                console.warn('Could not update template set autosave.');
+            } catch (error) {
+              console.warn('Could not prepare template set autosave.', error);
             }
           } else {
+            saveAutosave(project);
             await clearProjectSetAutosave();
           }
         })(),
