@@ -83,6 +83,22 @@ export interface ProjectSetAutosave {
 export type ProjectSetAutosaveInput = Omit<ProjectSetAutosave, 'version'>;
 
 let projectSetAutosaveDatabase: Promise<IDBDatabase> | undefined;
+let projectSetAutosaveGeneration = 0;
+
+function readProjectSetAutosaveFallback(): string | null | undefined {
+  try {
+    return localStorage.getItem(PROJECT_SET_AUTOSAVE_KEY);
+  } catch {
+    return undefined;
+  }
+}
+
+function beginProjectSetAutosaveOperation(): () => boolean {
+  const generation = ++projectSetAutosaveGeneration;
+  const fallback = readProjectSetAutosaveFallback();
+  return () =>
+    generation === projectSetAutosaveGeneration && readProjectSetAutosaveFallback() === fallback;
+}
 
 function openProjectSetAutosaveDatabase(): Promise<IDBDatabase> {
   return (projectSetAutosaveDatabase ??= new Promise((resolve, reject) => {
@@ -117,13 +133,12 @@ function validProjectSetAutosave(value: unknown): value is ProjectSetAutosave {
 
 export async function saveProjectSetAutosave(session: ProjectSetAutosaveInput): Promise<boolean> {
   const record: ProjectSetAutosave = { version: 1, ...session };
-  try {
-    localStorage.setItem(PROJECT_SET_AUTOSAVE_KEY, PROJECT_SET_AUTOSAVE_TOMBSTONE);
-  } catch {
-    // IndexedDB remains the primary store when localStorage is unavailable.
-  }
+  if (!validProjectSetAutosave(record)) return false;
+  // Retain the previous recovery record while the new transaction is pending.
+  const isCurrent = beginProjectSetAutosaveOperation();
   try {
     const db = await openProjectSetAutosaveDatabase();
+    if (!isCurrent()) return false;
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(PROJECT_SET_AUTOSAVE_STORE, 'readwrite');
       transaction.objectStore(PROJECT_SET_AUTOSAVE_STORE).put(record, PROJECT_SET_AUTOSAVE_RECORD);
@@ -132,13 +147,14 @@ export async function saveProjectSetAutosave(session: ProjectSetAutosaveInput): 
         reject(transaction.error ?? new Error('Could not save the template set session.'));
     });
     try {
-      localStorage.removeItem(PROJECT_SET_AUTOSAVE_KEY);
+      if (isCurrent()) localStorage.removeItem(PROJECT_SET_AUTOSAVE_KEY);
     } catch {
       // IndexedDB already has the durable record.
     }
     return true;
   } catch {
     try {
+      if (!isCurrent()) return false;
       localStorage.setItem(PROJECT_SET_AUTOSAVE_KEY, JSON.stringify(record));
       return true;
     } catch {
@@ -148,13 +164,12 @@ export async function saveProjectSetAutosave(session: ProjectSetAutosaveInput): 
 }
 
 export async function loadProjectSetAutosave(): Promise<ProjectSetAutosave | null> {
-  let legacyRecord: string | null = null;
-  try {
-    legacyRecord = localStorage.getItem(PROJECT_SET_AUTOSAVE_KEY);
-    if (legacyRecord === PROJECT_SET_AUTOSAVE_TOMBSTONE) return null;
-  } catch {
-    // Continue with IndexedDB when localStorage is unavailable.
-  }
+  const legacyRecord = readProjectSetAutosaveFallback();
+  if (
+    legacyRecord === PROJECT_SET_AUTOSAVE_TOMBSTONE ||
+    legacyRecord?.startsWith(`${PROJECT_SET_AUTOSAVE_TOMBSTONE}:`)
+  )
+    return null;
   if (legacyRecord) {
     try {
       const parsed: unknown = JSON.parse(legacyRecord);
@@ -182,12 +197,18 @@ export async function loadProjectSetAutosave(): Promise<ProjectSetAutosave | nul
 
 export async function clearProjectSetAutosave(): Promise<void> {
   try {
-    localStorage.setItem(PROJECT_SET_AUTOSAVE_KEY, PROJECT_SET_AUTOSAVE_TOMBSTONE);
+    // A new marker lets a save in another tab detect a later intentional clear.
+    localStorage.setItem(
+      PROJECT_SET_AUTOSAVE_KEY,
+      `${PROJECT_SET_AUTOSAVE_TOMBSTONE}:${crypto.randomUUID()}`,
+    );
   } catch {
     // ignore
   }
+  const isCurrent = beginProjectSetAutosaveOperation();
   try {
     const db = await openProjectSetAutosaveDatabase();
+    if (!isCurrent()) return;
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction(PROJECT_SET_AUTOSAVE_STORE, 'readwrite');
       transaction.objectStore(PROJECT_SET_AUTOSAVE_STORE).delete(PROJECT_SET_AUTOSAVE_RECORD);
