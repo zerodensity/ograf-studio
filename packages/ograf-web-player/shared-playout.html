@@ -112,8 +112,7 @@
         resize: vertical;
       }
       /*
-       * In a dock: the controls stay below the monitors. Operators choose a single Program
-       * monitor or Preview beside Program; viewers see the shared session alone.
+       * Dock operators can show either monitor on its own or both side by side.
        */
       :root[data-dock] #layout {
         display: grid;
@@ -131,7 +130,9 @@
         grid-column: 3;
         border-left: 1px solid #2a2f38;
       }
-      :root[data-dock] #layout[data-preview] #preview-stage {
+      :root[data-dock]
+        #layout:is([data-preview], [data-dock-workflow='single'][data-dock-monitor='preview'])
+        #preview-stage {
         position: relative;
         display: grid;
         place-content: center;
@@ -139,7 +140,7 @@
         grid-area: 3 / 2;
       }
       :root[data-dock] #layout[data-preview] .monitor-caption,
-      :root[data-dock] #layout[data-dock-workflow='single'] #program-caption {
+      :root[data-dock] #layout[data-dock-workflow='single'] .monitor-caption {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
@@ -190,7 +191,12 @@
       #dock-transport > [data-deck='program'] {
         grid-column: -2 / -1;
       }
-      #layout[data-dock-workflow='single'] #dock-transport > [data-deck='preview'] {
+      #layout[data-dock-workflow='single'][data-dock-monitor='program']
+        #dock-transport
+        > [data-deck='preview'],
+      #layout[data-dock-workflow='single'][data-dock-monitor='preview']
+        #dock-transport
+        > [data-deck='program'] {
         display: none;
       }
       #dock-transport :is(.dock-transport-update, #dock-program-take) {
@@ -241,6 +247,8 @@
         display: flex;
         grid-area: 1 / 2 / auto / -1;
         align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
         min-width: 0;
         padding: 3px 6px;
         border-bottom: 1px solid #343c49;
@@ -253,9 +261,8 @@
         gap: 5px;
         min-width: 0;
       }
-      #dock-workflow {
+      #dock-workflow-toolbar select {
         box-sizing: border-box;
-        width: 152px;
         max-width: 100%;
         min-width: 0;
         height: 22px;
@@ -266,25 +273,36 @@
         color: inherit;
         font: inherit;
       }
-      #dock-workflow:focus-visible {
+      #dock-workflow {
+        width: 152px;
+      }
+      #dock-monitor {
+        width: 88px;
+      }
+      #dock-workflow-toolbar select:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 1px;
       }
-      :root[data-dock] #layout[data-dock-workflow='single'] :is(#stage, #program-caption) {
+      :root[data-dock]
+        #layout[data-dock-workflow='single']
+        :is(#stage, #program-caption, #preview-stage, #preview-caption) {
         grid-column: 2 / -1;
         border-left: 0;
       }
       :root[data-dock]
-        #layout[data-dock-workflow='single']
+        #layout[data-dock-workflow='single'][data-dock-monitor='program']
         :is(
           #preview-stage,
           #preview-caption,
           .dock-native-deck[data-deck='preview']:not([data-next-template='true'])
         ),
       :root[data-dock]
-        #layout[data-dock-workflow='single']
+        #layout[data-dock-workflow='single'][data-dock-monitor='program']
         #operator-fields
-        [data-deck='preview']:not(.dock-native-deck) {
+        [data-deck='preview']:not(.dock-native-deck),
+      :root[data-dock]
+        #layout[data-dock-workflow='single'][data-dock-monitor='preview']
+        :is(#stage, #program-caption, #shared-pointer, #operator-fields [data-deck='program']) {
         display: none !important;
       }
       :root[data-dock] #layout[data-templates='expanded'] {
@@ -495,6 +513,13 @@
         <select id="dock-workflow">
           <option value="dual">Preview + Program</option>
           <option value="single">Single monitor</option>
+        </select>
+      </label>
+      <label id="dock-monitor-control" hidden>
+        <span>Monitor</span>
+        <select id="dock-monitor">
+          <option value="program">Program</option>
+          <option value="preview">Preview</option>
         </select>
       </label>
     </div>

@@ -402,6 +402,8 @@ describe('shared playout startup recovery', () => {
         '#dock-templates-resize',
         '#dock-template-list',
         '#dock-workflow',
+        '#dock-monitor',
+        '#dock-monitor-control',
       ].map((selector) => [selector, new TestNode()]),
     );
     node('#controls').append(
@@ -1797,6 +1799,145 @@ describe('shared playout startup recovery', () => {
     expect(local.play).not.toHaveBeenCalled();
   });
 
+  it('restores the saved Single Preview monitor without taking either copy', async () => {
+    dom.documentElement.dataset.dock = '';
+    storage.getItem.mockImplementation((key: string) => {
+      if (key === 'ograf-dock-workflow') return 'single';
+      if (key === 'ograf-dock-monitor') return 'preview';
+      return null;
+    });
+    const program = nativePlayer('red');
+    const local = nativePlayer('red');
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    expect(storage.getItem).toHaveBeenCalledWith('ograf-dock-monitor');
+    expect(node('#dock-monitor').value).toBe('preview');
+    expect(node('#layout').dataset.dockMonitor).toBe('preview');
+    expect(node('#dock-monitor-control').hidden).toBe(false);
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(local.play).not.toHaveBeenCalled();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(storage.setItem).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it.each([null, 'not-a-monitor'])(
+    'defaults Single monitor to Program for preference %s',
+    async (savedMonitor) => {
+      dom.documentElement.dataset.dock = '';
+      storage.getItem.mockImplementation((key: string) =>
+        key === 'ograf-dock-workflow' ? 'single' : savedMonitor,
+      );
+      const program = nativePlayer('red');
+      const local = nativePlayer('red');
+      mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+      await import('./shared-playout.js');
+      source.emit('snapshot', nativeSnapshot());
+      await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+      expect(node('#dock-monitor').value).toBe('program');
+      expect(node('#layout').dataset.dockMonitor).toBe('program');
+      expect(node('#dock-monitor-control').hidden).toBe(false);
+      expect(local.play).not.toHaveBeenCalled();
+      expect(local.stop).not.toHaveBeenCalled();
+      expect(program.stop).not.toHaveBeenCalled();
+      expect(fetchState).not.toHaveBeenCalled();
+    },
+  );
+
+  it('switches Single Preview and Program reversibly without remounting, stopping rehearsal or changing drafts', async () => {
+    const { program, local, preview, programFields } = await mountFieldDecks({
+      title: { title: 'Title', type: 'string', default: 'Original' },
+    });
+    expect(node('#dock-monitor-control').hidden).toBe(true);
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    node('#dock-monitor').value = 'preview';
+    node('#dock-monitor').emit('change');
+    expect(transportButton('preview', 'Take In ▶').disabled).toBe(false);
+    transportButton('preview', 'Take In ▶').click();
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toContain('Step 1'));
+    const previewInput = preview.querySelectorAll('input')[0]!;
+    const programInput = programFields.querySelectorAll('input')[0]!;
+    previewInput.value = 'Preview draft';
+    previewInput.emit('input');
+    programInput.value = 'Program draft';
+    programInput.emit('input');
+    const previewState = node('#preview-state').textContent;
+    const programState = node('#program-state').textContent;
+    storage.setItem.mockClear();
+
+    for (const monitor of ['program', 'preview', 'program', 'preview']) {
+      node('#dock-monitor').value = monitor;
+      node('#dock-monitor').emit('change');
+      expect(node('#layout').dataset.dockMonitor).toBe(monitor);
+      expect(node('#dock-monitor-control').hidden).toBe(false);
+      expect(nativeDeck('program')).toBe(programFields);
+      expect(nativeDeck('preview')).toBe(preview);
+      expect(nativeDeck('program').querySelectorAll('input')[0]).toBe(programInput);
+      expect(nativeDeck('preview').querySelectorAll('input')[0]).toBe(previewInput);
+      expect(programInput.value).toBe('Program draft');
+      expect(previewInput.value).toBe('Preview draft');
+      expect(node('#preview-state').textContent).toBe(previewState);
+      expect(node('#program-state').textContent).toBe(programState);
+      expect(node('#layout').dataset.revision).toBe('1');
+    }
+    expect(storage.setItem.mock.calls).toEqual([
+      ['ograf-dock-monitor', 'program'],
+      ['ograf-dock-monitor', 'preview'],
+      ['ograf-dock-monitor', 'program'],
+      ['ograf-dock-monitor', 'preview'],
+    ]);
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    expect(local.play).toHaveBeenCalledOnce();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(program.update).not.toHaveBeenCalled();
+    expect(local.update).not.toHaveBeenCalled();
+    expect(program.dispose).not.toHaveBeenCalled();
+    expect(local.dispose).not.toHaveBeenCalled();
+    expect(mountGraphic).toHaveBeenCalledTimes(2);
+    expect(fetchState).not.toHaveBeenCalled();
+
+    node('#dock-workflow').value = 'dual';
+    node('#dock-workflow').emit('change');
+    expect(node('#dock-monitor-control').hidden).toBe(true);
+    expect(node('#layout').dataset.dockMonitor).toBe('preview');
+    expect(programInput.value).toBe('Program draft');
+    expect(previewInput.value).toBe('Preview draft');
+    expect(local.stop).not.toHaveBeenCalled();
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    expect(node('#layout').dataset.dockMonitor).toBe('preview');
+    expect(node('#dock-monitor-control').hidden).toBe(false);
+    expect(local.play).toHaveBeenCalledOnce();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('keeps source switching usable when browser storage cannot be read or written', async () => {
+    storage.getItem.mockImplementation(() => {
+      throw new Error('Storage denied');
+    });
+    storage.setItem.mockImplementation(() => {
+      throw new Error('Storage denied');
+    });
+    const { program, local } = await mountFieldDecks({ title: { type: 'string' } });
+    expect(node('#layout').dataset.dockMonitor).toBe('program');
+    node('#dock-workflow').value = 'single';
+    node('#dock-workflow').emit('change');
+    node('#dock-monitor').value = 'preview';
+    expect(() => node('#dock-monitor').emit('change')).not.toThrow();
+    expect(node('#layout').dataset.dockMonitor).toBe('preview');
+    expect(program.play).toHaveBeenCalledTimes(1);
+    expect(local.play).not.toHaveBeenCalled();
+    expect(local.stop).not.toHaveBeenCalled();
+    expect(program.stop).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
   it.each(['invalid preference', 'storage unavailable'])(
     'defaults to Dual when %s and keeps mode switching usable',
     async (scenario) => {
@@ -1916,6 +2057,13 @@ describe('shared playout startup recovery', () => {
     expect(cards[1]!.dataset.preview).toBe('false');
     expect(cards[0]!.dataset.program).toBe('true');
     expect(fetchState).not.toHaveBeenCalled();
+    for (const monitor of ['preview', 'program']) {
+      node('#dock-monitor').value = monitor;
+      node('#dock-monitor').emit('change');
+      expect(selected.play).not.toHaveBeenCalled();
+      expect(program.stop).not.toHaveBeenCalled();
+      expect(fetchState).not.toHaveBeenCalled();
+    }
     nativeTake().click();
     await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
     expect(fetchState.mock.calls[0]![0]).toBe('./take-template');
@@ -1995,9 +2143,13 @@ describe('shared playout startup recovery', () => {
       source.emit('snapshot', snapshot('current'));
       await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
       const before = node('#layout').dataset.dockWorkflow;
+      const monitorBefore = node('#layout').dataset.dockMonitor;
       node('#dock-workflow').value = 'single';
       node('#dock-workflow').emit('change');
+      node('#dock-monitor').value = 'preview';
+      node('#dock-monitor').emit('change');
       expect(node('#layout').dataset.dockWorkflow).toBe(before);
+      expect(node('#layout').dataset.dockMonitor).toBe(monitorBefore);
       expect(storage.setItem).not.toHaveBeenCalled();
       expect(program.stop).not.toHaveBeenCalled();
       expect(mountGraphic).toHaveBeenCalledOnce();

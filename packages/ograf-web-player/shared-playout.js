@@ -22,6 +22,8 @@ const previewStage = document.querySelector('#preview-stage');
 const previewState = document.querySelector('#preview-state');
 const programState = document.querySelector('#program-state');
 const dockWorkflow = document.querySelector('#dock-workflow');
+const dockMonitor = document.querySelector('#dock-monitor');
+const dockMonitorControl = document.querySelector('#dock-monitor-control');
 const dockTemplates = document.querySelector('#dock-templates');
 const dockTemplatesToggle = document.querySelector('#dock-templates-toggle');
 const dockTemplatesChevron = document.querySelector('#dock-templates-chevron');
@@ -101,13 +103,27 @@ function singleDockWorkflow() {
   return dock && layout.dataset.dockWorkflow === 'single';
 }
 
-function showDockWorkflow(value) {
-  const mode = value === 'single' ? 'single' : 'dual';
-  layout.dataset.dockWorkflow = dockWorkflow.value = mode;
-  if (singleDockWorkflow()) stopPreviewRehearsal(preview);
+function programOnlyDock() {
+  return singleDockWorkflow() && layout.dataset.dockMonitor === 'program';
+}
+
+function refreshDockView() {
   fitStage();
   refreshForms();
   refreshStatus();
+}
+
+function showDockWorkflow(value) {
+  const mode = value === 'single' ? 'single' : 'dual';
+  layout.dataset.dockWorkflow = dockWorkflow.value = mode;
+  dockMonitorControl.hidden = mode !== 'single';
+  if (programOnlyDock()) stopPreviewRehearsal(preview);
+  refreshDockView();
+}
+
+function showDockMonitor(value) {
+  layout.dataset.dockMonitor = dockMonitor.value = value === 'preview' ? 'preview' : 'program';
+  refreshDockView();
 }
 
 function refreshFeedback() {
@@ -181,7 +197,7 @@ function refreshStatus() {
     button.disabled =
       button.dataset.unavailable === 'true' ||
       (button.dataset.deck === 'preview'
-        ? singleDockWorkflow() ||
+        ? programOnlyDock() ||
           !preview ||
           preview.busy ||
           Boolean(preview.workflowStop) ||
@@ -360,7 +376,7 @@ function mountDockTemplates(lanes, selected, cue) {
           publicationId !== expectedPublication ||
           !activePreview() ||
           !canControl ||
-          (!singleDockWorkflow() && (!preview || preview.busy || preview.workflowStop))
+          (!programOnlyDock() && (!preview || preview.busy || preview.workflowStop))
         )
           return;
         cue(slot.id, state.id);
@@ -404,8 +420,8 @@ function mountDockTemplates(lanes, selected, cue) {
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
     const selection = selected();
-    const single = singleDockWorkflow();
-    const previewSlots = single
+    const programOnly = programOnlyDock();
+    const previewSlots = programOnly
       ? undefined
       : preview?.player.element?.getPlayoutSnapshot?.()?.slots;
     const programSlots = player?.element?.getPlayoutSnapshot?.()?.slots;
@@ -420,8 +436,8 @@ function mountDockTemplates(lanes, selected, cue) {
       card.dataset.program = String(shown(programSlots));
       card.setAttribute('aria-pressed', String(chosen));
       card.disabled =
-        !active || (!single && (!preview || preview.busy || Boolean(preview.workflowStop)));
-      card.title = `${single ? 'Select' : 'Preview'} ${state.name || state.id}`;
+        !active || (!programOnly && (!preview || preview.busy || Boolean(preview.workflowStop)));
+      card.title = `${programOnly ? 'Select' : 'Preview'} ${state.name || state.id}`;
       indicators.replaceChildren();
       if (chosen) indicators.append(element('span', 'Selected'));
       for (const [deck, slots] of [
@@ -605,11 +621,11 @@ function mountNativeDockTemplates() {
     dockTemplates.hidden = !active;
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
-    const single = singleDockWorkflow();
+    const programOnly = programOnlyDock();
     for (const { card, indicators, template } of cards) {
       const selected = selectedTemplateId === template.id;
       const rehearsed =
-        !single &&
+        !programOnly &&
         preview?.catalogId === catalogId &&
         preview.templateId === template.id &&
         preview.currentStep !== undefined;
@@ -619,7 +635,7 @@ function mountNativeDockTemplates() {
       card.dataset.program = String(onAir);
       card.setAttribute('aria-pressed', String(selected));
       card.disabled = !active || Boolean(templateTake);
-      card.title = `${single ? 'Select' : 'Preview'} ${template.name}`;
+      card.title = `${programOnly ? 'Select' : 'Preview'} ${template.name}`;
       indicators.replaceChildren();
       if (selected) indicators.append(element('span', nativeCue ? 'Loading…' : 'Selected'));
       for (const [deck, showing] of [
@@ -717,7 +733,7 @@ async function cueNativeTemplate(template) {
     fitStage();
     mountControls();
     refreshStatus();
-    if (singleDockWorkflow()) {
+    if (programOnlyDock()) {
       copy.prepared = true;
       return;
     }
@@ -1621,7 +1637,7 @@ function mountLaneControls(lanes, actions) {
         lane.select.value = slotId;
         showStates(stateId);
       }
-      if (singleDockWorkflow()) return;
+      if (programOnlyDock()) return;
       const values = previewDeck.values(form);
       previewDeck.run({
         kind: 'action',
@@ -1818,9 +1834,9 @@ function mountNativeDeckControls(kind, copy) {
       if (take) {
         const ready = nativeCandidateReady();
         take.dataset.unavailable = String(!ready);
-        take.hidden = singleDockWorkflow() && !ready;
+        take.hidden = programOnlyDock() && !ready;
         group.dataset.nextTemplate = String(ready);
-        const label = `${singleDockWorkflow() ? 'Next template' : 'Preview'} · ${name}`;
+        const label = `${programOnlyDock() ? 'Next template' : 'Preview'} · ${name}`;
         if (legend.textContent !== label) legend.textContent = label;
       }
       form.refresh(local ? copy.data : data);
@@ -1898,7 +1914,7 @@ async function runGraphicCommand(command, options, currentPublication) {
 /** Runs a Preview button's command on this page's own copy only. */
 async function sendPreviewCommand(command) {
   const copy = preview;
-  if (singleDockWorkflow() || !copy || copy.busy || copy.workflowStop || templateTake) return;
+  if (programOnlyDock() || !copy || copy.busy || copy.workflowStop || templateTake) return;
   if (command.kind !== 'stop') copy.rehearsing = true;
   copy.busy = true;
   showError();
@@ -2357,11 +2373,14 @@ function start() {
 
 if (dock) {
   let savedWorkflow;
+  let savedMonitor;
   try {
     savedWorkflow = window.localStorage.getItem('ograf-dock-workflow');
+    savedMonitor = window.localStorage.getItem('ograf-dock-monitor');
   } catch {
     // Browser docks with storage disabled use the default and can still switch views.
   }
+  showDockMonitor(savedMonitor);
   showDockWorkflow(savedWorkflow);
   dockWorkflow.addEventListener('change', () => {
     if (!canControl) return;
@@ -2370,6 +2389,15 @@ if (dock) {
       window.localStorage.setItem('ograf-dock-workflow', dockWorkflow.value);
     } catch {
       // The current dock can still use the selected view.
+    }
+  });
+  dockMonitor.addEventListener('change', () => {
+    if (!canControl || !singleDockWorkflow()) return;
+    showDockMonitor(dockMonitor.value);
+    try {
+      window.localStorage.setItem('ograf-dock-monitor', dockMonitor.value);
+    } catch {
+      // The current dock can still switch monitors.
     }
   });
   installDockTemplateResize();
