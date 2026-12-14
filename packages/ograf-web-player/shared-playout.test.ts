@@ -397,6 +397,7 @@ describe('shared playout startup recovery', () => {
         '#preview-state',
         '#program-state',
         '#dock-templates',
+        '#dock-templates-position',
         '#dock-templates-toggle',
         '#dock-templates-chevron',
         '#dock-templates-resize',
@@ -874,7 +875,7 @@ describe('shared playout startup recovery', () => {
     divider.emit('lostpointercapture');
     expect(storage.setItem).toHaveBeenLastCalledWith(
       'ograf-dock-templates',
-      JSON.stringify({ width: 234, collapsed: false }),
+      JSON.stringify({ width: 234, collapsed: false, position: 'left' }),
     );
     divider.emit('pointermove', { pointerId: 1, clientX: 190 });
     expect(width()).toBe('234px');
@@ -882,7 +883,7 @@ describe('shared playout startup recovery', () => {
     toggle.click();
     expect(storage.setItem).toHaveBeenLastCalledWith(
       'ograf-dock-templates',
-      JSON.stringify({ width: 234, collapsed: true }),
+      JSON.stringify({ width: 234, collapsed: true, position: 'left' }),
     );
     toggle.click();
     expect(width()).toBe('234px');
@@ -896,15 +897,17 @@ describe('shared playout startup recovery', () => {
     divider.emit('keydown', { key: 'End' });
     expect(storage.setItem).toHaveBeenLastCalledWith(
       'ograf-dock-templates',
-      JSON.stringify({ width: 260, collapsed: false }),
+      JSON.stringify({ width: 260, collapsed: false, position: 'left' }),
     );
     expect(width()).toBe('260px');
     expect(divider.getAttribute('aria-valuemax')).toBe('260');
   });
 
   it.each([
-    { width: 230, collapsed: true, expected: 'collapsed' },
-    { width: 230, collapsed: false, expected: 'expanded' },
+    { width: 230, collapsed: true, expected: 'collapsed', position: undefined },
+    { width: 230, collapsed: false, expected: 'expanded', position: 'invalid' },
+    { width: 230, collapsed: true, expected: 'collapsed', position: 'right' },
+    { width: 230, collapsed: false, expected: 'expanded', position: 'right' },
   ])('restores a saved $expected Templates sidebar without writing on load', async (preference) => {
     dom.documentElement.dataset.dock = '';
     Object.assign(window, { innerWidth: 578 });
@@ -917,8 +920,56 @@ describe('shared playout startup recovery', () => {
     await import('./shared-playout.js');
     source.emit('snapshot', snapshot('set', [], true));
     await vi.waitFor(() => expect(node('#layout').dataset.templates).toBe(preference.expected));
+    const side = preference.position === 'right' ? 'right' : 'left';
+    expect(node('#dock-templates-position').value).toBe(side);
+    expect(node('#layout').dataset.templatesPosition).toBe(side);
     expect(node('#layout').style.getPropertyValue('--dock-templates-width')).toBe('230px');
     expect(storage.setItem).not.toHaveBeenCalled();
+  });
+
+  it('moves the navigation pane and resizes its inner edge without cueing either monitor', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = coordinatedPlayer();
+    const local = coordinatedPlayer();
+    mountGraphic.mockResolvedValueOnce(program.copy).mockResolvedValueOnce(local.copy);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('set', [], true));
+    const layout = node('#layout');
+    await vi.waitFor(() => expect(layout.dataset.templates).toBe('expanded'));
+    const position = node('#dock-templates-position');
+    const divider = node('#dock-templates-resize');
+    const rail = node('#dock-templates');
+    const chevron = node('#dock-templates-chevron');
+    expect(position.value).toBe('left');
+    position.value = 'right';
+    position.emit('change');
+    expect(layout.dataset.templatesPosition).toBe('right');
+    expect(chevron.textContent).toBe('▶');
+    rail.boundsWidth = 164;
+    divider.emit('pointerdown', { pointerId: 1, button: 0, isPrimary: true, clientX: 1036 });
+    divider.emit('pointermove', { pointerId: 1, clientX: 1000 });
+    divider.emit('lostpointercapture');
+    expect(divider.getAttribute('aria-valuenow')).toBe('200');
+    rail.boundsWidth = 200;
+    divider.emit('keydown', { key: 'ArrowLeft' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('210');
+    rail.boundsWidth = 210;
+    divider.emit('keydown', { key: 'ArrowRight' });
+    expect(divider.getAttribute('aria-valuenow')).toBe('200');
+    node('#dock-templates-toggle').click();
+    expect(chevron.textContent).toBe('◀');
+    expect(storage.setItem).toHaveBeenLastCalledWith(
+      'ograf-dock-templates',
+      JSON.stringify({ width: 200, collapsed: true, position: 'right' }),
+    );
+    position.value = 'left';
+    position.emit('change');
+    expect(layout.dataset.templates).toBe('collapsed');
+    expect(chevron.textContent).toBe('▶');
+    expect(layout.style.getPropertyValue('--dock-templates-width')).toBe('200px');
+    expect(program.copy.action).not.toHaveBeenCalled();
+    expect(local.copy.action).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
   });
 
   it('keeps the Templates sidebar interactive when local storage is unavailable', async () => {
@@ -936,6 +987,9 @@ describe('shared playout startup recovery', () => {
     await import('./shared-playout.js');
     source.emit('snapshot', snapshot('set', [], true));
     await vi.waitFor(() => expect(node('#layout').dataset.templates).toBe('collapsed'));
+    node('#dock-templates-position').value = 'right';
+    node('#dock-templates-position').emit('change');
+    expect(node('#layout').dataset.templatesPosition).toBe('right');
     node('#dock-templates-toggle').click();
     expect(node('#layout').dataset.templates).toBe('expanded');
     node('#dock-templates-resize').emit('keydown', { key: 'End' });
@@ -2148,6 +2202,9 @@ describe('shared playout startup recovery', () => {
       node('#dock-workflow').emit('change');
       node('#dock-monitor').value = 'preview';
       node('#dock-monitor').emit('change');
+      node('#dock-templates-position').value = 'right';
+      node('#dock-templates-position').emit('change');
+      expect(node('#layout').dataset.templatesPosition).toBeUndefined();
       expect(node('#layout').dataset.dockWorkflow).toBe(before);
       expect(node('#layout').dataset.dockMonitor).toBe(monitorBefore);
       expect(storage.setItem).not.toHaveBeenCalled();

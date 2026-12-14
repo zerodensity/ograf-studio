@@ -116,22 +116,26 @@
        */
       :root[data-dock] #layout {
         display: grid;
-        grid-template-columns: var(--dock-rail-width, 0px) minmax(0, 1fr) minmax(0, 1fr);
+        /* Keep the monitor columns in place and give only the selected edge a sidebar. */
+        grid-template-columns: var(--dock-rail-width, 0px) minmax(0, 1fr) minmax(0, 1fr) 0;
         grid-template-rows: auto auto auto auto minmax(0, 1fr);
         align-items: stretch;
         justify-items: stretch;
       }
+      :root[data-dock] #layout[data-templates-position='right'] {
+        grid-template-columns: 0 minmax(0, 1fr) minmax(0, 1fr) var(--dock-rail-width, 0px);
+      }
       :root[data-dock] #stage {
         position: relative;
         inset: auto;
-        grid-area: 3 / 2 / auto / -1;
+        grid-area: 3 / 2 / auto / 4;
       }
       :root[data-dock] #layout[data-preview] #stage {
         grid-column: 3;
         border-left: 1px solid #2a2f38;
       }
       :root[data-dock]
-        #layout:is([data-preview], [data-dock-workflow='single'][data-dock-monitor='preview'])
+        #layout:where([data-preview], [data-dock-workflow='single'][data-dock-monitor='preview'])
         #preview-stage {
         position: relative;
         display: grid;
@@ -215,12 +219,12 @@
         color: #ff8f8f;
       }
       :root[data-dock] #feedback {
-        grid-area: 4 / 2 / auto / -1;
+        grid-area: 4 / 2 / auto / 4;
         margin: 12px;
       }
       :root[data-dock] #controls {
         position: static;
-        grid-area: 5 / 2 / auto / -1;
+        grid-area: 5 / 2 / auto / 4;
         min-height: 0;
         width: auto;
         max-height: none;
@@ -245,7 +249,7 @@
       }
       :root[data-dock] #layout[data-role='operator'] #dock-workflow-toolbar {
         display: flex;
-        grid-area: 1 / 2 / auto / -1;
+        grid-area: 1 / 2 / auto / 4;
         align-items: center;
         flex-wrap: wrap;
         gap: 4px 10px;
@@ -279,6 +283,12 @@
       #dock-monitor {
         width: 88px;
       }
+      #dock-templates-position {
+        width: 68px;
+      }
+      #layout:not([data-templates]) #dock-templates-position-control {
+        display: none;
+      }
       #dock-workflow-toolbar select:focus-visible {
         outline: 2px solid var(--accent);
         outline-offset: 1px;
@@ -286,7 +296,7 @@
       :root[data-dock]
         #layout[data-dock-workflow='single']
         :is(#stage, #program-caption, #preview-stage, #preview-caption) {
-        grid-column: 2 / -1;
+        grid-column: 2 / 4;
         border-left: 0;
       }
       :root[data-dock]
@@ -322,6 +332,11 @@
         background: #1b2028;
         border-right: 1px solid #343c49;
       }
+      :root[data-dock] #layout[data-templates-position='right'] #dock-templates {
+        grid-column: 4;
+        border-right: 0;
+        border-left: 1px solid #343c49;
+      }
       #dock-templates-toggle {
         display: flex;
         align-items: center;
@@ -347,6 +362,10 @@
       #layout[data-templates='expanded'] #dock-templates {
         padding-right: 8px;
       }
+      #layout[data-templates='expanded'][data-templates-position='right'] #dock-templates {
+        padding-right: 0;
+        padding-left: 8px;
+      }
       #dock-templates-resize {
         position: absolute;
         inset: 0 0 0 auto;
@@ -356,6 +375,12 @@
         background: #252d38;
         cursor: col-resize;
         touch-action: none;
+      }
+      #layout[data-templates-position='right'] #dock-templates-resize {
+        left: 0;
+        right: auto;
+        border-left: 0;
+        border-right: 1px solid #343c49;
       }
       #dock-templates-resize:is(:hover, :focus-visible, :active) {
         background: var(--accent);
@@ -520,6 +545,13 @@
         <select id="dock-monitor">
           <option value="program">Program</option>
           <option value="preview">Preview</option>
+        </select>
+      </label>
+      <label id="dock-templates-position-control">
+        <span>Templates</span>
+        <select id="dock-templates-position" aria-label="Templates pane position">
+          <option value="left">Left</option>
+          <option value="right">Right</option>
         </select>
       </label>
     </div>

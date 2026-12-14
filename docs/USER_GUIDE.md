@@ -647,7 +647,9 @@ Colors that support transparency also have an opacity control. Numbers with a mi
 maximum have a slider alongside the number box. Changes stay in the form until you apply
 them using the data controls for that monitor.
 
-For a published template set with several templates, open **Templates** on the left of the OBS dock.
+For a published set with several templates, use **Templates** in the OBS dock toolbar to place
+the navigation pane on the **Left** (default) or **Right**. Drag the divider along the pane's
+inner edge to resize it. The dock remembers the side, width, and collapsed state in this browser.
 A plain set lists its individual templates and preserves each one's Steps, data, animations, and media.
 A set with Transitions groups the cards by lane and displays its playable states. Select a card to cue
 it in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to give the
