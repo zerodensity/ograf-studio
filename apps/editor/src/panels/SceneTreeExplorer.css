@@ -77,6 +77,29 @@
   font-size: var(--ui-font-size-compact);
 }
 
+.scene-tree-object-heading,
+.scene-tree-scope {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.scene-tree-object-heading {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-block: 3px;
+}
+
+.scene-tree-scope {
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.scene-tree-scope input {
+  margin: 0;
+  accent-color: var(--accent, #69a9ff);
+}
+
 .scene-tree-row {
   min-width: 0;
   min-height: 25px;

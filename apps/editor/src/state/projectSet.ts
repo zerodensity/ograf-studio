@@ -1151,7 +1151,7 @@ function componentAssetTree(
   };
 }
 
-function templateSceneNode(template: ProjectSetTemplate): ProjectSetSceneNode {
+export function buildTemplateSceneTree(template: ProjectSetTemplate): ProjectSetSceneNode {
   const templateNode: ProjectSetSceneNode = {
     id: `template:${template.id}`,
     kind: 'template',
@@ -1440,7 +1440,7 @@ export function buildProjectSetSceneTree(set: ProjectSetDocument): ProjectSetSce
     else unassignedSlots.push(slotNode);
   }
 
-  const templates = set.templates.map(templateSceneNode);
+  const templates = set.templates.map(buildTemplateSceneTree);
   const componentOwners = set.templates.flatMap((template) =>
     template.project.compositions.map((composition) => ({ template, composition })),
   );
