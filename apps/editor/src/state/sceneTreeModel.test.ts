@@ -5,7 +5,13 @@ import {
   createImageLayer,
   createProject,
 } from '@ograf-editor/scene-model';
-import { filterSceneTree, findSceneTreePath, visibleSceneTreeNodes } from './sceneTreeModel';
+import {
+  activeSceneTreeBranch,
+  buildOutlinerTree,
+  filterSceneTree,
+  findSceneTreePath,
+  visibleSceneTreeNodes,
+} from './sceneTreeModel';
 import { activateSceneTreeNode, applyProjectSetChange } from './projectSetSession';
 import { useProjectStore } from './projectStore';
 import { useProjectSetStore } from './projectSetStore';
@@ -71,6 +77,72 @@ describe('Scene Tree explorer', () => {
       parentId: 'assets',
       position: 1,
       siblingCount: 1,
+    });
+  });
+
+  it('opens only the active template and its compositions on each switch', () => {
+    const first = createProject({ name: 'News' });
+    const second = createProject({ name: 'Sports' });
+    const set = addProjectSetTemplate(createProjectSet('Show', first), second);
+    for (const active of [set.templates[0]!, set.templates[1]!, set.templates[0]!]) {
+      const tree = buildOutlinerTree(set, active.id, active.project, false);
+      const { selectedId, expanded } = activeSceneTreeBranch(tree, active.id);
+      const rows = visibleSceneTreeNodes(tree, expanded);
+      expect(rows.filter((row) => row.node.kind === 'template')).toHaveLength(2);
+      expect(
+        rows.filter((row) => row.node.kind === 'composition').map((row) => row.node.templateId),
+      ).toEqual([active.id]);
+      expect(rows.find((row) => row.node.id === selectedId)?.node.templateId).toBe(active.id);
+      expect(rows.some((row) => row.node.kind === 'layers')).toBe(true);
+      const other = tree.children.find(
+        (node) => node.kind === 'template' && node.id !== selectedId,
+      )!;
+      expanded.add(other.id);
+      expect(
+        visibleSceneTreeNodes(tree, expanded).filter((row) => row.node.kind === 'composition'),
+      ).toHaveLength(2);
+    }
+  });
+
+  it('scopes search to the live template before matching any set or sibling nodes', () => {
+    const first = createProject({ name: 'News' });
+    const second = createProject({ name: 'Sports' });
+    const set = addProjectSetTemplate(createProjectSet('Show', first), second);
+    const active = set.templates[0]!;
+    const live = structuredClone(active.project);
+    const layer = createImageLayer();
+    layer.name = 'Updated logo';
+    live.compositions[0]!.layers.push(layer);
+    const scoped = buildOutlinerTree(set, active.id, live, true);
+    expect(scoped.kind).toBe('template');
+    expect(filterSceneTree(scoped, 'Sports')).toBeNull();
+    expect(filterSceneTree(scoped, 'Shared Controls')).toBeNull();
+    const match = filterSceneTree(scoped, 'Updated logo')!;
+    const rows = visibleSceneTreeNodes(match, new Set(), true);
+    expect(rows[0]).toMatchObject({ depth: 0, parentId: null, siblingCount: 1 });
+    expect(rows.at(-1)?.node.targetId).toBe(layer.id);
+    expect(
+      filterSceneTree(buildOutlinerTree(set, set.templates[1]!.id, second, true), 'Updated logo'),
+    ).toBeNull();
+    expect(set.templates).toHaveLength(2);
+    expect(active.project.compositions[0]!.layers).toHaveLength(0);
+    expect(
+      filterSceneTree(buildOutlinerTree(set, active.id, live, false), 'Sports'),
+    ).not.toBeNull();
+  });
+
+  it('retains standalone composition expansion and handles an empty set', () => {
+    const project = createProject();
+    const set = createProjectSet('Show', project);
+    const active = set.templates[0]!;
+    const tree = buildOutlinerTree(set, active.id, project, true);
+    expect(activeSceneTreeBranch(tree, active.id).expanded).toEqual(
+      new Set([tree.id, ...tree.children.map((child) => child.id)]),
+    );
+    const empty = buildOutlinerTree({ ...set, templates: [] }, '', project, false);
+    expect(activeSceneTreeBranch(empty, '')).toEqual({
+      selectedId: empty.id,
+      expanded: new Set([empty.id]),
     });
   });
 

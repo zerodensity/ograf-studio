@@ -1,4 +1,44 @@
-import type { ProjectSetSceneNode } from './projectSet';
+import type { Project } from '@ograf-editor/scene-model';
+import {
+  buildProjectSetSceneTree,
+  buildTemplateSceneTree,
+  type ProjectSetDocument,
+  type ProjectSetSceneNode,
+} from './projectSet';
+
+/** Scope the tree before searching, using the editor's latest unsaved template. */
+export function buildOutlinerTree(
+  set: ProjectSetDocument,
+  activeTemplateId: string,
+  activeProject: Project,
+  templateOnly: boolean,
+): ProjectSetSceneNode {
+  const active = set.templates.find((template) => template.id === activeTemplateId);
+  if (templateOnly && active) return buildTemplateSceneTree({ ...active, project: activeProject });
+  return buildProjectSetSceneTree({
+    ...set,
+    activeTemplateId,
+    templates: set.templates.map((template) =>
+      template === active ? { ...template, project: activeProject } : template,
+    ),
+  });
+}
+
+/** Start a template switch with the same composition folders visible as in a standalone file. */
+export function activeSceneTreeBranch(root: ProjectSetSceneNode, activeTemplateId: string) {
+  const active =
+    root.kind === 'template'
+      ? root
+      : root.children.find(
+          (node) => node.kind === 'template' && node.templateId === activeTemplateId,
+        );
+  const expanded = new Set([root.id]);
+  if (active) {
+    expanded.add(active.id);
+    for (const child of active.children) expanded.add(child.id);
+  }
+  return { expanded, selectedId: active?.id ?? root.id };
+}
 
 export interface VisibleSceneTreeNode {
   node: ProjectSetSceneNode;

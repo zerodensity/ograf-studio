@@ -1,11 +1,17 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import type { Project } from '@ograf-editor/scene-model';
+import type { ProjectSetDocument, ProjectSetSceneNode } from '../state/projectSet';
 import {
-  buildProjectSetSceneTree,
-  type ProjectSetDocument,
-  type ProjectSetSceneNode,
-} from '../state/projectSet';
-import {
+  activeSceneTreeBranch,
+  buildOutlinerTree,
   filterSceneTree,
   findSceneTreePath,
   visibleSceneTreeNodes,
@@ -84,24 +90,21 @@ export function SceneTreeExplorer({
   onChange: (set: ProjectSetDocument, refresh: boolean) => void;
   onRenameSet: (name: string) => void;
 }) {
-  const root = useMemo(() => {
-    const tree = buildProjectSetSceneTree({
-      ...set,
-      activeTemplateId,
-      templates: set.templates.map((template) =>
-        template.id === activeTemplateId ? { ...template, project: activeProject } : template,
-      ),
-    });
-    return standalone ? tree.children.find((node) => node.kind === 'template')! : tree;
-  }, [set, activeTemplateId, activeProject, standalone]);
-  const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState(
-    () => new Set([root.id, ...root.children.map((node) => node.id)]),
+  const [currentOnly, setCurrentOnly] = useState(false);
+  const canFilter = !standalone && set.templates.length > 1;
+  const scoped = canFilter && currentOnly;
+  const templateOnly = standalone || scoped;
+  const root = useMemo(
+    () => buildOutlinerTree(set, activeTemplateId, activeProject, templateOnly),
+    [set, activeTemplateId, activeProject, templateOnly],
   );
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState(root.id);
   const [followSelection, setFollowSelection] = useState(true);
   const [sharedOpen, setSharedOpen] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
+  const [cropMenu, setCropMenu] = useState<LayerCropMenuPosition | null>(null);
   const [editingSetName, setEditingSetName] = useState(false);
   const [setNameDraft, setSetNameDraft] = useState('');
   const [setNameError, setSetNameError] = useState('');
@@ -132,16 +135,25 @@ export function SceneTreeExplorer({
     }
   };
   useEffect(() => {
-    setExpanded(new Set([root.id, ...root.children.map((node) => node.id)]));
-    setSelectedId(root.id);
     setQuery('');
     setSharedOpen(false);
     setEditingSetName(false);
     setSetNameError('');
     setVisibilityError('');
-  }, [root.id]);
+  }, [set.id]);
 
-  const syncSelection = useCallback(() => {
+  // Tree nodes are rebuilt on every edit. Reset the open branches only on navigation.
+  const openActiveBranch = useEffectEvent(() => {
+    const branch = activeSceneTreeBranch(root, activeTemplateId);
+    setExpanded(branch.expanded);
+    setSelectedId(branch.selectedId);
+    setCropMenu(null);
+  });
+  useLayoutEffect(() => {
+    openActiveBranch();
+  }, [set.id, activeTemplateId, templateOnly]);
+
+  const syncSelection = useEffectEvent(() => {
     const path = findSceneTreePath(
       root,
       (node) =>
@@ -158,10 +170,10 @@ export function SceneTreeExplorer({
         ? current
         : new Set([...current, ...ancestors.map((node) => node.id)]);
     });
-  }, [root, activeTemplateId, selectedLayerId]);
-  useEffect(() => {
+  });
+  useLayoutEffect(() => {
     if (followSelection) syncSelection();
-  }, [followSelection, syncSelection]);
+  }, [followSelection, set.id, activeTemplateId, templateOnly, selectedLayerId]);
 
   const filtered = useMemo(() => filterSceneTree(root, query), [root, query]);
   const searching = !!query.trim();
@@ -195,7 +207,6 @@ export function SceneTreeExplorer({
       row?.focus();
     });
   };
-  const [cropMenu, setCropMenu] = useState<LayerCropMenuPosition | null>(null);
   const activate = (node: ProjectSetSceneNode) => {
     setSelectedId(node.id);
     if (node.kind === 'control' || node.kind === 'controls' || node.kind === 'asset-slot')
@@ -304,20 +315,36 @@ export function SceneTreeExplorer({
           ↔
         </button>
       </div>
-      <div className="scene-tree-columns" aria-hidden="true">
-        <span className="scene-tree-z-order" title="Z-order: higher numbers appear in front">
+      <div className="scene-tree-columns">
+        <span
+          aria-hidden="true"
+          className="scene-tree-z-order"
+          title="Z-order: higher numbers appear in front"
+        >
           Z
         </span>
-        <span className="scene-tree-visibility-heading" title="Visibility">
+        <span aria-hidden="true" className="scene-tree-visibility-heading" title="Visibility">
           <SceneVisibilityIcon />
         </span>
-        <span>Object</span>
+        <div className="scene-tree-object-heading">
+          <span aria-hidden="true">Object</span>
+          {canFilter && (
+            <label className="scene-tree-scope">
+              <input
+                type="checkbox"
+                checked={currentOnly}
+                onChange={(event) => setCurrentOnly(event.currentTarget.checked)}
+              />
+              Current template only
+            </label>
+          )}
+        </div>
       </div>
       <div className="scene-tree-scroll">
         <div
           role="tree"
           aria-label={
-            standalone
+            templateOnly
               ? `${activeProject.name} scene and assets`
               : `${set.name} templates, scenes, and assets`
           }
@@ -339,6 +366,7 @@ export function SceneTreeExplorer({
                 aria-setsize={item.siblingCount}
                 aria-expanded={hasChildren ? isExpanded : undefined}
                 aria-selected={node.id === selectedId}
+                aria-current={isActive ? true : undefined}
                 tabIndex={node.id === focusId ? 0 : -1}
                 className={`scene-tree-row kind-${node.kind}${node.id === selectedId ? ' is-selected' : ''}${isActive ? ' is-active-template' : ''}${node.isVisible === false ? ' is-hidden' : ''}`}
                 title={node.referencePath ? `${node.label} · ${node.referencePath}` : node.label}
@@ -454,12 +482,12 @@ export function SceneTreeExplorer({
                   ) : (
                     <span className="scene-tree-name">{node.label}</span>
                   )}
-                  {node.kind === 'set' || node.kind === 'template' ? (
+                  {node.kind === 'set' || (node.kind === 'template' && !scoped) ? (
                     <span className="scene-tree-badge">
                       {node.kind === 'set' ? 'Template Set' : 'Template'}
                     </span>
                   ) : null}
-                  {isActive ? <span className="scene-tree-badge">Active</span> : null}
+                  {isActive && !scoped ? <span className="scene-tree-badge">Active</span> : null}
                   {node.kind === 'component-asset' ||
                   node.kind === 'component-source-layer' ||
                   node.kind === 'component-instance' ? (
@@ -476,7 +504,7 @@ export function SceneTreeExplorer({
           })}
         </div>
         {!visible.length ? <p className="scene-tree-empty">No matching scenes or assets.</p> : null}
-        {!standalone ? (
+        {!templateOnly ? (
           <details
             className="project-set-authoring-details"
             open={sharedOpen}
@@ -496,7 +524,7 @@ export function SceneTreeExplorer({
         {visibilityError ||
           setNameError ||
           error ||
-          `${visible.length} items · ${standalone ? 'Template' : 'Template Set'}`}
+          `${visible.length} items · ${templateOnly ? 'Template' : 'Template Set'}`}
       </div>
       {cropMenu ? <LayerCropContextMenu menu={cropMenu} onClose={() => setCropMenu(null)} /> : null}
     </section>
