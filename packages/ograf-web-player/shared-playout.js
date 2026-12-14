@@ -247,27 +247,35 @@ function clearDockTemplates() {
   delete layout.dataset.templates;
 }
 
-function installDockTemplateResize() {
+function installDockTemplateLayout() {
   const divider = document.querySelector('#dock-templates-resize');
+  const position = document.querySelector('#dock-templates-position');
   const preferenceKey = 'ograf-dock-templates';
   const maxPreferredWidth = 360;
   let preferredWidth = 164;
   let pointer;
 
+  position.value = 'left';
   try {
     const saved = JSON.parse(window.localStorage.getItem(preferenceKey) ?? 'null');
     if (Number.isInteger(saved?.width) && saved.width > 0 && saved.width <= maxPreferredWidth)
       preferredWidth = saved.width;
     if (typeof saved?.collapsed === 'boolean') templatesCollapsed = saved.collapsed;
+    if (saved?.position === 'right') position.value = 'right';
   } catch {
-    // Docks with unavailable or invalid storage use the initial width and visibility.
+    // Docks with unavailable or invalid storage use the initial layout.
   }
+  layout.dataset.templatesPosition = position.value;
 
   const savePreference = () => {
     try {
       window.localStorage.setItem(
         preferenceKey,
-        JSON.stringify({ width: preferredWidth, collapsed: templatesCollapsed }),
+        JSON.stringify({
+          width: preferredWidth,
+          collapsed: templatesCollapsed,
+          position: position.value,
+        }),
       );
     } catch {
       // The current dock stays interactive when storage is disabled.
@@ -288,6 +296,14 @@ function installDockTemplateResize() {
   applyWidth(preferredWidth);
   window.addEventListener('resize', () => applyWidth(preferredWidth));
 
+  position.addEventListener('change', () => {
+    layout.dataset.templatesPosition = position.value;
+    setTemplatesCollapsed(templatesCollapsed);
+    placeSharedPointer();
+    savePreference();
+  });
+
+  const resizeDirection = () => (position.value === 'right' ? -1 : 1);
   divider.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || !event.isPrimary || pointer) return;
     event.preventDefault();
@@ -302,7 +318,7 @@ function installDockTemplateResize() {
   });
   divider.addEventListener('pointermove', (event) => {
     if (pointer?.id !== event.pointerId || templatesCollapsed) return;
-    const distance = event.clientX - pointer.startX;
+    const distance = (event.clientX - pointer.startX) * resizeDirection();
     if (distance === 0) {
       preferredWidth = pointer.preferredWidth;
       applyWidth(preferredWidth);
@@ -316,7 +332,10 @@ function installDockTemplateResize() {
   });
 
   divider.addEventListener('keydown', (event) => {
-    const change = { ArrowLeft: -10, ArrowRight: 10, Home: -Infinity, End: Infinity }[event.key];
+    const step = 10 * resizeDirection();
+    const change = { ArrowLeft: -step, ArrowRight: step, Home: -Infinity, End: Infinity }[
+      event.key
+    ];
     if (change === undefined) return;
     event.preventDefault();
     preferredWidth = applyWidth(dockTemplates.getBoundingClientRect().width + change);
@@ -335,7 +354,8 @@ function setTemplatesCollapsed(collapsed) {
   dockTemplatesToggle.setAttribute('aria-expanded', String(!collapsed));
   dockTemplatesToggle.title = collapsed ? 'Show templates' : 'Collapse templates';
   dockTemplatesToggle.setAttribute('aria-label', dockTemplatesToggle.title);
-  dockTemplatesChevron.textContent = collapsed ? '▶' : '◀';
+  const onRight = layout.dataset.templatesPosition === 'right';
+  dockTemplatesChevron.textContent = collapsed !== onRight ? '▶' : '◀';
   fitStage();
 }
 
@@ -2400,7 +2420,7 @@ if (dock) {
       // The current dock can still switch monitors.
     }
   });
-  installDockTemplateResize();
+  installDockTemplateLayout();
   if (typeof ResizeObserver === 'function')
     new ResizeObserver(() => {
       fitStage();
