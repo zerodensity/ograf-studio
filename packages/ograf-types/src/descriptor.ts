@@ -104,7 +104,9 @@ export interface CompiledLayer {
   /** Legacy editor-generated descriptors before document v11. */
   binding?: CompiledLayerBinding | null;
   visualRules?: CompiledLayerVisualRule[];
-  /** Runtime-only clipping relation; general authoring parent metadata remains compiled away. */
+  transformParentId?: string;
+  childTransformReference?: import('@ograf-editor/scene-model').ChildTransformReference;
+  /** Runtime-only clipping relation. */
   clipParentId?: string | null;
   crop?: import('@ograf-editor/scene-model').LayerCrop;
   /** Runtime flow relation retained only when the parent owns Auto layout. */

@@ -2,6 +2,34 @@ import { describe, expect, it } from 'vitest';
 import { authoringOperationSchema } from './schemas';
 
 describe('modifier authoring wire contract', () => {
+  it('preserves the word slide and anchored fit options on a single title layer', () => {
+    const slide = { delayFrames: 3, staggerFrames: 2, x: -40, easing: 'ease-out' };
+    const operation = {
+      type: 'update_element',
+      layerName: 'Presenter',
+      patch: { textAnimation: { type: 'word-reveal', durationFrames: 5, wordSlide: slide } },
+    };
+    const fit = {
+      type: 'add_modifier',
+      layerName: 'Presenter',
+      modifierType: 'max-text-width',
+      params: { mode: 'squeeze', maxWidth: 256, anchor: 'center' },
+    };
+    expect(authoringOperationSchema.parse(operation)).toEqual(operation);
+    expect(authoringOperationSchema.parse(fit)).toEqual(fit);
+    expect(
+      authoringOperationSchema.safeParse({
+        ...operation,
+        patch: {
+          textAnimation: {
+            ...operation.patch.textAnimation,
+            wordSlide: { ...slide, staggerFrames: -1 },
+          },
+        },
+      }).success,
+    ).toBe(false);
+  });
+
   it('validates the typed text-path reference and permits clearing it', () => {
     const op = {
       type: 'set_layer_layout',

@@ -536,6 +536,8 @@ export type AuthoringOperation =
       isLocked?: boolean;
       /** Clip direct children to this layer's animated rectangular bounds. */
       clipChildren?: boolean;
+      transformChildren?: boolean;
+      referenceFrame?: number;
       groupId?: string | null;
       parentId?: string | null;
       constraints?: Partial<LayerConstraints>;

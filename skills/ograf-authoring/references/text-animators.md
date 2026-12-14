@@ -46,6 +46,14 @@ Validation reports unsupported combinations before export.
 
 The system eyedropper is preferred. If unavailable, Studio samples a preserved, origin-clean shader canvas using a one-shot live-stage capture. It cancels pending samples on project, composition, selection or control changes; video/live media, restricted canvases and external images are explicitly rejected. Do not replace those errors with a silently blank or reconstructed frame, and never add a continuous per-frame readback for the picker.
 
+## Staggered word entrance
+
+Set `update_element.patch.textAnimation` to
+`{"type":"word-reveal","durationFrames":5,"wordSlide":{"delayFrames":3,"staggerFrames":2,"x":40,"easing":"ease-out"}}`
+for word starts at frames 3, 5 and 7. Fit the whole line once and keep the content binding
+on one layer. Set `replayOnUpdate` when data changes should replay the entrance. Test both
+a single word and a longer replacement at the intended hold.
+
 ## Text clipping margins
 
 For a text box with `overflowPolicy: "clip"`, set `clipMarginX` and `clipMarginY` in an

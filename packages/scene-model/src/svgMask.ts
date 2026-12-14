@@ -1,7 +1,12 @@
 import { clipPathSvgForParentBounds } from './clipping';
 import { layerCropPolygon } from './layerCrop';
 import { effectStackToSvg, effectStackPadding } from './effectRendering';
-import { getPaintAtFrame } from './layerAnimation';
+import {
+  DEFAULT_REVEAL_THRESHOLD,
+  getPaintAtFrame,
+  getStrokeWidthAtFrame,
+  getTrackValueAtFrame,
+} from './layerAnimation';
 import { relativeTransformMatrix } from './masking';
 import { tilingSvgContent } from './tilingSvg';
 import { escapeSvgAttribute as esc, svgMaskSourceContent } from './svgPaint';
@@ -53,11 +58,33 @@ export function layerMaskSvg(
       const element = source.element;
       const resolved =
         element.type === 'path' || element.type === 'rectangle' || element.type === 'ellipse'
-          ? { ...element, fill: getPaintAtFrame(element.fill, state.paintTracks, state.paintFrame) }
+          ? {
+              ...element,
+              fill: getPaintAtFrame(element.fill, state.paintTracks, state.paintFrame),
+              strokeWidth: getStrokeWidthAtFrame(
+                state.paintTracks.strokeWidth ?? [],
+                state.paintFrame,
+                element.strokeWidth,
+              ),
+            }
           : element;
       content =
         source.element.type === 'pattern' && source.element.definition
-          ? `<svg data-ograf-pattern-source="${esc(source.id)}" width="${state.transform.width}" height="${state.transform.height}" viewBox="0 0 ${source.element.definition.width} ${source.element.definition.height}" preserveAspectRatio="none">${tilingSvgContent({ ...source.element, fill: getPaintAtFrame(source.element.fill, state.paintTracks, state.paintFrame) }, `${maskId}-pattern`, state.patternFrame ?? 0, mask.mode === 'path')}</svg>`
+          ? `<svg data-ograf-pattern-source="${esc(source.id)}" width="${state.transform.width}" height="${state.transform.height}" viewBox="0 0 ${source.element.definition.width} ${source.element.definition.height}" preserveAspectRatio="none">${tilingSvgContent(
+              {
+                ...source.element,
+                fill: getPaintAtFrame(source.element.fill, state.paintTracks, state.paintFrame),
+              },
+              `${maskId}-pattern`,
+              state.patternFrame ?? 0,
+              mask.mode === 'path',
+              getTrackValueAtFrame(
+                state.paintTracks.revealThreshold ?? [],
+                state.paintFrame,
+                source.element.revealThreshold ?? DEFAULT_REVEAL_THRESHOLD,
+              ),
+              state.transform,
+            )}</svg>`
           : svgMaskSourceContent(
               resolved,
               state.transform.width,

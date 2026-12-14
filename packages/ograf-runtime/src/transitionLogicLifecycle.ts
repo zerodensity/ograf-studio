@@ -1,6 +1,7 @@
 import type { CompiledGraphicDescriptor, CompiledLayer } from '@ograf-editor/ograf-types';
 import {
   EFFECT_ANIMATION_PROPERTIES,
+  TRANSFORM_ANIMATION_PROPERTIES,
   effectParameterValue,
   getShaderAnimationValue,
   isRevealAnimationProperty,
@@ -159,7 +160,7 @@ export function sampleTransitionLogicLayerVisualState(
   const source = sample(timing.holdFrame, loop(timing.holdFrame));
   const authored = sample(timing.exit.fromFrame, undefined);
   const remaining = timing.exit.remaining;
-  for (const property of Object.keys(state.transform) as (keyof typeof state.transform)[])
+  for (const property of TRANSFORM_ANIMATION_PROPERTIES)
     state.transform[property] +=
       (source.transform[property] - authored.transform[property]) * remaining;
   for (const property of EFFECT_ANIMATION_PROPERTIES)

@@ -134,8 +134,11 @@ import {
   defaultTransformForRole,
   findLayerKeyframeAtFrame,
   getLayerAnimatableProperties,
+  supportsAnimatedStroke,
   getLayerEffectsAtFrame,
   getLayerTransformAtFrame,
+  childTransformReference,
+  bakedTranslationChildren,
   getResolvedLayerAnimationTracks,
   getTotalFrames,
   gradientStopIndexForProperty,
@@ -211,6 +214,7 @@ const COMPONENT_LAYER_PATCH_KEYS = new Set([
   'groupId',
   'parentId',
   'clipChildren',
+  'childTransformReference',
   'crop',
   'isMaskOnly',
   'mask',
@@ -511,7 +515,10 @@ function assertPropertyApplicable(
   layer: Layer,
   property: AnimatableLayerProperty,
   value?: number,
+  keyIndex?: number,
 ): void {
+  if (property === 'revealThreshold' && layer.element.type !== 'pattern')
+    throw new Error('Reveal threshold requires a pattern layer.');
   if (property === 'sourceFrame') {
     if (layer.element.type !== 'image-sequence') {
       throw new Error('Source Frame is supported only by image sequence layers.');
@@ -550,13 +557,14 @@ function assertPropertyApplicable(
     return;
   }
   if (property === 'strokeWidth') {
-    if (layer.element.type !== 'text') {
+    if (!supportsAnimatedStroke(layer.element)) {
       throw new Error(
-        `Property "strokeWidth" is supported only by text layers; "${layer.name}" is ${layer.element.type}.`,
+        `Property "strokeWidth" is supported only by text and path layers. "${layer.name}" is ${layer.element.type}.`,
       );
     }
-    if (value !== undefined && value < 0) {
-      throw new Error('Text stroke width must be non-negative.');
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      const key = keyIndex === undefined ? '' : ` key ${keyIndex}`;
+      throw new Error(`Layer "${layer.name}" strokeWidth${key} must be finite and non-negative.`);
     }
     return;
   }
@@ -606,10 +614,10 @@ function applyPropertyTrack(
   if (new Set(normalized.map((key) => key.frame)).size !== normalized.length) {
     throw new Error('A property track cannot contain multiple keys at the same resolved frame.');
   }
-  if (normalized.some((key) => !Number.isFinite(key.value))) {
-    throw new Error('Property track values must be finite.');
+  for (const [index, key] of normalized.entries()) {
+    assertPropertyApplicable(layer, property, key.value, index);
+    if (!Number.isFinite(key.value)) throw new Error('Property track values must be finite.');
   }
-  for (const key of normalized) assertPropertyApplicable(layer, property, key.value);
 
   const affected: LayerPropertyKeyframe[] = [];
   if (replace) {
@@ -651,9 +659,6 @@ function applyLoopPropertyTrack(
   }
   const loop = layer.loop;
   if (!loop) throw new Error(`Layer "${layer.name}" has no loop clip.`);
-  if (keys.some((key) => !Number.isFinite(key.value))) {
-    throw new Error('Loop property values must be finite.');
-  }
   const normalized = keys.map((input) => ({ ...input, frame: Math.round(input.frame) }));
   if (normalized.some((key) => key.frame < 0 || key.frame > loop.durationFrames)) {
     throw new Error(`Loop keys must stay inside local frames 0..${loop.durationFrames}.`);
@@ -661,7 +666,10 @@ function applyLoopPropertyTrack(
   if (new Set(normalized.map((key) => key.frame)).size !== normalized.length) {
     throw new Error('A loop property track cannot contain multiple keys at the same frame.');
   }
-  for (const key of normalized) assertPropertyApplicable(layer, property, key.value);
+  for (const [index, key] of normalized.entries()) {
+    assertPropertyApplicable(layer, property, key.value, index);
+    if (!Number.isFinite(key.value)) throw new Error('Loop property values must be finite.');
+  }
 
   const existing = loop.tracks[property] ?? [];
   const affected: LayerPropertyKeyframe[] = [];
@@ -1051,6 +1059,10 @@ function duplicateGroup(
             : `${pattern}${rewrittenName}`;
       } else layer.name = rewrittenName;
       layer.groupId = groupId;
+      if (layer.childTransformReference) {
+        layer.childTransformReference.x += xShift;
+        layer.childTransformReference.y += yShift;
+      }
       layer.parentId =
         source.parentId && sourceIds.has(source.parentId)
           ? layerIds[source.parentId]!
@@ -2577,6 +2589,15 @@ export function applyAuthoringOperations(
             new Map([[layer.id, operation.groupId]]),
           );
         if (operation.parentId !== undefined) layer.parentId = operation.parentId;
+        if (operation.transformChildren !== undefined) {
+          if (operation.transformChildren) {
+            if (layer.isGuide) throw new Error('A guide cannot transform exported children.');
+            layer.childTransformReference = childTransformReference(
+              layer,
+              frameInComposition(composition, operation.referenceFrame ?? 0),
+            );
+          } else delete layer.childTransformReference;
+        }
         if (operation.constraints) Object.assign(layer.constraints, operation.constraints);
         if (operation.textPath !== undefined) {
           assertUnlocked(layer);
@@ -2944,14 +2965,11 @@ export function applyAuthoringOperations(
         ) {
           throw new Error('An element patch cannot change the layer element type.');
         }
-        const previousStrokeWidth =
-          layer.element.type === 'text' ? layer.element.strokeWidth : null;
-        if (layer.element.type === 'text' && operation.patch.strokeWidth !== undefined) {
-          const strokeWidth = Number(operation.patch.strokeWidth);
-          if (!Number.isFinite(strokeWidth)) {
-            throw new Error('Text stroke width must be finite.');
-          }
-          assertPropertyApplicable(layer, 'strokeWidth', strokeWidth);
+        const previousStrokeWidth = supportsAnimatedStroke(layer.element)
+          ? layer.element.strokeWidth
+          : null;
+        if (supportsAnimatedStroke(layer.element) && operation.patch.strokeWidth !== undefined) {
+          assertPropertyApplicable(layer, 'strokeWidth', Number(operation.patch.strokeWidth));
         }
         const elementPatch = { ...operation.patch };
         normalizeElementTextDirectionPatch(layer, elementPatch);
@@ -3172,10 +3190,10 @@ export function applyAuthoringOperations(
           typeof layer.element.fill === 'string'
         )
           layer.element.fill = String(elementPatch.color);
-        if (layer.element.type === 'text' && operation.patch.strokeWidth !== undefined) {
+        if (supportsAnimatedStroke(layer.element) && operation.patch.strokeWidth !== undefined) {
           const track = layer.animationTracks.strokeWidth;
-          if (!track?.length) materializeTracks(layer);
-          else if (track.length === 1 && track[0]!.value === previousStrokeWidth) {
+          if (!track?.length && layer.element.type === 'text') materializeTracks(layer);
+          else if (track?.length === 1 && track[0]!.value === previousStrokeWidth) {
             track[0]!.value = layer.element.strokeWidth;
           }
         }
@@ -3206,7 +3224,7 @@ export function applyAuthoringOperations(
           const after = getLayerTransformAtFrame(layer, frame);
           const deltaX = after.x - before.x;
           const deltaY = after.y - before.y;
-          for (const descendant of descendantsFor(composition, layer.id)) {
+          for (const descendant of bakedTranslationChildren(composition.layers, layer)) {
             const pose = getLayerTransformAtFrame(descendant, frame);
             if (deltaX !== 0) upsertPropertyKey(descendant, 'x', frame, pose.x + deltaX, easing);
             if (deltaY !== 0) upsertPropertyKey(descendant, 'y', frame, pose.y + deltaY, easing);

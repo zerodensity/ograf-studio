@@ -69,8 +69,8 @@ For numbered canvas references, match each annotation to its rectangle or freeha
    bottom edges. It remains available when capture, strips, measurement, and certification do not.
    For data-bound text, run `check: "text"` at the relevant frame with representative values;
    treat `degenerate: true` as a layout fault even when the text is legible at its 50% clamp. Then
-   distinguish `clippedBy: "own-box"` (a fault) from `clippedBy: "parent"` (intentional masking).
-   validate with `browserTextOverflow: true`, `detail: "summary"`, and stress `testValues`. Use
+   compare `inkBounds` with `visibleBounds`. Check mask and reveal clipping again at the hold.
+   Treat unmeasured samples as unknown. Validate with `browserTextOverflow: true`, `detail: "summary"`, and stress `testValues`. Use
    `broadcastLint: true` for advisory house rules; it never replaces OGraf certification.
    Audit operator fields with `ograf_validate_project {dataFieldUsage:true}`, then change text/color
    values and inspect output. Static references do not prove visible effects.

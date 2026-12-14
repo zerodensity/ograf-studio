@@ -486,6 +486,59 @@ describe('deterministic modifier evaluation', () => {
     expect(result.textFits.get('text')?.scaleX).toBe(1);
     expect(result.states.get('text')?.transform.width).toBe(320);
   });
+  it.each([
+    ['left', 0],
+    ['center', 0.5],
+    ['right', 1],
+  ] as const)(
+    'keeps the %s edge or center fixed across short, long and short copy',
+    (anchor, fraction) => {
+      const input = fixture();
+      addLayerModifier(input.text, 'max-text-width', { mode: 'squeeze', maxWidth: 80, anchor });
+      for (const naturalWidth of [20, 320, 20]) {
+        const result = evaluateLayerModifiers({
+          ...input,
+          measureText: () => ({ width: naturalWidth, height: 40 }),
+        });
+        const width = Math.min(80, naturalWidth);
+        expect(result.states.get('text')?.transform).toMatchObject({
+          x: 100 + (80 - width) * fraction,
+          y: 200,
+          width,
+          height: 40,
+        });
+        expect(result.textFits.get('text')).toEqual({
+          scaleX: Math.min(1, 80 / naturalWidth),
+          scaleY: 1,
+          fontSize: 40,
+        });
+      }
+      expect(input.states.get('text')?.transform).toMatchObject({ x: 100, width: 80, height: 40 });
+    },
+  );
+
+  it('retains finite geometry on empty text, honors a separate follow and rejects invalid anchors', () => {
+    const input = fixture();
+    addLayerModifier(input.text, 'max-text-width', { maxWidth: 80, anchor: 'center' });
+    addLayerModifier(input.text, 'auto-follow', {
+      source: reference(input.panel),
+      axisX: true,
+      axisY: false,
+      sourceAnchorX: 1,
+      targetAnchorX: 1,
+    });
+    const result = evaluateLayerModifiers({
+      ...input,
+      measureText: () => ({ width: 0, height: 40 }),
+    });
+    expect(result.states.get('text')?.transform).toMatchObject({ x: 510, y: 200, width: 80 });
+    expect(result.textFits.get('text')?.scaleX).toBe(1);
+    const modifier = createLayerModifier('max-text-width');
+    expect(
+      modifierStackErrors([{ ...modifier, params: { ...modifier.params, anchor: 'start' } }]),
+    ).toContain('Max Text Width anchor must be none, left, center or right.');
+  });
+
   it('keeps a chosen rotated anchor fixed while resizing dimensions and honors both size clamps', () => {
     const input = fixture();
     input.states.get('panel')!.transform = createDefaultTransform({

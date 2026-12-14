@@ -59,6 +59,13 @@ export function PatternPreview({
             strokeWidth: 0,
           },
           id,
+          0,
+          false,
+          pattern.cellReveal
+            ? (pattern.width * pattern.cellReveal.directionX +
+                pattern.height * pattern.cellReveal.directionY) /
+                2
+            : undefined,
         ),
       };
     } catch (error) {

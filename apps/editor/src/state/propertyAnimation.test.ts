@@ -53,6 +53,21 @@ describe('opt-in property animation', () => {
     expect(getLayerPropertyValueAtFrame(layerById(id), 'dropShadowOpacity', 100)).toBe(0.6);
   });
 
+  it('keys the path outline at the playhead and freezes its sampled width on reset', () => {
+    const store = useProjectStore.getState();
+    const id = store.addLayer('path');
+    store.updateLayerElement(id, { strokeWidth: 1.7 });
+    expect(layerById(id).animationTracks.strokeWidth).toBeUndefined();
+    store.enableLayerPropertyAnimation(id, 'strokeWidth', 0);
+    useTimelineStore.getState().setCurrentFrame(10);
+    store.updateLayerElement(id, { strokeWidth: 3 });
+    expect(getLayerPropertyValueAtFrame(layerById(id), 'strokeWidth', 0)).toBe(1.7);
+    expect(getLayerPropertyValueAtFrame(layerById(id), 'strokeWidth', 10)).toBe(3);
+    store.resetLayerPropertyAnimation(id, 'strokeWidth', 5);
+    expect(layerById(id).animationTracks.strokeWidth).toBeUndefined();
+    expect(layerById(id).element).toMatchObject({ strokeWidth: 2.35 });
+  });
+
   it('keeps the historical full-pose API default of capturing effect channels', () => {
     const store = useProjectStore.getState();
     const id = store.addLayer('rectangle');

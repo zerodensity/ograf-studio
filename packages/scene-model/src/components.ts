@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { retimeTextAnimation } from './textAnimation';
 import { walkElementContents } from './ticker';
 import { getLayerTransformAtFrame, getResolvedLayerAnimationTracks } from './layerAnimation';
 import { isVisualRuleStateAction, remapVisualRule, visualRuleFieldIds } from './visualRules';
@@ -307,14 +308,7 @@ export function buildComponentDefinition(
         Math.round(layer.updateTransition.durationFrames * canonicalRate),
       );
       if (layer.element.type === 'text') {
-        layer.element.textAnimation.durationFrames = Math.max(
-          1,
-          Math.round(layer.element.textAnimation.durationFrames * canonicalRate),
-        );
-        layer.element.textAnimation.cursorBlinkFrames = Math.max(
-          1,
-          Math.round(layer.element.textAnimation.cursorBlinkFrames * canonicalRate),
-        );
+        retimeTextAnimation(layer.element.textAnimation, canonicalRate);
       }
       if (layer.element.type === 'chart' && layer.element.animation) {
         layer.element.animation.durationFrames = Math.max(

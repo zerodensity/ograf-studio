@@ -72,7 +72,7 @@ export function textAnimatorOrder(
   });
   return ranks;
 }
-function ease(t: number, kind: TextPropertyAnimator['easing']) {
+export function textAnimatorEasedProgress(t: number, kind: TextPropertyAnimator['easing']) {
   return kind === 'ease-in'
     ? t * t
     : kind === 'ease-out'
@@ -92,7 +92,9 @@ export function textAnimatorOffset(animator: TextPropertyAnimator, frame: number
       b = keys[i]!;
     if (frame <= b.frame) {
       const t = (frame - a.frame) / Math.max(1, b.frame - a.frame);
-      return a.value + (b.value - a.value) * ease(clamp(t, 0, 1), animator.easing);
+      return (
+        a.value + (b.value - a.value) * textAnimatorEasedProgress(clamp(t, 0, 1), animator.easing)
+      );
     }
   }
   return keys.at(-1)!.value;
@@ -120,7 +122,7 @@ export function textAnimatorWeight(
           ? Math.sin(Math.PI * t)
           : 1;
   const progress = clamp((frame / animator.durationFrames) * (count + 1) - rank, 0, 1);
-  return shape * (1 - ease(progress, animator.easing));
+  return shape * (1 - textAnimatorEasedProgress(progress, animator.easing));
 }
 export function textPropertyAnimatorErrors(value: unknown): string[] {
   if (value === undefined) return [];

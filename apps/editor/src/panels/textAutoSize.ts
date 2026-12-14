@@ -1,4 +1,9 @@
-import type { TextElement } from '@ograf-editor/scene-model';
+import { anchorsTextBox, type Layer, type TextElement } from '@ograf-editor/scene-model';
+
+// Anchored Max Text Width uses the authored box as its stable reference across copy edits.
+export function shouldAutoSizeTextBox(layer: Layer, element: TextElement): boolean {
+  return element.autoFit === 'auto-size' && !layer.modifiers?.some(anchorsTextBox);
+}
 
 export function measureAutoSizedText(element: TextElement): { width: number; height: number } {
   const probe = document.createElement('div');

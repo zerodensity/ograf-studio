@@ -8,6 +8,7 @@ import {
   createProject,
   createMediaCue,
   getEffectStack,
+  getLayerPropertyValueAtFrame,
   getLayerTransformAtFrame,
   buildComponentDefinition,
   instantiateComponentDefinition,
@@ -758,6 +759,38 @@ describe('AuthoringSession', () => {
     expect(getLayerTransformAtFrame(layer, 7).x).toBe(720);
   });
 
+  it('interpolates path strokes from zero and rejects invalid keys without changing the project', () => {
+    const session = new AuthoringSession(createProject());
+    const created = session.apply({
+      expectedRevision: 0,
+      operations: [{ type: 'add_layer', kind: 'path', name: 'Mesh' }],
+    });
+    const layerId = created.project.compositions[0]!.layers[0]!.id;
+    const track = {
+      type: 'set_property_track' as const,
+      layerId,
+      property: 'strokeWidth' as const,
+      keys: [
+        { frame: 0, value: 0, easing: 'linear' as const },
+        { frame: 10, value: 3, easing: 'linear' as const },
+      ],
+    };
+    for (const value of [-1, Infinity, NaN]) {
+      expect(() =>
+        session.apply({
+          expectedRevision: 1,
+          operations: [{ ...track, keys: [track.keys[0]!, { frame: 10, value }] }],
+        }),
+      ).toThrow(/Mesh.*strokeWidth key 1.*finite and non-negative/);
+      expect(session.revision).toBe(1);
+    }
+    const keyed = session.apply({ expectedRevision: 1, operations: [track] });
+    expect(keyed.validation.valid).toBe(true);
+    const path = keyed.project.compositions[0]!.layers[0]!;
+    expect(getLayerPropertyValueAtFrame(path, 'strokeWidth', 5)).toBe(1.5);
+    expect(getLayerPropertyValueAtFrame(path, 'strokeWidth', 0)).toBe(0);
+  });
+
   it('authors text stroke fields and an independent non-negative width track', () => {
     const session = new AuthoringSession(createProject(), 'text-stroke-session');
     const created = session.apply({
@@ -837,7 +870,7 @@ describe('AuthoringSession', () => {
           },
         ],
       }),
-    ).toThrow('supported only by text layers');
+    ).toThrow('supported only by text and path layers');
     expect(session.revision).toBe(3);
   });
 

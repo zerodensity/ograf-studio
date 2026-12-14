@@ -45,6 +45,11 @@ import {
 } from '@ograf-editor/codegen';
 import {
   ANIMATABLE_LAYER_PROPERTIES,
+  STROKE_WIDTH_TRACKS,
+  CELL_SHAPES,
+  CELL_EASINGS,
+  DEFAULT_REVEAL_THRESHOLD,
+  createCellReveal,
   LAYER_MOTION_STYLES,
   EFFECT_CATALOG,
   EFFECT_BLEND_MODES,
@@ -853,6 +858,9 @@ function inspectComposition(composition: Composition) {
       groupId: layer.groupId,
       parentId: layer.parentId,
       clipChildren: layer.clipChildren,
+      ...(layer.childTransformReference
+        ? { childTransformReference: layer.childTransformReference }
+        : {}),
       isMaskOnly: layer.isMaskOnly,
       mask: layer.mask,
       lighting: layer.lighting ?? null,
@@ -1026,6 +1034,8 @@ function projectSnapshotProjection(
             projectedLayer.groupId = layer.groupId;
             projectedLayer.parentId = layer.parentId;
             projectedLayer.clipChildren = layer.clipChildren;
+            if (layer.childTransformReference)
+              projectedLayer.childTransformReference = layer.childTransformReference;
             projectedLayer.isMaskOnly = layer.isMaskOnly;
             projectedLayer.mask = layer.mask;
             projectedLayer.constraints = layer.constraints;
@@ -2643,7 +2653,7 @@ export function createOGrafToolRecords(
             content: { type: 'string', default: 'Text' },
             color: { type: 'color', default: '#ffffff' },
             strokeColor: { type: 'color', default: 'transparent' },
-            strokeWidth: { type: 'number', default: 0, minimum: 0, animatable: true },
+            strokeWidth: STROKE_WIDTH_TRACKS.text,
             fontFamily: { type: 'string', default: 'system-ui, sans-serif' },
             fontSize: { type: 'number', default: 48, exclusiveMinimum: 0 },
             fontWeight: { type: 'number', default: 600 },
@@ -2709,6 +2719,8 @@ export function createOGrafToolRecords(
                 durationFrames: 'positive integer',
                 cursor: 'none | bar | block (Typewriter only)',
                 cursorBlinkFrames: 'positive integer (Typewriter only)',
+                wordSlide:
+                  'Word reveal only. Set {delayFrames:3,staggerFrames:2,x:40,easing:"ease-out"} for horizontal motion and opacity starting at frames 3, 5, 7 and so on. durationFrames is per word. Delay and stagger must be nonnegative frame counts. Easing accepts linear, ease-in, ease-out, ease-in-out. Set null to return to the vertical reveal.',
                 replayOnUpdate: 'boolean',
                 customActionId: 'existing custom action id or null',
                 countFrom:
@@ -2750,6 +2762,11 @@ export function createOGrafToolRecords(
             patternId: {
               type: 'string',
               description: 'Shared tiling definition ID returned by set_tiling_pattern.',
+            },
+            revealThreshold: {
+              type: 'number',
+              default: DEFAULT_REVEAL_THRESHOLD,
+              animatable: true,
             },
             fill: { type: 'paint', default: '#252b32' },
             strokeColor: { type: 'color', default: 'transparent' },
@@ -2807,7 +2824,7 @@ export function createOGrafToolRecords(
             },
             fillRule: { type: 'enum', values: ['nonzero', 'evenodd'], default: 'nonzero' },
             strokeColor: { type: 'color', default: 'transparent' },
-            strokeWidth: { type: 'number', default: 0, minimum: 0 },
+            strokeWidth: STROKE_WIDTH_TRACKS.path,
             viewBoxWidth: { type: 'number', default: 100, exclusiveMinimum: 0 },
             viewBoxHeight: { type: 'number', default: 100, exclusiveMinimum: 0 },
           },
@@ -2911,6 +2928,8 @@ export function createOGrafToolRecords(
           rectOrigin: 'top-left',
           transformOrigin:
             'Rotation origin uses normalized transformOriginX/transformOriginY within top-left-positioned layer bounds.',
+          childTransforms:
+            'Use set_layer_layout transformChildren=true on a parent to inherit its movement, rotation and scale in linked descendants. Set referenceFrame to the parent pose at which the child artwork is aligned, default 0. Set parentId on each child, including mask sources.',
           childClipping:
             'set_layer_layout clipChildren=true makes that layer an animated, rotation-aware rectangular mask for direct children whose parentId points to it. Rectangle borderRadius rounds the transformed mask and accepts independent topLeft, topRight, bottomRight, and bottomLeft values; a number applies uniformly. Children keep their own world-space rotation; rotate the parent mask to create a diagonal wipe. Clipping is deterministic and compiled; ordinary parent translation remains baked.',
           layerBlending:
@@ -3534,7 +3553,10 @@ export function createOGrafToolRecords(
           types: MODIFIER_TYPES,
           parameters: MODIFIER_CATALOG,
           staticParameters: {
-            'max-text-width': { mode: ['squeeze', 'shrink'] },
+            'max-text-width': {
+              mode: ['squeeze', 'shrink'],
+              anchor: ['none', 'left', 'center', 'right'],
+            },
             'auto-size': { source: 'geometry-reference', width: 'boolean', height: 'boolean' },
             'auto-follow': { source: 'geometry-reference', axisX: 'boolean', axisY: 'boolean' },
             'hide-empty': {
@@ -3591,7 +3613,7 @@ export function createOGrafToolRecords(
           animation:
             'Numeric parameters use modifiers.ID.PARAM tracks or bindings. update_modifier uses authored lifecycle or explicit frame scope. Names/reorder/bypass preserve keys; duplicate starts disabled and copies links; remove clears owned keys/links.',
           evaluation:
-            'Resolved data and animation feed a shared dependency-ordered frame evaluator. Authored transforms stay unchanged; cycles and conflicting geometry drivers are rejected. Max Text Width supports horizontal squeeze or proportional shrink.',
+            'Resolved data and animation feed a shared dependency-ordered frame evaluator. Authored transforms stay unchanged; cycles and conflicting geometry drivers are rejected. Max Text Width supports horizontal squeeze or proportional shrink. For long titles, use mode squeeze with maxWidth set to the box width and anchor left, center or right to hold that point as content changes. Short titles retain their natural width.',
         },
         composableEffects: {
           blendModes: EFFECT_BLEND_MODES,
@@ -3650,6 +3672,16 @@ export function createOGrafToolRecords(
           catalog: EFFECT_CATALOG,
         },
         tiling: {
+          cellReveal: {
+            settings:
+              'Set set_tiling_pattern.patch.cellReveal to the desired grid settings, or null to return to the symbol rows. Settings merge into the shared definition.',
+            defaults: createCellReveal(),
+            shapes: CELL_SHAPES,
+            easing: CELL_EASINGS,
+            coordinates: ['local', 'composition'],
+            animation:
+              'Use set_property_track with revealThreshold on each linked pattern layer. Scale grows from 0 to 1 as directionX*x + directionY*y minus the threshold crosses the band. Decrease the threshold to reveal the layer. Use the pattern as an alpha or path mask.',
+          },
           operations: [
             'set_tiling_pattern',
             'set_tiling_pattern patch=null',
@@ -4833,6 +4865,7 @@ export function createOGrafToolRecords(
         : [];
       warnings.push(...lintWarnings);
       const overflowChecks: Array<Record<string, unknown>> = [];
+      let measurementFailure: string | undefined;
       if (browserTextOverflow) {
         for (const composition of snapshot.project.compositions) {
           const measurementFrame = firstStepFrame(composition);
@@ -4886,19 +4919,50 @@ export function createOGrafToolRecords(
               );
             }
             for (const value of uniqueValues) {
-              const measurement = await bridge.measureText({
-                project: snapshot.project,
+              const request = {
                 compositionId: composition.id,
                 layerId: layer.id,
                 text: value,
                 frame: measurementFrame,
-              });
-              overflowChecks.push({
-                compositionId: composition.id,
-                fieldKey: field?.key ?? null,
-                outsideComposition,
-                ...measurement,
-              });
+              };
+              const metadata = { fieldKey: field?.key ?? null, outsideComposition };
+              let measurement;
+              if (!measurementFailure) {
+                try {
+                  measurement = await bridge.measureText({ project: snapshot.project, ...request });
+                } catch (error) {
+                  measurementFailure = error instanceof Error ? error.message : String(error);
+                  warnings.push(
+                    `Browser text measurement stopped at "${layer.name}". ${measurementFailure} Retry unmeasured layers with ograf_validate_project and check="text".`,
+                  );
+                }
+              }
+              if (!measurement) {
+                overflowChecks.push({
+                  ...metadata,
+                  ...request,
+                  layerName: layer.name,
+                  measurementStatus: 'unmeasured',
+                  measurementError: measurementFailure,
+                });
+                continue;
+              }
+              overflowChecks.push({ ...metadata, compositionId: composition.id, ...measurement });
+              if (measurement.measurementStatus === 'unmeasured') {
+                warnings.push(
+                  `Text layer "${layer.name}" was unmeasured. ${measurement.measurementError ?? 'Retry browser measurement.'}`,
+                );
+                continue;
+              }
+              if (
+                measurement.inkClipped &&
+                !measurement.transitionClipping &&
+                !measurement.overflowsParent
+              ) {
+                warnings.push(
+                  `Text layer "${layer.name}" loses ink through ${measurement.clippingOwners?.join(', ')} at frame ${measurementFrame}.`,
+                );
+              }
               if (measurement.overflowsParent) {
                 warnings.push(
                   `Composition "${composition.name}": text layer "${layer.name}" overflows its ${measurement.boxWidth}×${measurement.boxHeight} box for ${field ? `field "${field.key}" value` : 'authored text'} ${JSON.stringify(value)}.`,
@@ -4917,8 +4981,16 @@ export function createOGrafToolRecords(
           }
         }
       }
+      const unmeasured = overflowChecks.filter(
+        (check) => check.measurementStatus === 'unmeasured',
+      ).length;
       const failingOverflowChecks = overflowChecks.filter(
-        (check) => check.overflowsParent || check.outsideComposition || check.degenerate,
+        (check) =>
+          check.measurementStatus === 'unmeasured' ||
+          check.inkClipped ||
+          check.overflowsParent ||
+          check.outsideComposition ||
+          check.degenerate,
       );
       return textResult({
         sessionId,
@@ -4927,7 +4999,11 @@ export function createOGrafToolRecords(
         overflowChecks: detail === 'full' ? overflowChecks : failingOverflowChecks,
         overflowSummary: {
           detail,
-          checked: overflowChecks.length,
+          checked: overflowChecks.length - unmeasured,
+          complete: browserTextOverflow && unmeasured === 0,
+          unmeasured,
+          inkClipped: overflowChecks.filter((check) => check.inkClipped).length,
+          layoutOverflow: overflowChecks.filter((check) => check.layoutOverflow).length,
           reported: detail === 'full' ? overflowChecks.length : failingOverflowChecks.length,
           overflowing: overflowChecks.filter((check) => check.overflowsParent).length,
           outsideComposition: overflowChecks.filter((check) => check.outsideComposition).length,

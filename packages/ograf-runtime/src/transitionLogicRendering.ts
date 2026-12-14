@@ -329,6 +329,8 @@ export function mountTransitionLogicComposition(options: {
     !options.deterministic &&
     descriptor.layers.every(
       (layer) =>
+        !layer.transformParentId &&
+        !layer.childTransformReference &&
         !layer.clipParentId &&
         !layer.layoutParentId &&
         !layer.mask &&
@@ -1557,7 +1559,7 @@ export function mountTransitionLogicComposition(options: {
         if (!hasTextAnimationSettings(fx) || fx.customActionId !== actionId) continue;
         customTextStarts.set(
           layer.id,
-          skipAnimation ? frame - textAnimationTotalFrames(fx) : frame,
+          skipAnimation ? frame - textAnimationTotalFrames(fx, resolved) : frame,
         );
         settledTexts.delete(layer.id);
         if (textStarts.get(layer.id) !== frame) previousText.delete(layer.id);
@@ -1818,7 +1820,7 @@ export function mountTransitionLogicComposition(options: {
             element,
             text,
             settledTexts.get(layer.id) === signature
-              ? textAnimationTotalFrames(text.textAnimation)
+              ? textAnimationTotalFrames(text.textAnimation, text)
               : snapshot.frame,
           );
         } else if (resolved.type !== 'audio') {
@@ -1883,13 +1885,13 @@ export function mountTransitionLogicComposition(options: {
               element,
               resolved,
               settledTexts.get(layer.id) === signature
-                ? textAnimationTotalFrames(fx)
+                ? textAnimationTotalFrames(fx, resolved)
                 : fx.customActionId && customStart !== undefined
                   ? Math.max(0, frame - customStart)
                   : (previous && !fx.replayOnUpdate) ||
                       fx.customActionId ||
                       (lifecycle?.contentAtHold && !previous)
-                    ? textAnimationTotalFrames(fx)
+                    ? textAnimationTotalFrames(fx, resolved)
                     : previous || !lifecycle || lifecycle.phase !== 'in'
                       ? Math.max(0, frame - (textStarts.get(layer.id) ?? mount.startFrame))
                       : Math.max(0, timing.frame - timing.startFrame),

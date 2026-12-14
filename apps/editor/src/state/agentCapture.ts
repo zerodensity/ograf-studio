@@ -1,3 +1,4 @@
+import { measureTextPaint } from './textPaintMeasurement';
 import {
   compareWithReference,
   type CaptureComparison,
@@ -27,9 +28,7 @@ import {
   applyCompiledClipPaths,
   applyCompiledMasks,
   applyCompiledLayerVisualState,
-  applyCompiledAutoLayout,
-  applyCompiledMotionPaths,
-  applyCompiledModifiers,
+  applyCompositionFrameLayout,
   disposeElementContent,
   expandRuntimeCollections,
   isRuntimeCollectionLayerActive,
@@ -49,6 +48,7 @@ import {
   visualRuleLayerVisible,
 } from '@ograf-editor/ograf-runtime';
 import {
+  computeKeyframeFrames,
   getLayerTransformAtFrame,
   getCompositionOutputRect,
   getLayerPropertyValueAtFrame,
@@ -62,6 +62,7 @@ import {
   type FieldValue,
   type Project,
   type TextElement,
+  type TextPaintMeasurement,
   resolveElementAssetReferences,
 } from '@ograf-editor/scene-model';
 
@@ -143,7 +144,7 @@ export interface AgentMeasureTextRequest {
   frame: number;
 }
 
-export interface AgentMeasureTextResult {
+export interface AgentMeasureTextResult extends Partial<TextPaintMeasurement> {
   layerId: string;
   layerName: string;
   frame: number;
@@ -352,9 +353,7 @@ export function resolveCaptureFrameLayout(
     }),
   );
   const context = { timestampMs: ((frame + (hold?.frames ?? 0)) / descriptor.frameRate) * 1000 };
-  applyCompiledAutoLayout(descriptor, states, data, elements, context);
-  applyCompiledMotionPaths(descriptor, states);
-  applyCompiledModifiers(descriptor, states, data, elements, context);
+  applyCompositionFrameLayout(descriptor, states, data, elements ?? new Map(), context);
   return states;
 }
 
@@ -980,7 +979,7 @@ async function measureTextWithRegisteredFonts(
     if (!content) throw new Error('Browser text renderer produced no measurable content.');
     const layout = renderedTextMetrics(content);
     const strokeExpansion = Math.max(0, element.strokeWidth);
-    const overflowsParent =
+    const layoutOverflow =
       element.autoFit === 'squeeze'
         ? false
         : layout.width + strokeExpansion > host.clientWidth + 0.5 ||
@@ -1009,7 +1008,54 @@ async function measureTextWithRegisteredFonts(
             getLayerTransformAtFrame(clippingParent, frame),
         )
       : false;
+    const hosts = new Map([[compiled.id, host]]);
+    applyCompiledClipPaths(descriptor, hosts, states);
+    if (compiled.mask) {
+      // Only the text is mounted here. Resolve bound and embedded mask artwork just as a
+      // mounted source would before the runtime reads it, including nested masks.
+      const seen = new Set<string>();
+      let sourceId: string | undefined = compiled.mask.sourceLayerId;
+      while (sourceId && !seen.has(sourceId)) {
+        seen.add(sourceId);
+        const source = descriptor.layers.find((candidate) => candidate.id === sourceId);
+        if (!source) throw new Error('Text mask source is missing.');
+        source.element = resolveCaptureElement(
+          source,
+          data,
+          measuredComposition,
+          descriptor.imageNameSources,
+        );
+        sourceId = source.mask?.sourceLayerId;
+      }
+      applyCompiledMasks(descriptor, hosts, states, data);
+    }
+    const holds = new Set(
+      composition.keyframes.filter((key) => key.role === 'step').map((key) => key.id),
+    );
+    const atHold = computeKeyframeFrames(composition).some(
+      (key) => holds.has(key.keyframeId) && key.frame === frame,
+    );
+    const paint = await measureTextPaint(
+      host,
+      content,
+      parseFloat(host.style.left),
+      Math.ceil(appliedFontSize * 0.6 + strokeExpansion),
+      await captureFontCss(host, composition.assets),
+      !!layer.crop,
+      compiled.clipParentId ?? undefined,
+      compiled.mask?.sourceLayerId,
+    );
+    const overflowsParent =
+      paint.measurementStatus === 'measured'
+        ? !!paint.clippingOwners?.includes('own-box')
+        : layoutOverflow;
     return {
+      ...paint,
+      transitionClipping:
+        !!paint.inkClipped &&
+        !atHold &&
+        !!paint.clippingOwners?.every((owner) => owner === 'mask' || owner === 'reveal'),
+      layoutOverflow,
       layerId: layer.id,
       layerName: layer.name,
       frame,
@@ -1020,7 +1066,11 @@ async function measureTextWithRegisteredFonts(
       boxHeight: host.clientHeight,
       lines: layout.lines,
       overflowsParent,
-      clippedBy: overflowsParent ? 'own-box' : clippedByParent ? 'parent' : null,
+      clippedBy: overflowsParent
+        ? 'own-box'
+        : (paint.clippingOwners?.includes('parent') ?? clippedByParent)
+          ? 'parent'
+          : null,
       appliedFontSize,
       appliedFitRatio,
       appliedShrinkRatio,

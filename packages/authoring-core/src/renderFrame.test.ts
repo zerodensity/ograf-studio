@@ -38,6 +38,27 @@ describe('renderCompositionFrameSvg', () => {
     expect(result.svg).toContain('width="1920"');
   });
 
+  it('samples the path width in the graphic and its alpha masks but excludes it from geometric masks', () => {
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    const path = createLayerOfKind('path');
+    const target = createLayerOfKind('rectangle');
+    for (const layer of [path, target])
+      layer.keyframes = [createLayerKeyframe(0, createDefaultTransform())];
+    if (path.element.type !== 'path') throw new Error('Expected a path.');
+    path.element.strokeColor = '#123456';
+    path.animationTracks.strokeWidth = [
+      createLayerPropertyKeyframe(0, 1.7, { easing: 'linear' }),
+      createLayerPropertyKeyframe(8, 3, { easing: 'linear' }),
+    ];
+    target.mask = { mode: 'alpha', sourceLayerId: path.id, inverted: false };
+    composition.layers.push(path, target);
+    const svg = () => renderCompositionFrameSvg(project, composition.id, 4).svg;
+    expect(svg().match(/stroke="#123456" stroke-width="2.35"/g)).toHaveLength(2);
+    target.mask.mode = 'path';
+    expect(svg().match(/stroke="#123456" stroke-width="2.35"/g)).toHaveLength(1);
+  });
+
   it('renders sampled text stroke behind the SVG glyph fill', () => {
     const project = createProject();
     const composition = project.compositions[0]!;

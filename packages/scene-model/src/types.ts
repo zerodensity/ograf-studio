@@ -391,6 +391,13 @@ export interface TextAnimation {
   /** Fixed OGraf-frame duration keeps realtime playback and non-realtime seeking deterministic. */
   durationFrames: number;
   cursor: 'none' | 'bar' | 'block';
+  /** Horizontal Word reveal. durationFrames is per word when this option is set. */
+  wordSlide?: {
+    delayFrames: number;
+    staggerFrames: number;
+    x: number;
+    easing: TextPropertyAnimator['easing'];
+  } | null;
   /** Deterministic cursor blink period in OGraf frames. */
   cursorBlinkFrames: number;
   /** Replay after a content-bound data value changes through updateAction. */
@@ -556,6 +563,19 @@ export interface PatternRowOverride {
   blur?: number;
   opacity?: number;
 }
+export interface PatternCellReveal {
+  shape: 'triangle' | 'square' | 'diamond' | 'circle' | 'hexagon';
+  cellSize: number;
+  originX: number;
+  originY: number;
+  directionX: number;
+  directionY: number;
+  bandWidth: number;
+  easing: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+  coordinates: 'local' | 'composition';
+  invert: boolean;
+}
+
 export interface TilingPattern {
   id: string;
   name: string;
@@ -579,6 +599,8 @@ export interface TilingPattern {
   symbols: PatternSymbol[];
   sequence: PatternEntry[];
   rowOverrides: PatternRowOverride[];
+  /** Shared stationary cells. Each pattern instance owns its reveal threshold track. */
+  cellReveal?: PatternCellReveal | null;
   /** Optional shared light-loop clock and multipliers; absent preserves legacy rendering. */
   lighting?: PatternLighting | null;
 }
@@ -602,6 +624,7 @@ export interface PatternLightingLink {
 export interface PatternElement {
   type: 'pattern';
   patternId: string;
+  revealThreshold?: number;
   /** Resolved by the compiler/preview; never an independent authoring copy. */
   definition?: TilingPattern;
   fill: Paint;
@@ -1055,6 +1078,8 @@ export interface ModifierParamsByType {
   'max-text-width': {
     maxWidth: number;
     mode: 'squeeze' | 'shrink';
+    /** Keep the chosen point of the authored text box fixed while fitting. */
+    anchor?: 'none' | 'left' | 'center' | 'right';
     minFontSize: number;
   };
   'auto-size': {
@@ -1379,6 +1404,7 @@ export type AnimatableLayerProperty =
   | 'dropShadowBlur'
   | 'motionPathProgress'
   | 'sourceFrame'
+  | 'revealThreshold'
   | LayerRevealProperty
   | GradientStopOffsetProperty
   | ShaderAnimationProperty;
@@ -1537,8 +1563,10 @@ export interface Layer {
   isLocked: boolean;
   /** Persistent editor grouping; grouped layers remain independent OGraf layers. */
   groupId: string | null;
-  /** Authoring-time transform parent. Parent translation edits cascade into descendants. */
+  /** Translation edits are baked unless this parent uses transform inheritance. */
   parentId: string | null;
+  /** Reference pose for opt-in descendant transform inheritance in composition space. */
+  childTransformReference?: import('./parentTransforms').ChildTransformReference;
   /** Clip direct children to this layer's animated, rotation-aware bounds and rectangle radius. */
   clipChildren: boolean;
   /** Non-destructive crop in normalized layer coordinates; group crops may cross its bounds. */
