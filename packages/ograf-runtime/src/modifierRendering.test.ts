@@ -83,6 +83,16 @@ describe('compiled smart lower-third modifiers', () => {
     ).toBe(700);
   });
 
+  it('keeps the authored title anchor through the fit, flow and dependency passes', () => {
+    const { composition, name } = lowerThird();
+    name.modifiers = [createLayerModifier('max-text-width', { maxWidth: 300, anchor: 'right' })];
+    const descriptor = compileDescriptor(composition);
+    const state = render(descriptor).get(name.id)!;
+    expect(state.transform).toMatchObject({ x: 300, y: 50, width: 300, height: 50 });
+    expect(state.textFit).toMatchObject({ scaleX: 0.6, scaleY: 1 });
+    expect(render(descriptor).get(name.id)?.transform).toEqual(state.transform);
+  });
+
   it('samples numeric modifier keys, loop keys and data with data precedence', () => {
     const { composition, name } = lowerThird();
     const field = createFieldDefinition('number', { key: 'maximum', defaultValue: 250 });

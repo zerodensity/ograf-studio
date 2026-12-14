@@ -416,6 +416,12 @@ function ModifierControls({
               <option value="shrink">Shrink proportionally</option>
             </select>
           </Row>
+          {choice('anchor', 'Anchor', modifier.params.anchor ?? 'none', {
+            none: 'Keep position',
+            left: 'Left',
+            center: 'Center',
+            right: 'Right',
+          })}
           {advanced(number('minFontSize', 'Min Font Size'))}
         </>
       );
@@ -754,6 +760,13 @@ function pathOptions(composition: Composition, excludeLayerId: string): PickOpti
 
 type StarterType = 'auto-size' | 'hide-empty' | 'auto-follow' | 'grid-arrange';
 
+function currentTextBoxWidth(layer: Layer): number {
+  return Math.max(
+    1,
+    getLayerPropertyValueAtFrame(layer, 'width', useTimelineStore.getState().currentFrame),
+  );
+}
+
 /** Beginner-friendly entry points keep the normal, validated modifier implementation. */
 function ModifierStarters({
   layer,
@@ -836,6 +849,27 @@ function ModifierStarters({
     <div className="modifier-starters">
       <p className="modifier-muted">Choose a starting point for this object.</p>
       <div className="modifier-starter-grid">
+        {layer.element.type === 'text' && (
+          <button
+            type="button"
+            className="modifier-starter"
+            disabled={layer.isLocked}
+            onClick={() =>
+              act(() => {
+                if (layer.element.type !== 'text') return;
+                addModifier(layer.id, 'max-text-width', {
+                  mode: 'squeeze',
+                  maxWidth: currentTextBoxWidth(layer),
+                  anchor: layer.element.textAlign,
+                });
+                setSelected(null);
+              })
+            }
+          >
+            <strong>Fit width, keep height</strong>
+            <span>Compress long text within this box. Keep short text at its natural width.</span>
+          </button>
+        )}
         {cards.map((card) => (
           <button
             key={card.type}
@@ -989,16 +1023,7 @@ function AddModifier({
                   ? { source: geometryReference(resolvedSource) }
                   : type === 'hide-empty'
                     ? { source: valueSource(resolvedSource, composition) }
-                    : {
-                        maxWidth: Math.max(
-                          1,
-                          getLayerPropertyValueAtFrame(
-                            layer,
-                            'width',
-                            useTimelineStore.getState().currentFrame,
-                          ),
-                        ),
-                      };
+                    : { maxWidth: currentTextBoxWidth(layer) };
                 addModifier(layer.id, type, params);
                 setOpen(false);
               })

@@ -907,9 +907,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       host.dataset.ografTextAnimationFrame = String(frame);
       setTextAnimationPrevious(host, this.#textAnimationPrevious.get(layerId) ?? null);
       renderTextAnimationAtFrame(host, element, frame);
-      if (frame >= textAnimationTotalFrames(animation)) {
+      const endFrame = textAnimationTotalFrames(animation, element);
+      if (frame >= endFrame) {
         this.#textAnimationEpochs.delete(layerId);
-        host.dataset.ografTextAnimationFrame = String(textAnimationTotalFrames(animation));
+        host.dataset.ografTextAnimationFrame = String(endFrame);
       }
     }
   }
@@ -1117,7 +1118,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (!host || element.type !== 'text') continue;
       this.#textAnimationEpochs.delete(layer.id);
       this.#textAnimationPrevious.delete(layer.id);
-      const frame = textAnimationTotalFrames(element.textAnimation);
+      const frame = textAnimationTotalFrames(element.textAnimation, element);
       host.dataset.ografTextAnimationFrame = String(frame);
       setTextAnimationPrevious(host, null);
       renderTextAnimationAtFrame(host, element, frame);
@@ -1493,6 +1494,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           isGradientStopOffsetProperty(property) ||
           property === 'strokeWidth' ||
           property === 'motionPathProgress' ||
+          property === 'revealThreshold' ||
           isRevealAnimationProperty(property)
         ) {
           paint[property] =
@@ -3952,7 +3954,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (!host || element.type !== 'text') continue;
       const epoch = textAnimationEpochs.get(layer.id);
       const frame = textAnimationSkipped.has(layer.id)
-        ? textAnimationTotalFrames(element.textAnimation)
+        ? textAnimationTotalFrames(element.textAnimation, element)
         : epoch === undefined
           ? positionSeconds * this.activeDescriptor.frameRate
           : Math.max(0, ((timestamp - epoch) / 1000) * this.activeDescriptor.frameRate);

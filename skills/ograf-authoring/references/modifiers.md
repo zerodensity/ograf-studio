@@ -1,5 +1,11 @@
 # Smart layout modifiers
 
+For **Fit width, keep height**, use a `max-text-width` modifier with
+`params: {mode:"squeeze", maxWidth:320, anchor:"center"}`. Set the available width after
+subtracting plate padding. The left, center or right anchor stays fixed while longer copy
+compresses horizontally. Short text keeps its natural width. Use `anchor:"none"` for a box
+positioned by a separate Follow modifier. Check readability at the longest expected value.
+
 Discover `elements` capabilities and inspect the composition before authoring. `modifiers` in the
 capability result lists types, numeric ranges, `staticParameters` and `splinePath` controls;
 project reads with `include:["elements"]` retain

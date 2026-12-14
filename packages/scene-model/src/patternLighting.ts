@@ -6,13 +6,18 @@ import type {
   LayerTransform,
   PatternLighting,
   PatternLightingLink,
+  PatternCellReveal,
   TilingPattern,
 } from './types';
 import { getLayerPropertyValueAtFrame, getTrackValueAtFrame } from './layerAnimation';
 import { getLoopFrameAtElapsed } from './loopAnimation';
 import { parseShaderAnimationProperty, getShaderTrackValueAtFrame } from './shaderAnimation';
-export type TilingPatternPatch = Omit<Partial<Omit<TilingPattern, 'id'>>, 'lighting'> & {
+export type TilingPatternPatch = Omit<
+  Partial<Omit<TilingPattern, 'id'>>,
+  'lighting' | 'cellReveal'
+> & {
   lighting?: Partial<PatternLighting> | null;
+  cellReveal?: Partial<PatternCellReveal> | null;
 };
 
 export function createPatternLighting(cycleFrames = 600): PatternLighting {

@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { retimeTextAnimation } from './textAnimation';
 import { layerModifierGeometryReferences, remapLayerModifierReferences } from './modifiers';
 import {
   getLayerTransformAtFrame,
@@ -745,14 +746,7 @@ function materializeLayer(
       }
     }
     if (layer.element.type === 'text') {
-      layer.element.textAnimation.durationFrames = Math.max(
-        1,
-        Math.round(layer.element.textAnimation.durationFrames * context.fpsRatio),
-      );
-      layer.element.textAnimation.cursorBlinkFrames = Math.max(
-        1,
-        Math.round(layer.element.textAnimation.cursorBlinkFrames * context.fpsRatio),
-      );
+      retimeTextAnimation(layer.element.textAnimation, context.fpsRatio);
     }
     layer.updateTransition.durationFrames = Math.max(
       0,

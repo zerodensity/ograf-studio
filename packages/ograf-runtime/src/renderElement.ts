@@ -3,7 +3,7 @@ import {
   editablePathBounds,
   getPaintAtFrame,
   pathStretchSlices,
-  getTrackValueAtFrame,
+  getStrokeWidthAtFrame,
   cornerRadiiToCss,
   hasElementShaderPaint,
   textPathCompatibilityErrors,
@@ -14,6 +14,7 @@ import {
   paintToCss,
   type Element,
   type LayerAnimationTracks,
+  type LayerTransform,
   type Paint,
   type CompiledChartMarkAnimations,
   type LayerEffects,
@@ -54,6 +55,7 @@ import {
 } from './shaderAnimationRendering';
 import {
   disposeMediaPaintContent,
+  mediaPaintBaseHost,
   mountMediaPaintContent,
   renderMediaPaintAtTime,
   updateMediaPaintContent,
@@ -583,20 +585,23 @@ function rememberPaint(container: HTMLElement, paint: Paint): void {
   container.dataset.ografBasePaint = JSON.stringify(paint);
 }
 
-/** Re-evaluates gradient-stop tracks against the currently rendered authored/data-bound paint. */
+const pathStrokes = new WeakMap<HTMLElement, { nodes: SVGPathElement[]; color: string }>();
+
+/** Re-evaluates paint and stroke tracks against the current authored/data-bound element. */
 export function applyAnimatedPaint(
   container: HTMLElement,
   tracks: LayerAnimationTracks,
   frame: number,
   fitLayoutChanged = true,
+  transform?: LayerTransform,
 ): void {
   const directChild = container.firstElementChild as HTMLElement | null;
   const outerHost = directChild?.classList?.contains('layer-content-host')
     ? directChild
     : container;
   applyShaderPaintTracks(outerHost, tracks, frame);
-  if (applyPatternPaint(container, tracks, frame)) return;
-  const renderHost = shaderPaintBaseHost(outerHost) ?? outerHost;
+  if (applyPatternPaint(container, tracks, frame, transform)) return;
+  const renderHost = shaderPaintBaseHost(outerHost) ?? mediaPaintBaseHost(outerHost) ?? outerHost;
   if (applyChartPaintTracks(renderHost, tracks, frame)) return;
   const serialized = renderHost.dataset?.ografBasePaint;
   const content = renderHost.firstElementChild as HTMLElement | null;
@@ -629,7 +634,18 @@ export function applyAnimatedPaint(
   const strokeTrack = tracks.strokeWidth ?? [];
   if (strokeTrack.length > 0) {
     const fallback = strokeTrack[0]?.value ?? 0;
-    const strokeWidth = `${Math.max(0, getTrackValueAtFrame(strokeTrack, frame, fallback))}px`;
+    const width = getStrokeWidthAtFrame(strokeTrack, frame, fallback);
+    const pathStroke = pathStrokes.get(content);
+    if (pathStroke) {
+      const value = String(width);
+      for (const path of pathStroke.nodes) {
+        if (path.getAttribute('stroke-width') === value) continue;
+        path.setAttribute('stroke', width > 0 ? pathStroke.color : 'none');
+        path.setAttribute('stroke-width', value);
+      }
+      return;
+    }
+    const strokeWidth = `${width}px`;
     const strokeChanged = content.style.webkitTextStrokeWidth !== strokeWidth;
     if (strokeChanged) content.style.webkitTextStrokeWidth = strokeWidth;
     if (content.style.paintOrder !== 'stroke fill') content.style.paintOrder = 'stroke fill';
@@ -1100,6 +1116,8 @@ export function renderElementContent(
         if (element.stretchInsets && typeof element.fill === 'string') {
           const slices = pathStretchSlices(element);
           const root = document.createElement('div');
+          const nodes: SVGPathElement[] = [];
+          pathStrokes.set(root, { nodes, color: element.strokeColor });
           applyContentBaseStyle(root);
           Object.assign(root.style, {
             display: 'grid',
@@ -1126,6 +1144,7 @@ export function renderElementContent(
             path.setAttribute('stroke', element.strokeWidth > 0 ? element.strokeColor : 'none');
             path.setAttribute('stroke-width', String(element.strokeWidth));
             path.setAttribute('vector-effect', 'non-scaling-stroke');
+            nodes.push(path);
             svg.appendChild(path);
             root.appendChild(svg);
           }
@@ -1163,6 +1182,7 @@ export function renderElementContent(
         path.setAttribute('fill-rule', element.fillRule ?? 'nonzero');
         path.setAttribute('stroke', element.strokeWidth > 0 ? element.strokeColor : 'none');
         path.setAttribute('stroke-width', String(element.strokeWidth));
+        pathStrokes.set(root, { nodes: [path], color: element.strokeColor });
         svg.appendChild(path);
         if (typeof element.fill === 'string') {
           root.appendChild(svg);

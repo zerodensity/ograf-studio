@@ -5,6 +5,7 @@ import {
   isCountingTextAnimation,
   isRollingTextAnimation,
   textAnimationSplit,
+  wordRevealEndFrame,
   type CustomActionDefinition,
   type TextAnimation,
 } from '@ograf-editor/scene-model';
@@ -37,6 +38,7 @@ export function TextAnimationEditor({
 }: TextAnimationEditorProps) {
   const counting = isCountingTextAnimation(animation.type);
   const rolling = isRollingTextAnimation(animation.type);
+  const slide = animation.type === 'word-reveal' ? animation.wordSlide : null;
   return (
     <CollapsibleSection
       sectionId={clock ? 'properties.clock-text-animation' : 'properties.text-animation'}
@@ -191,8 +193,88 @@ export function TextAnimationEditor({
               unchanged. Use a single-number clock format for this effect.
             </p>
           ) : null}
+          {animation.type === 'word-reveal' && (
+            <PropertyRow
+              help="Slide and fade uses the same delay between consecutive words, even after the content changes."
+              className="inspector-row"
+            >
+              <span>Word motion</span>
+              <select
+                aria-label="Word motion"
+                value={slide ? 'slide' : 'wipe'}
+                onChange={(event) =>
+                  onChange({
+                    wordSlide:
+                      event.currentTarget.value === 'slide'
+                        ? { delayFrames: 0, staggerFrames: 2, x: 40, easing: 'ease-out' }
+                        : null,
+                  })
+                }
+              >
+                <option value="wipe">Vertical wipe</option>
+                <option value="slide">Slide and fade</option>
+              </select>
+            </PropertyRow>
+          )}
+          {slide && (
+            <>
+              <FrameDurationControl
+                label="Start delay"
+                frames={slide.delayFrames}
+                frameRate={frameRate}
+                minFrames={0}
+                propertyColumns
+                onChange={(delayFrames) => onChange({ wordSlide: { ...slide, delayFrames } })}
+              />
+              <FrameDurationControl
+                label="Word stagger"
+                frames={slide.staggerFrames}
+                frameRate={frameRate}
+                minFrames={0}
+                propertyColumns
+                onChange={(staggerFrames) => onChange({ wordSlide: { ...slide, staggerFrames } })}
+              />
+              <PropertyRow
+                help="Horizontal starting offset per word in pixels."
+                className="inspector-row"
+              >
+                <span>X offset</span>
+                <input
+                  aria-label="Word slide X offset"
+                  type="number"
+                  value={slide.x}
+                  onChange={(event) =>
+                    onChange({ wordSlide: { ...slide, x: Number(event.target.value) } })
+                  }
+                />
+              </PropertyRow>
+              <PropertyRow
+                help="Ease the horizontal slide and opacity together."
+                className="inspector-row"
+              >
+                <span>Easing</span>
+                <select
+                  aria-label="Word slide easing"
+                  value={slide.easing}
+                  onChange={(event) =>
+                    onChange({
+                      wordSlide: {
+                        ...slide,
+                        easing: event.currentTarget.value as typeof slide.easing,
+                      },
+                    })
+                  }
+                >
+                  <option value="linear">Linear</option>
+                  <option value="ease-in">Ease in</option>
+                  <option value="ease-out">Ease out</option>
+                  <option value="ease-in-out">Ease in and out</option>
+                </select>
+              </PropertyRow>
+            </>
+          )}
           <FrameDurationControl
-            label="Text animation"
+            label={slide ? 'Per word' : 'Text animation'}
             frames={animation.durationFrames}
             frameRate={frameRate}
             minFrames={1}
@@ -294,7 +376,9 @@ export function TextAnimationEditor({
           <p className="inspector-hint">
             {clock
               ? 'Only a change in formatted text triggers an update. Keep the effect shorter than the displayed update interval; for seconds, use less than one second.'
-              : 'The initial reveal starts at frame 0. Keep its duration inside the IN transition if it should be complete at the first OGraf Step.'}
+              : slide
+                ? `The current text finishes at frame ${wordRevealEndFrame(animation, unitCount)}. Each additional word adds ${slide.staggerFrames} frames.`
+                : 'The initial reveal starts at frame 0. Keep its duration inside the IN transition if it should be complete at the first OGraf Step.'}
           </p>
         </>
       ) : null}

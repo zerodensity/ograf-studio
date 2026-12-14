@@ -1,5 +1,14 @@
 # Shader and pattern workflows
 
+## Cell reveals
+
+Use `set_tiling_pattern` with `patch.cellReveal`, for example
+`{"shape":"triangle","cellSize":66,"originX":0,"originY":0,"directionX":1.02,"directionY":1,"bandWidth":405,"coordinates":"local","easing":"linear","invert":false}`.
+Add a pattern layer for each pass, sharing the pattern ID. Animate `revealThreshold` on each
+layer with `set_property_track`. Decreasing the threshold grows the cells for a positive wave.
+Use `coordinates:"composition"` to align instances in output space. Use an alpha mask to reveal
+a photo and check the first, partial and fully revealed frames in both seek directions.
+
 Read current capabilities and scene IDs/revision first. `shaders` and `tiling` are compact
 capability sections; older servers may require `elements`. Add `loops` when authoring loops and
 `editor` before browser checks. All examples below are operations inside a revision-checked

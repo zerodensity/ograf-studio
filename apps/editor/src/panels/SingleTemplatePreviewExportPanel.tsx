@@ -79,6 +79,8 @@ import {
   useBehaviorPreviewStore,
 } from '../state/behaviorPreviewStore';
 import { measureAgentText } from '../state/agentCapture';
+import { useSelectionStore } from '../state/selectionStore';
+import { useTextQaOverlay, type TextQaOverlay } from '../state/textQaOverlay';
 import { Panel } from './Panel';
 import { PreviewDataFields } from './PreviewDataFields';
 import { MAX_PLAYOUT_DATA_BYTES } from '@ograf-editor/agent-tools/playout';
@@ -572,8 +574,20 @@ export function SingleTemplatePreviewExportPanel() {
       ),
     [composition, exportProfile.mode],
   );
-  const [qaIssues, setQaIssues] = useState<BroadcastQaIssue[] | null>(null);
+  type QaIssue = BroadcastQaIssue & { sample?: TextQaOverlay };
+  const [qaIssues, setQaIssues] = useState<QaIssue[] | null>(null);
+  const showingBounds = useTextQaOverlay((state) => !!state.sample);
+  const qaRun = useRef(0);
   const [isRunningQa, setIsRunningQa] = useState(false);
+  const clearQa = useCallback(() => {
+    qaRun.current++;
+    useTextQaOverlay.setState({ sample: null });
+  }, []);
+  useEffect(() => {
+    setQaIssues(null);
+    setIsRunningQa(false);
+    return clearQa;
+  }, [composition.id, documentLoadRevision, clearQa]);
   const [interlacedQa, setInterlacedQa] = useState(false);
   const [comparisonAssetId, setComparisonAssetId] = useState('');
   const [comparisonOpacity, setComparisonOpacity] = useState(0.5);
@@ -1704,7 +1718,9 @@ export function SingleTemplatePreviewExportPanel() {
 
   const handleBroadcastQa = async () => {
     setIsRunningQa(true);
-    const issues = runBroadcastQa(project, { interlacedOutput: interlacedQa });
+    const run = ++qaRun.current;
+    useTextQaOverlay.setState({ sample: null });
+    const issues: QaIssue[] = runBroadcastQa(project, { interlacedOutput: interlacedQa });
     const lifecycle = computeKeyframeFrames(composition);
     const stepIds = new Set(
       composition.keyframes
@@ -1714,6 +1730,7 @@ export function SingleTemplatePreviewExportPanel() {
     const frame =
       lifecycle.find((item) => stepIds.has(item.keyframeId))?.frame ?? lifecycle[0]?.frame ?? 0;
     const stressSamples = [
+      undefined,
       'BREAKING NEWS — REPRESENTATIVE LONG REPLACEMENT TEXT 00:00',
       'İstanbul İzmir Şampiyonluk gündemi — العربية 1234567890',
     ];
@@ -1722,21 +1739,42 @@ export function SingleTemplatePreviewExportPanel() {
         (candidate) => candidate.isVisible && candidate.element.type === 'text',
       )) {
         for (const text of stressSamples) {
+          if (run !== qaRun.current) return;
           const result = await measureAgentText({
             project,
             compositionId: composition.id,
             layerId: layer.id,
-            text,
+            ...(text !== undefined ? { text } : {}),
             frame,
           });
-          if (result.overflowsParent || result.degenerate) {
+          const location = { compositionId: composition.id, layerId: layer.id, frame };
+          const stress = text === undefined ? 'with current text' : `with stress value “${text}”`;
+          if (result.measurementStatus !== 'measured') {
             issues.push({
+              ...location,
               severity: 'warning',
               category: 'typography',
-              compositionId: composition.id,
-              layerId: layer.id,
-              frame,
-              message: `${layer.name} ${result.degenerate ? 'hits its minimum font-size floor' : 'overflows its authored box'} with stress value “${text}”.`,
+              message: `${layer.name} unmeasured ${stress}. ${result.measurementError ?? 'Run QA again to retry.'}`,
+            });
+            continue;
+          }
+          const sample: TextQaOverlay = { ...result, ...location, measurementStatus: 'measured' };
+          if (result.inkClipped || result.layoutOverflow || result.degenerate) {
+            const edges = result.clippedEdges?.join(', ') || 'interior';
+            const finding = result.inkClipped
+              ? `loses ink at ${edges} (${result.clippingOwners?.join(', ')})`
+              : result.degenerate
+                ? 'hits its minimum font-size floor'
+                : 'has a larger line box with no detected ink loss';
+            issues.push({
+              ...location,
+              sample,
+              severity:
+                (result.inkClipped && !result.transitionClipping) || result.degenerate
+                  ? 'warning'
+                  : 'info',
+              category: 'typography',
+              message: `${layer.name} ${finding} ${stress} at frame ${frame}.`,
             });
           }
           if (result.resolvedFont.requestedFamily !== result.resolvedFont.resolvedFamily) {
@@ -1751,24 +1789,29 @@ export function SingleTemplatePreviewExportPanel() {
           }
         }
       }
+      if (run !== qaRun.current) return;
       setQaIssues(
         issues.filter(
           (issue, index) =>
-            issues.findIndex((candidate) => candidate.message === issue.message) === index,
+            issues.findIndex(
+              (candidate) =>
+                candidate.layerId === issue.layerId && candidate.message === issue.message,
+            ) === index,
         ),
       );
     } catch (error) {
+      if (run !== qaRun.current) return;
       setQaIssues([
         ...issues,
         {
           severity: 'warning',
           category: 'typography',
           compositionId: composition.id,
-          message: `Browser text stress test failed: ${error instanceof Error ? error.message : String(error)}`,
+          message: `QA incomplete. Remaining text is unmeasured. Run QA again to retry. ${error instanceof Error ? error.message : String(error)}`,
         },
       ]);
     } finally {
-      setIsRunningQa(false);
+      if (run === qaRun.current) setIsRunningQa(false);
     }
   };
 
@@ -2282,6 +2325,16 @@ export function SingleTemplatePreviewExportPanel() {
             interlaced rules, and long Latin/Turkish/Arabic replacement text in the real browser
             renderer. QA is advisory and does not replace OGraf certification.
           </p>
+          {showingBounds && (
+            <p className="panel-placeholder">
+              <span style={{ color: '#60afff' }}>Layout</span> ·{' '}
+              <span style={{ color: '#ffc14a' }}>Ink</span> ·{' '}
+              <span style={{ color: '#38da91' }}>Visible</span>{' '}
+              <button type="button" onClick={() => useTextQaOverlay.setState({ sample: null })}>
+                Hide bounds
+              </button>
+            </p>
+          )}
           {qaIssues && (
             <ul className="preview-qa-results">
               {qaIssues.length === 0 ? (
@@ -2290,6 +2343,19 @@ export function SingleTemplatePreviewExportPanel() {
                 qaIssues.map((issue, index) => (
                   <li key={`${issue.message}-${index}`} className={issue.severity}>
                     {issue.severity === 'warning' ? '⚠' : 'ℹ'} [{issue.category}] {issue.message}
+                    {issue.sample && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sample = issue.sample!;
+                          useSelectionStore.getState().select(sample.layerId);
+                          useTimelineStore.getState().controller?.seek(sample.frame);
+                          useTextQaOverlay.setState({ sample });
+                        }}
+                      >
+                        Show bounds
+                      </button>
+                    )}
                   </li>
                 ))
               )}

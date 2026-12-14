@@ -40,7 +40,7 @@ import {
 } from '@ograf-editor/scene-model';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LayerMaskEditor } from './LayerMaskEditor';
-import { TilingPatternEditor } from './TilingPatternEditor';
+import { PatternNumberInput, TilingPatternEditor } from './TilingPatternEditor';
 import { ParametricShapeProperties } from './ParametricShapeProperties';
 import { PatternInstanceActions } from './PatternResources';
 import { usePathEditStore } from '../state/pathEditStore';
@@ -94,6 +94,7 @@ import {
   createLayerPropertyKeyframe,
   findLayerKeyframeAtFrame,
   getLayerPropertyValueAtFrame,
+  supportsAnimatedStroke,
   getTotalFrames,
   imageSequenceFrameIndex,
   sampleImageSequenceSourceFrame,
@@ -127,7 +128,7 @@ import { Panel } from './Panel';
 import { alphaPercentToOpacity, opacityToAlphaPercent } from './alphaControl';
 import { EasingPicker } from './EasingPicker';
 import { FONT_OPTIONS } from './fontOptions';
-import { measureAutoSizedText } from './textAutoSize';
+import { measureAutoSizedText, shouldAutoSizeTextBox } from './textAutoSize';
 import { PaintEditor } from './PaintEditor';
 import { moveLayerToZOrder } from '../state/layerZOrder';
 import { PropertiesFilter } from './PropertiesFilter';
@@ -873,6 +874,7 @@ export function InspectorPanel() {
   const toggleLayerLock = useProjectStore((s) => s.toggleLayerLock);
   const writeLayerParent = useProjectStore((s) => s.setLayerParent);
   const setLayerClipChildren = useProjectStore((s) => s.setLayerClipChildren);
+  const setTransformChildren = useProjectStore((s) => s.setTransformChildren);
   const setLayerConstraints = useProjectStore((s) => s.setLayerConstraints);
   const writeLayerAutoLayout = useProjectStore((s) => s.setLayerAutoLayout);
   const setLayerUpdateTransition = useProjectStore((s) => s.setLayerUpdateTransition);
@@ -1134,10 +1136,9 @@ export function InspectorPanel() {
     authoredPaint !== undefined
       ? getPaintAtFrame(authoredPaint, getResolvedLayerAnimationTracks(layer), currentFrame)
       : null;
-  const evaluatedTextStrokeWidth =
-    layer.element.type === 'text'
-      ? getLayerPropertyValueAtFrame(layer, 'strokeWidth', currentFrame)
-      : 0;
+  const evaluatedStrokeWidth = supportsAnimatedStroke(layer.element)
+    ? getLayerPropertyValueAtFrame(layer, 'strokeWidth', currentFrame)
+    : 0;
   const transformInputValue = (key: keyof LayerTransform): number => {
     if (isLiveTransform) return pose[key];
     const value =
@@ -1178,7 +1179,7 @@ export function InspectorPanel() {
     if (layer.element.type !== 'text') return;
     const next = { ...layer.element, ...patch };
     if (!setElement(patch)) return;
-    if (next.autoFit === 'auto-size') {
+    if (shouldAutoSizeTextBox(layer, next)) {
       updateLayerTransform(layer.id, roundedFrame, measureAutoSizedText(next));
     }
   };
@@ -1198,7 +1199,7 @@ export function InspectorPanel() {
   ) => {
     if (layer.element.type !== 'text') return;
     updateLayerTextStroke(layer.id, roundedFrame, patch);
-    if (patch.strokeWidth !== undefined && layer.element.autoFit === 'auto-size') {
+    if (patch.strokeWidth !== undefined && shouldAutoSizeTextBox(layer, layer.element)) {
       updateLayerTransform(
         layer.id,
         roundedFrame,
@@ -1955,7 +1956,7 @@ export function InspectorPanel() {
                   type="number"
                   min={0}
                   step={0.5}
-                  value={evaluatedTextStrokeWidth}
+                  value={evaluatedStrokeWidth}
                   onChange={(event) =>
                     setTextStroke({ strokeWidth: Math.max(0, Number(event.target.value)) })
                   }
@@ -2419,9 +2420,11 @@ export function InspectorPanel() {
                 </span>
                 <input
                   type="number"
-                  value={layer.element.strokeWidth}
+                  min={0}
+                  step={0.05}
+                  value={evaluatedStrokeWidth}
                   disabled={layer.isLocked}
-                  onChange={(e) => setElement({ strokeWidth: Number(e.target.value) })}
+                  onChange={(e) => setElement({ strokeWidth: Math.max(0, Number(e.target.value)) })}
                 />
               </PropertyRow>
               {!parametricShape && (
@@ -2579,7 +2582,58 @@ export function InspectorPanel() {
               {composition.patterns
                 .filter((p) => layer.element.type === 'pattern' && p.id === layer.element.patternId)
                 .map((p) => (
-                  <TilingPatternEditor key={p.id} pattern={p} frameRate={composition.frameRate} />
+                  <div key={p.id}>
+                    {p.cellReveal && (
+                      <PropertyRow
+                        as="div"
+                        className="inspector-row"
+                        help="Move the wave through the shared grid. Each linked pattern layer has its own threshold keys."
+                      >
+                        <span>Reveal threshold</span>
+                        <div className="inspector-animated-value">
+                          <PatternNumberInput
+                            label="Reveal threshold"
+                            step={0.1}
+                            disabled={layer.isLocked}
+                            value={getLayerPropertyValueAtFrame(
+                              layer,
+                              'revealThreshold',
+                              currentFrame,
+                            )}
+                            onChange={(value) => {
+                              if (
+                                !autoKeyframe &&
+                                !isLayerPropertyAnimated(layer, 'revealThreshold')
+                              ) {
+                                setElement({ revealThreshold: value });
+                                return;
+                              }
+                              pauseAtPropertyFrame();
+                              runDiscreteHistoryStep(() => {
+                                const state = useProjectStore.getState();
+                                const id = state.addLayerPropertyKeyframe(
+                                  layer.id,
+                                  'revealThreshold',
+                                  roundedFrame,
+                                );
+                                state.updateLayerPropertyKeyframeValue(
+                                  layer.id,
+                                  'revealThreshold',
+                                  id,
+                                  value,
+                                );
+                                useSelectionStore
+                                  .getState()
+                                  .selectLayerKeyframe(layer.id, id, 'revealThreshold');
+                              }, 'Set reveal threshold');
+                            }}
+                          />
+                          {propertyKeyControl('revealThreshold', 'Reveal threshold')}
+                        </div>
+                      </PropertyRow>
+                    )}
+                    <TilingPatternEditor pattern={p} frameRate={composition.frameRate} />
+                  </div>
                 ))}
             </>
           )}
@@ -3472,6 +3526,22 @@ export function InspectorPanel() {
                 </PropertyRow>
               </>
             ) : null}
+            <PropertyRow
+              help="Use this frame as the reference for child positions. Moving, rotating or scaling this layer then transforms its descendants together."
+              className="inspector-row inspector-checkbox-row"
+            >
+              <span>Transform children</span>
+              <input
+                type="checkbox"
+                aria-label="Transform children"
+                disabled={layer.isLocked || layer.isGuide}
+                checked={!!layer.childTransformReference}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  applyLayoutChange(() => setTransformChildren(layer.id, enabled, currentFrame));
+                }}
+              />
+            </PropertyRow>
             <PropertyRow
               help={
                 "Clip child layers at this parent layer's bounds. Use it to keep moving content inside a panel or lower-third background."

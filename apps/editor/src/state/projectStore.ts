@@ -176,7 +176,10 @@ import {
   withEffectParameter,
   withModifierParameter,
   getResolvedLayerAnimationTracks,
+  supportsAnimatedStroke,
   getLayerTransformAtFrame,
+  childTransformReference,
+  bakedTranslationChildren,
   getTotalFrames,
   migrateProject,
   materializeLowerThird,
@@ -331,6 +334,7 @@ export type { NewLayerKind } from '@ograf-editor/scene-model';
 
 export type ElementFields = { fill: Paint } & Omit<RectangleElement, 'type' | 'fill'> & {
     patternId: string;
+    revealThreshold: number;
   } & Omit<EllipseElement, 'type' | 'fill'> &
   Omit<TextElement, 'type' | 'fill' | 'clock' | 'direction'> & {
     clock?: ClockTimerSettings | null;
@@ -626,6 +630,7 @@ interface ProjectActions {
   ungroupLayers: (layerIds: string[]) => void;
   setLayerParent: (layerId: string, parentId: string | null) => void;
   setLayerClipChildren: (layerId: string, clipChildren: boolean) => void;
+  setTransformChildren: (layerId: string, enabled: boolean, frame: number) => void;
   setLayerCrops: (crops: Record<string, LayerCrop | undefined>) => void;
   setLayerMask: (layerId: string, mask: Layer['mask'], hideSource?: boolean) => void;
   setLayerMaskOnly: (layerId: string, value: boolean) => void;
@@ -1171,10 +1176,12 @@ function removePropertyKeyframe(
       layer.effects = withEffectParameter(layer.effects, property, value);
     else if (parseModifierProperty(property))
       layer.modifiers = withModifierParameter(layer, property, value).modifiers;
-    else if (property === 'strokeWidth' && layer.element.type === 'text')
+    else if (property === 'strokeWidth' && supportsAnimatedStroke(layer.element))
       layer.element.strokeWidth = value;
     else if (property === 'motionPathProgress' && layer.motionPath)
       layer.motionPath.progress = value;
+    else if (property === 'revealThreshold' && layer.element.type === 'pattern')
+      layer.element.revealThreshold = value;
     else if (
       EFFECT_ANIMATION_PROPERTIES.includes(property as (typeof EFFECT_ANIMATION_PROPERTIES)[number])
     )
@@ -1233,6 +1240,14 @@ function offsetExistingPropertyKeys(
   for (const track of [layer.animationTracks[property], layer.loop?.tracks[property]])
     for (const key of track ?? [])
       key.value = normalizeOffsetProperty(layer, property, key.value + delta);
+}
+
+function editStrokeWidth(layer: Layer, frame: number, width: number): void {
+  if (!Number.isFinite(width) || width < 0)
+    throw new Error(`Layer "${layer.name}" stroke width must be finite and non-negative.`);
+  const before = getLayerPropertyValueAtFrame(layer, 'strokeWidth', frame);
+  if (!keyPropertyEdit(layer, 'strokeWidth', Math.round(frame), width, before))
+    offsetExistingPropertyKeys(layer, 'strokeWidth', width - before);
 }
 
 function offsetLayerTransform(layer: Layer, frame: number, patch: Partial<LayerTransform>): void {
@@ -1317,7 +1332,7 @@ function writeUiLayerTransform(
   const deltaX = after.x - before.x,
     deltaY = after.y - before.y;
   if (deltaX === 0 && deltaY === 0) return;
-  for (const descendant of descendantLayers(composition, layer.id)) {
+  for (const descendant of bakedTranslationChildren(composition.layers, layer)) {
     const pose = getLayerTransformAtFrame(descendant, roundedFrame);
     const childPatch = {
       ...(deltaX !== 0 ? { x: pose.x + deltaX } : {}),
@@ -1591,6 +1606,15 @@ function appendLayerCopies(
       name,
       groupId: source.groupId ? (groupMap.get(source.groupId) ?? null) : null,
       parentId: source.parentId ? (idMap.get(source.parentId) ?? null) : null,
+      ...(source.childTransformReference
+        ? {
+            childTransformReference: {
+              ...source.childTransformReference,
+              x: source.childTransformReference.x + offset,
+              y: source.childTransformReference.y + offset,
+            },
+          }
+        : {}),
       motionPath: source.motionPath
         ? {
             ...source.motionPath,
@@ -1761,6 +1785,21 @@ function duplicateObjectLayers(composition: Composition, layerIds: string[]): La
   );
   for (const layer of composition.layers) {
     if (layer.groupId && selectedGroupIds.has(layer.groupId)) wanted.add(layer.id);
+  }
+  // A transform parent is the handle for the entire assembly, even without a timeline group.
+  // Expand in either paint order and keep the original order when cloning.
+  const owners = new Set(
+    composition.layers
+      .filter((layer) => layer.childTransformReference && wanted.has(layer.id))
+      .map((layer) => layer.id),
+  );
+  for (const owner of owners) {
+    for (const layer of composition.layers) {
+      if (layer.parentId === owner) {
+        wanted.add(layer.id);
+        owners.add(layer.id);
+      }
+    }
   }
   return composition.layers
     .filter((layer) => wanted.has(layer.id))
@@ -3510,6 +3549,8 @@ export const useProjectStore = create<ProjectStore>()(
             ) {
               layer.element.runs = [];
             }
+            if (layer.element.type === 'path' && patch.strokeWidth !== undefined)
+              editStrokeWidth(layer, canvasFrame(composition), patch.strokeWidth);
             Object.assign(layer.element, patch);
             if (layer.element.type === 'path' && patch.parametricShape)
               setParametricShape(layer.element, patch.parametricShape);
@@ -3994,14 +4035,11 @@ export const useProjectStore = create<ProjectStore>()(
           if (patch.strokeWidth === undefined) return;
           const numeric = Number(patch.strokeWidth);
           const strokeWidth = Number.isFinite(numeric) ? Math.max(0, numeric) : 0;
-          const before = getLayerPropertyValueAtFrame(layer, 'strokeWidth', frame);
-          const roundedFrame = Math.max(
-            0,
-            Math.min(getTotalFrames(composition), Math.round(frame)),
+          editStrokeWidth(
+            layer,
+            Math.max(0, Math.min(getTotalFrames(composition), frame)),
+            strokeWidth,
           );
-          if (!keyPropertyEdit(layer, 'strokeWidth', roundedFrame, strokeWidth, before)) {
-            offsetExistingPropertyKeys(layer, 'strokeWidth', strokeWidth - before);
-          }
           layer.element.strokeWidth = strokeWidth;
         }),
 
@@ -4664,6 +4702,14 @@ export const useProjectStore = create<ProjectStore>()(
           if (errors.length) throw new Error(errors.join('\n'));
         }, true),
 
+      setTransformChildren: (layerId, enabled, frame) =>
+        set((state) => {
+          const composition = getActiveComposition(state.project, state.activeCompositionId);
+          const layer = composition.layers.find((candidate) => candidate.id === layerId);
+          if (!layer || layer.isLocked) return;
+          if (enabled) layer.childTransformReference = childTransformReference(layer, frame);
+          else delete layer.childTransformReference;
+        }, true),
       setLayerClipChildren: (layerId, clipChildren) =>
         set((state) => {
           const composition = getActiveComposition(state.project, state.activeCompositionId);

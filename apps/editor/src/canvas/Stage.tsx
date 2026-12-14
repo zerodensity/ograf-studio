@@ -37,6 +37,7 @@ import {
   useProjectStore,
 } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
+import { TextQaBounds } from './TextQaBounds';
 import { useTimelineStore, type TimelineController } from '../state/timelineStore';
 import { clearEditorLoopSamples, recordEditorLoopSample } from '../state/editorLoopSample';
 import { synchronizeTimelineKeySelection } from '../panels/timelineFrameNavigation';
@@ -67,10 +68,8 @@ import {
   applyCompiledClipPaths,
   applyCompiledMasks,
   applyCompiledLayerVisualState,
-  applyCompiledAutoLayout,
+  applyCompositionFrameLayout,
   needsMeasuredAutoSizeTextBounds,
-  applyCompiledMotionPaths,
-  applyCompiledModifiers,
   MediaCueRuntime,
   sampleCompiledLayerVisualState,
   compositionHasBackdropBlur,
@@ -126,7 +125,7 @@ import { stageDeleteTarget } from './stageDeleteTarget';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { duplicateLayerSelection } from '../state/editorShortcuts';
 import { inlineTextEditTarget } from './inlineTextEditing';
-import { measureAutoSizedText } from '../panels/textAutoSize';
+import { measureAutoSizedText, shouldAutoSizeTextBox } from '../panels/textAutoSize';
 import { useRendererPluginSettingsStore } from '../state/pluginSettingsStore';
 import { resolveStudioRendererComposition } from '../state/studioRendererResolution';
 import {
@@ -391,7 +390,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
         runs: [],
       };
       updateLayerElement(layer.id, { content: value, runs: [] });
-      if (element.autoFit === 'auto-size')
+      if (shouldAutoSizeTextBox(layer, element))
         updateLayerTransform(
           layer.id,
           Math.round(canvasFrame(compositionRef.current)),
@@ -410,7 +409,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
   );
   const previewInlineText = useCallback(
     (layer: Layer, value: string) => {
-      if (layer.element.type !== 'text' || layer.element.autoFit !== 'auto-size') return;
+      if (layer.element.type !== 'text' || !shouldAutoSizeTextBox(layer, layer.element)) return;
       const displayed = inlineDesignerText(layer, composition.dataFields)!;
       setInlineTextPreview({
         layerId: layer.id,
@@ -1181,8 +1180,13 @@ export function Stage({ style }: { style?: CSSProperties }) {
       applyCompiledMasks(descriptor, layerRefs.current, new Map());
       return;
     }
-    // The shared pose pass measures Auto Size text before applying its mask.
-    if (descriptor.layers.some((layer) => layer.mask && needsMeasuredAutoSizeTextBounds(layer)))
+    // Let the shared pose pass resolve measured text and inherited transforms before masking.
+    if (
+      descriptor.layers.some(
+        (layer) =>
+          layer.childTransformReference || (layer.mask && needsMeasuredAutoSizeTextBounds(layer)),
+      )
+    )
       return;
     const frame = canvasFrame(composition);
     const data = editorRuntimeData(composition, descriptor.layers);
@@ -1400,12 +1404,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
         const state = sampleCompiledLayerVisualState(layer, baseFrame, elapsed, data);
         states.set(layer.id, state);
       }
-      applyCompiledAutoLayout(descriptor, states, data, layerRefs.current, {
-        timestampMs: contentTimeMs,
-        clockText: clockDisplays.current.values,
-      });
-      applyCompiledMotionPaths(descriptor, states);
-      applyCompiledModifiers(descriptor, states, data, layerRefs.current, {
+      applyCompositionFrameLayout(descriptor, states, data, layerRefs.current, {
         timestampMs: contentTimeMs,
         clockText: clockDisplays.current.values,
       });
@@ -2012,6 +2011,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
                       />
                     ))}
                   {!cropping && <CanvasLayoutOverlay composition={composition} zoom={zoom} />}
+                  {!cropping && <TextQaBounds compositionId={composition.id} zoom={zoom} />}
                   {composition.crop ? (
                     <div className="canvas-output-crop" aria-hidden="true">
                       <div

@@ -230,7 +230,13 @@ function normalizeElement(element: Element): Element {
   const strokeShader = getElementShaderPaint(element, 'stroke');
   if (element.type === 'text' && strokeShader)
     element = { ...element, strokePaint: normalizeShaderElement(strokeShader) };
-  if (element.type === 'path') return { ...element, fillRule: element.fillRule ?? 'nonzero' };
+  if (element.type === 'path')
+    return {
+      ...element,
+      fillRule: element.fillRule ?? 'nonzero',
+      strokeWidth: element.strokeWidth ?? 0,
+      strokeColor: element.strokeColor ?? 'transparent',
+    };
   if (element.type === 'rectangle') {
     const legacy = element as Element & { borderRadius?: number | Record<string, unknown> };
     return {
@@ -410,7 +416,11 @@ function normalizeComposition(composition: LegacyComposition): Composition {
           ...Object.keys(legacyLayer.animationTracks ?? {}).filter(isAnimatableLayerProperty),
         ]),
       ].filter((property) => {
-        if (property === 'sourceFrame' || parseShaderAnimationProperty(property))
+        if (
+          property === 'sourceFrame' ||
+          parseShaderAnimationProperty(property) ||
+          (property === 'strokeWidth' && normalizedLayer.element.type === 'path')
+        )
           return (legacyLayer.animationTracks?.[property]?.length ?? 0) > 0;
         return true;
       });

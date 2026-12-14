@@ -42,6 +42,8 @@ export function textPathCompatibilityErrors(element: TextElement): string[] {
     animation.split !== 'grapheme'
   )
     errors.push('Transform presets on path text require grapheme splitting.');
+  if (animation.type === 'word-reveal' && animation.wordSlide)
+    errors.push('Horizontal word slides require a regular text layer without a text path.');
   if (element.crawl || element.clock)
     errors.push('Crawls and clocks are not yet supported on a path.');
   if (['squeeze', 'shrink-to-fit', 'fit-to-width'].includes(element.autoFit))

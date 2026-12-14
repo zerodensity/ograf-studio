@@ -82,6 +82,11 @@ the absence of an on-canvas marker does not mean a layer is unbound.
   validity, revision or certification and never remove fields automatically.
   `browserTextOverflow: true` measures authored/bound defaults and optional stress `testValues`.
   `detail: "summary"` returns counts plus only failed checks; use `"full"` for every measurement.
+  Compare `layoutBounds`, `inkBounds` and `visibleBounds` at the hold. A large line box alone
+  does not prove clipping. Check `clippingOwners`, `clippedEdges` and `transitionClipping` to
+  separate entrance reveals from persistent loss. If `overflowSummary.complete` is false with
+  browser checks enabled, retry each layer with `ograf_validate_project` and `check: "text"`. Count
+  `measurementStatus: "unmeasured"` as unknown.
   `broadcastLint: true` adds non-gating safe-area/font/contrast warnings; add
   `interlacedOutput: true` only when that output is actually intended.
 

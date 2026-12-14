@@ -106,10 +106,17 @@ export function assertMaskSourcesRemovable(
 }
 
 export type AffineMatrix = [number, number, number, number, number, number];
-export function transformMatrix(t: LayerTransform): AffineMatrix {
+/** The sampled world matrix is transient and never written into authored keys. */
+export type FrameTransform = LayerTransform & {
+  worldMatrix?: AffineMatrix;
+  parentMatrix?: AffineMatrix;
+};
+
+export function transformMatrix(t: FrameTransform, scale = 1): AffineMatrix {
+  if (t.worldMatrix) return t.worldMatrix;
   const angle = (t.rotation * Math.PI) / 180,
-    c = Math.cos(angle),
-    s = Math.sin(angle);
+    c = Math.cos(angle) * scale,
+    s = Math.sin(angle) * scale;
   const ox = t.width * t.transformOriginX,
     oy = t.height * t.transformOriginY;
   return [c, s, -s, c, t.x + ox - c * ox + s * oy, t.y + oy - s * ox - c * oy];
@@ -121,6 +128,7 @@ export function relativeTransformMatrix(
   const [a, b, c, d, e, f] = transformMatrix(source),
     [u, v, w, x, y, z] = transformMatrix(target);
   const determinant = u * x - v * w;
+  if (!determinant) return [0, 0, 0, 0, 0, 0];
   return [
     (x * a - w * b) / determinant,
     (-v * a + u * b) / determinant,

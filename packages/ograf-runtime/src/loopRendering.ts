@@ -5,6 +5,7 @@ import { refreshBackdropClip } from './backdropEffectRendering';
 import type { CompiledGraphicDescriptor, CompiledLayer } from '@ograf-editor/ograf-types';
 import {
   layerTransformBindingChannel,
+  DEFAULT_REVEAL_THRESHOLD,
   clipPathForParentBounds,
   cubicBezierProgress,
   EFFECT_ANIMATION_PROPERTIES,
@@ -13,6 +14,7 @@ import {
   patternLightLoopFrame,
   applyPatternLighting,
   getTrackValueAtFrame,
+  supportsAnimatedStroke,
   effectParameterValue,
   sampleEffectStack,
   isGradientStopOffsetProperty,
@@ -51,7 +53,7 @@ export interface CompiledLayerVisualState {
   isVisible?: boolean;
   textFit?: ModifierTextFit;
   crop?: LayerCrop;
-  transform: LayerTransform;
+  transform: import('@ograf-editor/scene-model').FrameTransform;
   /** Unbound sampled pose retained only for live data overrides during direct lifecycle fades. */
   bindingBaseTransform?: LayerTransform;
   effects: LayerEffects;
@@ -181,6 +183,7 @@ export function interpolateCompiledLayerVisualState(
     if (
       !isGradientStopOffsetProperty(property) &&
       property !== 'strokeWidth' &&
+      property !== 'revealThreshold' &&
       !shader &&
       !reveal &&
       !sequenceFrame
@@ -325,6 +328,7 @@ export function sampleCompiledLayerVisualState(
       !isGradientStopOffsetProperty(property) &&
       property !== 'strokeWidth' &&
       property !== 'motionPathProgress' &&
+      property !== 'revealThreshold' &&
       !(property === 'sourceFrame' && boundElement.type === 'image-sequence') &&
       !isRevealAnimationProperty(property) &&
       !shader
@@ -351,15 +355,17 @@ export function sampleCompiledLayerVisualState(
       continue;
     }
     const fallback =
-      property === 'strokeWidth' && layer.element.type === 'text'
-        ? layer.element.strokeWidth
+      property === 'strokeWidth' && supportsAnimatedStroke(boundElement)
+        ? boundElement.strokeWidth
         : property === 'motionPathProgress'
           ? (layer.motionPath?.progress ?? 0)
           : isRevealAnimationProperty(property)
             ? revealPropertyDefault(property)
             : property === 'sourceFrame'
               ? 1
-              : 0;
+              : property === 'revealThreshold' && boundElement.type === 'pattern'
+                ? (boundElement.revealThreshold ?? DEFAULT_REVEAL_THRESHOLD)
+                : 0;
     const baseValue = getTrackValueAtFrame(
       layer.animationTracks[property] ?? [],
       baseFrame,
@@ -532,7 +538,17 @@ export function applyCompiledLayerVisualState(
   const height = `${transform.height}px`;
   const opacity = String(transform.opacity);
   const origin = `${transform.transformOriginX * 100}% ${transform.transformOriginY * 100}%`;
-  const pose = `translate(${cssTransformNumber(transform.x)}px, ${cssTransformNumber(transform.y)}px) rotate(${cssTransformNumber(transform.rotation)}deg) scale(${cssTransformNumber(scale)})`;
+  let prefix = '';
+  if (transform.parentMatrix) {
+    // CSS applies the transform origin to the entire list. Keep the inherited matrix in
+    // composition coordinates while retaining editable local translate/rotate channels.
+    const [a, b, c, d, e, f] = transform.parentMatrix;
+    const ox = transform.width * transform.transformOriginX;
+    const oy = transform.height * transform.transformOriginY;
+    const matrix = [a, b, c, d, e + a * ox + c * oy - ox, f + b * ox + d * oy - oy];
+    prefix = `matrix(${matrix.map(cssTransformNumber).join(', ')}) `;
+  }
+  const pose = `${prefix}translate(${cssTransformNumber(transform.x)}px, ${cssTransformNumber(transform.y)}px) rotate(${cssTransformNumber(transform.rotation)}deg) scale(${cssTransformNumber(scale)})`;
   const display =
     state.isVisible === undefined ? element.style.display : state.isVisible ? '' : 'none';
   const fitLayoutChanged =
@@ -549,7 +565,7 @@ export function applyCompiledLayerVisualState(
   applyRevealClip(element, state.paintTracks, state.crop);
   applyLayerEffectsFilter(element, state.effects, elapsedMs);
   applyMotionBlur(element, state.motionBlur);
-  applyAnimatedPaint(element, state.paintTracks, state.paintFrame, fitLayoutChanged);
+  applyAnimatedPaint(element, state.paintTracks, state.paintFrame, fitLayoutChanged, transform);
   if (state.patternFrame !== undefined) renderPatternAtElapsed(element, state.patternFrame);
 }
 

@@ -115,7 +115,8 @@ export interface BrowserMeasureTextRequest {
   frame: number;
 }
 
-export interface BrowserMeasureTextResult {
+type TextPaintMeasurement = import('@ograf-editor/scene-model').TextPaintMeasurement;
+export interface BrowserMeasureTextResult extends Partial<TextPaintMeasurement> {
   layerId: string;
   layerName: string;
   frame: number;

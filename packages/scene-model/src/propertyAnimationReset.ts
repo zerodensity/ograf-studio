@@ -7,6 +7,7 @@ import {
   gradientStopIndexForProperty,
   isAnimatableLayerProperty,
   isAnimatableLayerPropertyApplicable,
+  supportsAnimatedStroke,
   isRevealAnimationProperty,
   revealPropertyDefault,
   sortLayerKeyframes,
@@ -99,8 +100,10 @@ function freezeProperty(layer: Layer, property: AnimatableLayerProperty, value: 
   else if (parseModifierProperty(property)) {
     const modifiers = withModifierParameter(layer, property, value).modifiers;
     if (modifiers) layer.modifiers = modifiers;
-  } else if (property === 'strokeWidth' && layer.element.type === 'text')
+  } else if (property === 'strokeWidth' && supportsAnimatedStroke(layer.element))
     layer.element = { ...layer.element, strokeWidth: value };
+  else if (property === 'revealThreshold' && layer.element.type === 'pattern')
+    layer.element = { ...layer.element, revealThreshold: value };
   else if (property === 'motionPathProgress' && layer.motionPath)
     layer.motionPath = { ...layer.motionPath, progress: value };
   else if (

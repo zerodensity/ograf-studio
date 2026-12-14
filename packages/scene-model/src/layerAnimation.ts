@@ -24,6 +24,7 @@ import {
 import type {
   AnimatableLayerProperty,
   CubicBezierCurve,
+  Element,
   EasingPreset,
   Paint,
   GradientStopOffsetProperty,
@@ -76,6 +77,8 @@ export function revealPropertyDefault(property: LayerRevealProperty): number {
   return property === 'scale' ? 1 : 0;
 }
 
+export const DEFAULT_REVEAL_THRESHOLD = 900;
+
 /** Fixed property vocabulary; layer-specific applicability is filtered below. */
 export const ANIMATABLE_LAYER_PROPERTIES: readonly AnimatableLayerProperty[] = [
   ...TRANSFORM_ANIMATION_PROPERTIES,
@@ -83,6 +86,7 @@ export const ANIMATABLE_LAYER_PROPERTIES: readonly AnimatableLayerProperty[] = [
   ...EFFECT_ANIMATION_PROPERTIES,
   'motionPathProgress',
   'sourceFrame',
+  'revealThreshold',
   ...REVEAL_ANIMATION_PROPERTIES,
 ];
 
@@ -93,7 +97,7 @@ export const ANIMATABLE_PROPERTY_LABELS: Record<string, string> = {
   height: 'Height',
   rotation: 'Rotation',
   opacity: 'Alpha',
-  strokeWidth: 'Text Stroke Width',
+  strokeWidth: 'Stroke Width',
   transformOriginX: 'Origin X',
   transformOriginY: 'Origin Y',
   blur: 'Blur',
@@ -103,6 +107,7 @@ export const ANIMATABLE_PROPERTY_LABELS: Record<string, string> = {
   dropShadowBlur: 'Shadow Softness',
   motionPathProgress: 'Motion Path Progress',
   sourceFrame: 'Source Frame',
+  revealThreshold: 'Reveal threshold',
   scale: 'Scale',
   clipLeft: 'Wipe Left',
   clipRight: 'Wipe Right',
@@ -140,12 +145,29 @@ export function isAnimatableLayerProperty(property: string): property is Animata
   );
 }
 
+const strokeTrack = {
+  type: 'number',
+  default: 0,
+  minimum: 0,
+  units: 'px',
+  animatable: true,
+  interpolated: true,
+} as const;
+export const STROKE_WIDTH_TRACKS = { text: strokeTrack, path: strokeTrack } as const;
+
+export function supportsAnimatedStroke(
+  element: Element,
+): element is Extract<Element, { type: keyof typeof STROKE_WIDTH_TRACKS }> {
+  return Object.hasOwn(STROKE_WIDTH_TRACKS, element.type);
+}
+
 export function isAnimatableLayerPropertyApplicable(
   layer: Layer,
   property: AnimatableLayerProperty,
 ): boolean {
   if (property === 'motionPathProgress') return Boolean(layer.motionPath);
   if (property === 'sourceFrame') return layer.element.type === 'image-sequence';
+  if (property === 'revealThreshold') return layer.element.type === 'pattern';
   if (parseModifierProperty(property)) return modifierParameterSpec(layer, property) !== undefined;
   if (parseShaderAnimationProperty(property))
     return shaderAnimationPropertySpec(layer.element, property) !== undefined;
@@ -154,7 +176,7 @@ export function isAnimatableLayerPropertyApplicable(
   if (property === 'blur') return getEffectStack(layer.effects).some((e) => e.legacy === 'blur');
   if (property.startsWith('dropShadow'))
     return getEffectStack(layer.effects).some((e) => e.legacy === 'drop-shadow');
-  return property !== 'strokeWidth' || layer.element.type === 'text';
+  return property !== 'strokeWidth' || supportsAnimatedStroke(layer.element);
 }
 
 export function animatablePropertyLabel(property: AnimatableLayerProperty, layer?: Layer): string {
@@ -183,6 +205,7 @@ export function getLayerAnimatableProperties(layer: Layer): AnimatableLayerPrope
     ANIMATABLE_LAYER_PROPERTIES.filter(
       (property) =>
         !isRevealAnimationProperty(property) &&
+        property !== 'revealThreshold' &&
         isAnimatableLayerPropertyApplicable(layer, property),
     ),
   );
@@ -391,6 +414,8 @@ export function sortLayerPropertyKeyframes(
 
 function staticPropertyValue(layer: Layer, property: AnimatableLayerProperty): number {
   if (property === 'sourceFrame') return 1;
+  if (property === 'revealThreshold' && layer.element.type === 'pattern')
+    return layer.element.revealThreshold ?? DEFAULT_REVEAL_THRESHOLD;
   if (property === 'motionPathProgress') return layer.motionPath?.progress ?? 0;
   if (parseModifierProperty(property)) {
     const value = modifierParameterValue(layer, property);
@@ -429,8 +454,8 @@ function staticPropertyValue(layer: Layer, property: AnimatableLayerProperty): n
     return fill.stops[stopIndex].offset;
   }
   if (property === 'strokeWidth') {
-    if (layer.element.type !== 'text') {
-      throw new Error(`Layer "${layer.name}" does not support animated text stroke width.`);
+    if (!supportsAnimatedStroke(layer.element)) {
+      throw new Error(`Layer "${layer.name}" does not support animated stroke width.`);
     }
     return layer.element.strokeWidth;
   }
@@ -461,7 +486,13 @@ export function getResolvedLayerAnimationTracks(layer: Layer): LayerAnimationTra
       tracks[property] = sortLayerPropertyKeyframes(existing);
       continue;
     }
-    if (property === 'sourceFrame' || parseShaderAnimationProperty(property)) continue;
+    // Unkeyed path outlines keep their authored or data-bound width.
+    if (
+      property === 'sourceFrame' ||
+      parseShaderAnimationProperty(property) ||
+      (property === 'strokeWidth' && layer.element.type === 'path')
+    )
+      continue;
     if (
       layer.animationTrackMode !== 'independent' &&
       TRANSFORM_ANIMATION_PROPERTIES.includes(property as keyof LayerTransform)
@@ -514,7 +545,19 @@ export function getLayerPropertyValueAtFrame(
   const keyframes = getResolvedLayerAnimationTracks(layer)[property] ?? [];
   if (parseShaderAnimationProperty(property))
     return getShaderTrackValueAtFrame(layer.element, property, keyframes, frame);
-  return getTrackValueAtFrame(keyframes, frame, staticPropertyValue(layer, property));
+  const fallback = staticPropertyValue(layer, property);
+  return property === 'strokeWidth'
+    ? getStrokeWidthAtFrame(keyframes, frame, fallback)
+    : getTrackValueAtFrame(keyframes, frame, fallback);
+}
+
+/** Elastic easing may overshoot below zero even when every key is valid. */
+export function getStrokeWidthAtFrame(
+  keyframes: readonly LayerPropertyKeyframe[],
+  frame: number,
+  fallback: number,
+): number {
+  return Math.max(strokeTrack.minimum, getTrackValueAtFrame(keyframes, frame, fallback));
 }
 
 export function getTrackValueAtFrame(

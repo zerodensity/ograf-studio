@@ -710,7 +710,7 @@ describe('project validation', () => {
     const errors = validateProject(project).errors.join(' ');
     expect(errors).toMatch(/text layer "Text" stroke width must be finite and non-negative/);
     expect(errors).toMatch(/property "strokeWidth" values must be non-negative/);
-    expect(errors).toMatch(/cannot animate text stroke width on a image element/);
+    expect(errors).toMatch(/cannot animate stroke width on image elements/);
   });
 
   it('accepts fit-to-width and squeeze while rejecting unknown text sizing modes', () => {

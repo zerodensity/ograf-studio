@@ -17,6 +17,71 @@ function equivalent(schema: Record<string, unknown>, values: unknown[]) {
 }
 
 describe('provider reference and strict-union costs', () => {
+  it('shortens nullable objects and repeated references without loosening object or union checks', () => {
+    const shape = {
+      type: 'object',
+      properties: { width: { type: 'number', minimum: 0 } },
+      required: ['width'],
+      additionalProperties: false,
+    };
+    const ref = { $ref: '#/$defs/shape' };
+    const duplicate = [ref, { ...ref }];
+    const compact = equivalent(
+      {
+        type: 'object',
+        $defs: { shape },
+        properties: {
+          nullable: { anyOf: [shape, { type: 'null' }] },
+          either: { anyOf: duplicate },
+          exactlyOne: { oneOf: duplicate },
+          addressed: { anyOf: duplicate },
+          branch: { $ref: '#/properties/addressed/anyOf/0' },
+          annotated: { anyOf: [{ ...shape, description: 'Keep' }, { type: 'null' }] },
+        },
+      },
+      [null, 0, {}, { width: 2 }, { width: -1 }, { width: 2, extra: true }].flatMap((value) =>
+        ['nullable', 'either', 'exactlyOne', 'addressed', 'branch', 'annotated'].map((key) => ({
+          [key]: value,
+        })),
+      ),
+    );
+    expect(compact.properties).toMatchObject({
+      nullable: { ...shape, type: ['object', 'null'] },
+      either: ref,
+      exactlyOne: { oneOf: duplicate },
+      addressed: { anyOf: duplicate },
+      annotated: { anyOf: [{ description: 'Keep' }, { type: 'null' }] },
+    });
+  });
+
+  it('uses one-character names beyond base 36 and reuses gaps left by inlined definitions', () => {
+    const definitions = Object.fromEntries(
+      Array.from({ length: 42 }, (_, index) => [
+        'entry' + index,
+        index === 0 ? { type: 'string' } : { type: 'string', minLength: 1, maxLength: index },
+      ]),
+    );
+    const properties = Object.fromEntries(
+      Object.keys(definitions).flatMap((name) =>
+        ['a', 'b', 'c'].map((prefix) => [prefix + name, { $ref: '#/definitions/' + name }]),
+      ),
+    );
+    const repeated = { type: 'integer', minimum: 0, maximum: 100 };
+    const compact = equivalent(
+      {
+        type: 'object',
+        definitions,
+        properties: { ...properties, first: repeated, second: repeated, third: repeated },
+      },
+      [{ aentry40: 'a' }, { bentry41: '' }, { centry0: 1 }, { first: 0 }, { second: 101 }],
+    );
+    expect(compact.properties).toMatchObject({
+      aentry0: { type: 'string' },
+      aentry40: { $ref: expect.stringMatching(/^#\/\$defs\/[A-Z]$/) },
+      first: { $ref: '#/$defs/0' },
+    });
+  });
+
   it('omits redundant open applicators and tautological literal unions without adding vocabulary', () => {
     const payload = { additionalProperties: {}, anyOf: [{ type: 'string' }, { type: 'null' }] };
     const schema = {

@@ -7,6 +7,7 @@ import {
   createTextElement,
   createImageElement,
   createImageSequenceElement,
+  createPathElement,
   getPaintAtFrame,
   paintToCss,
   type LayerAnimationTracks,
@@ -152,6 +153,7 @@ class FakeElement {
 
 const document = {
   createElement: (tag: string): FakeElement => new FakeElement(tag.toUpperCase(), document),
+  createElementNS: (_namespace: string, tag: string): FakeElement => document.createElement(tag),
 };
 const dom = (element: FakeElement) => element as unknown as HTMLElement;
 
@@ -161,6 +163,38 @@ const stopTracks: LayerAnimationTracks = {
     { id: 'end', frame: 10, value: 0.5, easing: 'linear' },
   ],
 };
+
+describe('path stroke rendering', () => {
+  beforeEach(() => vi.stubGlobal('document', document));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([false, true])(
+    'updates the same SVG nodes through zero and back (sliced: %s)',
+    (sliced) => {
+      const host = document.createElement('div');
+      const path = createPathElement({
+        strokeColor: '#abc123',
+        ...(sliced ? { stretchInsets: { top: 8, bottom: 8, left: 8, right: 8 } } : {}),
+      });
+      const track: LayerAnimationTracks = {
+        strokeWidth: [
+          { id: 'start', frame: 0, value: 0, easing: 'linear' },
+          { id: 'end', frame: 10, value: 2.5, easing: 'linear' },
+        ],
+      };
+      renderElementContent(dom(host), path);
+      const paths = host.querySelectorAll('path');
+      expect(paths).toHaveLength(sliced ? 9 : 1);
+      for (const frame of [5, 10, 0, 5]) {
+        applyAnimatedPaint(dom(host), track, frame);
+        for (const node of paths) {
+          expect(node.getAttribute('stroke-width')).toBe(String(frame / 4));
+          expect(node.getAttribute('stroke')).toBe(frame ? '#abc123' : 'none');
+        }
+      }
+    },
+  );
+});
 
 describe('content opacity across a re-render', () => {
   beforeEach(() => vi.stubGlobal('document', document));

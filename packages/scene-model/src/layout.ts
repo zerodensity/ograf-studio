@@ -113,6 +113,14 @@ export function resizeConstrainedLayer(
       return baked;
     };
 
+    if (layer.childTransformReference) {
+      layer.childTransformReference[property] = resize(
+        layer.childTransformReference[property],
+        'child-transform-reference',
+        poses,
+        basis?.poses?.['child-transform-reference'],
+      );
+    }
     for (const key of layer.keyframes) {
       key.transform[property] = resize(
         key.transform[property],

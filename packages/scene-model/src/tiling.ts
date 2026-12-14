@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { createCellReveal, cellRevealErrors } from './cellReveal';
 import { createLayerOfKind, createLayerKeyframe, createDefaultTransform } from './factory';
 import { computeKeyframeFrames } from './keyframeTiming';
 import type { Composition, Element, TilingPattern } from './types';
@@ -75,6 +76,7 @@ export interface PatternRowLayout {
   entries: Array<{ key: string; x: number; width: number; height: number }>;
 }
 export function patternRows(pattern: TilingPattern): PatternRowLayout[] {
+  if (pattern.cellReveal) return [];
   const symbols = new Map(pattern.symbols.map((symbol) => [symbol.key, symbol]));
   const rowHeight = pattern.fitRows
     ? (pattern.height - pattern.offsetY * 2 - pattern.rowGap * (pattern.rows - 1)) / pattern.rows
@@ -154,6 +156,7 @@ export function resolvePatternElement(
 export function tilingPatternErrors(pattern: TilingPattern): string[] {
   const errors: string[] = [];
   if (pattern.lighting != null) errors.push(...patternLightingErrors(pattern.lighting));
+  if (pattern.cellReveal != null) errors.push(...cellRevealErrors(pattern.cellReveal, pattern));
   if (
     !Array.isArray(pattern.symbols) ||
     !Array.isArray(pattern.sequence) ||
@@ -188,6 +191,7 @@ export function tilingPatternErrors(pattern: TilingPattern): string[] {
   if (typeof pattern.name !== 'string' || !pattern.name.trim())
     errors.push('Name cannot be empty.');
   if (
+    !pattern.cellReveal &&
     pattern.fitRows &&
     (pattern.height - 2 * pattern.offsetY - (pattern.rows - 1) * pattern.rowGap) / pattern.rows < 1
   )
@@ -320,8 +324,11 @@ export function setTilingPattern(
 ): TilingPattern {
   const current = patternId ? composition.patterns.find((p) => p.id === patternId) : undefined;
   if (patternId && !current) throw new Error(`Pattern not found: ${patternId}`);
-  const { lighting, ...rest } = patch;
+  const { lighting, cellReveal, ...rest } = patch;
   const normalizedPatch: Partial<Omit<TilingPattern, 'id'>> = structuredClone(rest);
+  if (cellReveal !== undefined)
+    normalizedPatch.cellReveal =
+      cellReveal === null ? null : createCellReveal({ ...current?.cellReveal, ...cellReveal });
   if (lighting !== undefined)
     normalizedPatch.lighting =
       lighting === null

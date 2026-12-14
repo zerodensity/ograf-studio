@@ -1705,7 +1705,16 @@ describe('OGraf MCP authoring host', () => {
           strokeWidth: { default: 0, minimum: 0, animatable: true },
         },
         image: { src: { default: null } },
-        path: { viewBoxWidth: { default: 100 } },
+        path: {
+          viewBoxWidth: { default: 100 },
+          strokeWidth: {
+            type: 'number',
+            minimum: 0,
+            units: 'px',
+            animatable: true,
+            interpolated: true,
+          },
+        },
         'image-sequence': { fps: { default: 12 }, loop: { default: true } },
         lottie: {
           animationData: { default: null },
@@ -4230,6 +4239,7 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     let presentedRender: string | undefined;
     let presentedFrames: number[] | undefined;
     let stripRequestCount = 0;
+    let failNextTextMeasurement = false;
     let resolveProposalDecision: ((result: { status: string; revision?: number }) => void) | null =
       null;
     socket.on('message', (raw) => {
@@ -4310,6 +4320,17 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
           }),
         );
       } else if (message.type === 'measure-text.request') {
+        if (failNextTextMeasurement) {
+          failNextTextMeasurement = false;
+          socket.send(
+            JSON.stringify({
+              type: 'measure-text.result',
+              requestId: message.requestId,
+              error: 'Browser text measurement timed out',
+            }),
+          );
+          return;
+        }
         socket.send(
           JSON.stringify({
             type: 'measure-text.result',
@@ -4440,6 +4461,29 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
       (overflowValidation.structuredContent as { overflowSummary: { degenerate: number } })
         .overflowSummary.degenerate,
     ).toBeGreaterThan(0);
+    expect(host.workspace.get('editor').revision).toBe(before);
+
+    failNextTextMeasurement = true;
+    const incomplete = await client.callTool({
+      name: 'ograf_validate_project',
+      arguments: { sessionId: 'editor', browserTextOverflow: true },
+    });
+    expect(incomplete.structuredContent).toMatchObject({
+      overflowSummary: { complete: false, checked: 0, unmeasured: expect.any(Number) },
+      overflowChecks: expect.arrayContaining([
+        expect.objectContaining({
+          measurementStatus: 'unmeasured',
+          measurementError: expect.stringContaining('timed out'),
+        }),
+      ]),
+    });
+    const retry = await client.callTool({
+      name: 'ograf_validate_project',
+      arguments: { sessionId: 'editor', browserTextOverflow: true },
+    });
+    expect(retry.structuredContent).toMatchObject({
+      overflowSummary: { complete: true, unmeasured: 0 },
+    });
     expect(host.workspace.get('editor').revision).toBe(before);
 
     const stripsBeforeProposal = stripRequestCount;

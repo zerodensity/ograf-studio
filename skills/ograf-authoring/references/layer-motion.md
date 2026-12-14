@@ -1,5 +1,17 @@
 # Animate In / Out
 
+## Strokes and parent transforms
+
+Use `set_property_track` with `property: "strokeWidth"` on paths or text. Values are finite,
+nonnegative pixels. Zero removes the outline. A linear track from 1.7 at frame 25 to 3 at frame
+33 gives 2.35 at frame 29. Check the alpha of a masked stroke at the same frame as its source.
+
+For multipart artwork, set each child's `parentId` with `set_layer_layout`, including the mask
+source. On the parent set `transformChildren: true` and `referenceFrame` (default 0) at a frame
+where the parts are aligned and the parent has positive dimensions and scale. Animate only the
+parent for the shared turn. Children retain their local motion. Leave this option off for the
+original baked position edits. Group all parts before duplication and verify the new mask IDs.
+
 ## Studio keyframe authoring
 
 New UI-created objects use independent property animation and a static base pose at frame zero.

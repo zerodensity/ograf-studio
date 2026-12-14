@@ -178,7 +178,7 @@ export function clockTimerTextAnimationAtTime(
   const settings = normalizeClockTimerSettings(element.clock);
   const animation = normalizeTextAnimation(element.textAnimation);
   if (!hasTextAnimationSettings(animation) || !animation.replayOnUpdate || timeMs <= 0)
-    return { frame: textAnimationTotalFrames(animation), previous: null };
+    return { frame: textAnimationTotalFrames(animation, element), previous: null };
   if (settings.source === 'manual') {
     let lastChange: number | undefined;
     let previous: TextElement | null = null;
@@ -206,14 +206,12 @@ export function clockTimerTextAnimationAtTime(
       }
       text = nextText;
     }
+    const duration = textAnimationTotalFrames(animation, text);
     return {
       frame:
         lastChange === undefined
-          ? textAnimationTotalFrames(animation)
-          : Math.min(
-              textAnimationTotalFrames(animation),
-              ((timeMs - lastChange) * frameRate) / 1000,
-            ),
+          ? duration
+          : Math.min(duration, ((timeMs - lastChange) * frameRate) / 1000),
       previous,
     };
   }
@@ -223,12 +221,13 @@ export function clockTimerTextAnimationAtTime(
       clockTimerStateAtTime(settings, at, events, lifecycleDriven).valueMs,
       clockTimerSettingsAtTime(settings, at, events),
     );
-  const content = textAt(timeMs).content;
-  const windowMs = Math.max(1, (textAnimationTotalFrames(animation) * 1000) / frameRate);
+  const sample = textAt(timeMs);
+  const content = sample.content;
+  const duration = textAnimationTotalFrames(animation, sample);
+  const windowMs = Math.max(1, (duration * 1000) / frameRate);
   let low = Math.max(0, timeMs - windowMs);
   let high = timeMs;
-  if (textAt(low).content === content)
-    return { frame: textAnimationTotalFrames(animation), previous: null };
+  if (textAt(low).content === content) return { frame: duration, previous: null };
   while (high - low > 0.25) {
     const midpoint = (low + high) / 2;
     if (textAt(midpoint).content === content) high = midpoint;
@@ -334,9 +333,9 @@ export function createClockTimerRuntime(options: ClockTimerRuntimeOptions): Cloc
     const frame =
       snapshot?.frame ??
       (animationEpoch === null
-        ? textAnimationTotalFrames(animation)
+        ? textAnimationTotalFrames(animation, resolved)
         : Math.min(
-            textAnimationTotalFrames(animation),
+            textAnimationTotalFrames(animation, resolved),
             Math.max(0, ((at - animationEpoch) * frameRate) / 1000),
           ));
     const needsRender = previousContent !== resolved.content || visual !== renderedVisual;
@@ -378,7 +377,8 @@ export function createClockTimerRuntime(options: ClockTimerRuntimeOptions): Cloc
     const animating =
       animationEpoch !== null &&
       hasTextAnimationSettings(animation) &&
-      now() - animationEpoch < (textAnimationTotalFrames(animation) * 1000) / frameRate;
+      now() - animationEpoch <
+        (textAnimationTotalFrames(animation, previousText ?? element) * 1000) / frameRate;
     if (
       !(settings.source !== 'manual' && (settings.mode === 'clock' || state.running)) &&
       !animating

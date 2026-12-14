@@ -1,4 +1,5 @@
 import {
+  anchorsTextBox,
   evaluateLayerModifiers,
   evaluateModifierVisibility,
   layerModifierGeometryReferences,
@@ -291,10 +292,17 @@ export function prepareCompiledModifierTextFits(
       return natural;
     },
   });
-  for (const [id, fit] of fitted.textFits) {
-    const state = states.get(id),
-      resolved = fitted.states.get(id);
+  for (const layer of layers) {
+    const fit = fitted.textFits.get(layer.id);
+    if (!fit) continue;
+    const state = states.get(layer.id),
+      resolved = fitted.states.get(layer.id);
     if (!state || !resolved) continue;
+    // Only this pass still knows the original box. Flow and explicit Follow axes may override it.
+    if (!layer.motionPath && layer.modifiers.some(anchorsTextBox)) {
+      state.transform.x = resolved.transform.x;
+      state.transform.y = resolved.transform.y;
+    }
     state.transform.width = resolved.transform.width;
     state.transform.height = resolved.transform.height;
     state.textFit = fit;

@@ -72,6 +72,10 @@ interface MountedMediaPaint {
 
 const mountedMediaPaints = new WeakMap<HTMLElement, MountedMediaPaint>();
 
+export function mediaPaintBaseHost(container: HTMLElement): HTMLElement | undefined {
+  return mountedMediaPaints.get(container)?.baseHost;
+}
+
 export function mediaFitRect(
   source: { width: number; height: number },
   target: { width: number; height: number },
