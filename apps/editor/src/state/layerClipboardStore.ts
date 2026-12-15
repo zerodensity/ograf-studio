@@ -1,12 +1,15 @@
 import { create } from 'zustand';
-import type { Layer } from '@ograf-editor/scene-model';
+import type { Layer, LayerGroup } from '@ograf-editor/scene-model';
 
 interface LayerClipboardState {
   layers: Layer[];
-  copy: (layers: Layer[]) => void;
+  groups: LayerGroup[];
+  copy: (layers: Layer[], groups?: LayerGroup[]) => void;
 }
 
 export const useLayerClipboardStore = create<LayerClipboardState>((set) => ({
   layers: [],
-  copy: (layers) => set({ layers: structuredClone(layers) }),
+  groups: [],
+  copy: (layers, groups = []) =>
+    set({ layers: structuredClone(layers), groups: structuredClone(groups) }),
 }));

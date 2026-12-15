@@ -1260,6 +1260,91 @@ describe('OGraf MCP authoring host', () => {
     expect(invalid.isError).toBe(true);
     expect(session.revision).toBe(revision);
   });
+  it('edits, reads and moves nested layer groups atomically over MCP', async () => {
+    const sessionId = 'layer-group-hierarchy';
+    await createProjectViaMcp(sessionId);
+    const session = host.workspace.get(sessionId);
+    const run = (operations: unknown[], mode = 'apply') =>
+      client.callTool({
+        name: 'ograf_apply_operations',
+        arguments: { sessionId, expectedRevision: session.revision, operations, mode },
+      });
+    const make = await run(
+      ['Home', 'Away', 'TV', 'Score'].map((name) => ({
+        type: 'add_layer',
+        kind: 'rectangle',
+        name,
+      })),
+    );
+    expect(make.isError).not.toBe(true);
+    const layerIds = session.snapshot().project.compositions[0]!.layers.map((layer) => layer.id);
+    const create = async (name: string, ids: string[]) => {
+      const result = await run([{ type: 'group_layers', layerIds: ids, name }]);
+      expect(result.isError).not.toBe(true);
+      return (result.structuredContent as { results: { id: string }[] }).results[0]!.id;
+    };
+    const child = await create('Teams', layerIds.slice(0, 2));
+    const row = await create('Match', layerIds);
+    const edit = {
+      type: 'update_layer_group',
+      groupId: child,
+      patch: { name: 'Clubs', color: '#2a3854', collapsed: true, visible: false, locked: true },
+    };
+    const before = session.revision;
+    expect((await run([edit], 'dry-run')).isError).not.toBe(true);
+    expect(session.revision).toBe(before);
+    expect((await run([edit])).isError).not.toBe(true);
+    const groups = expect.arrayContaining([
+      expect.objectContaining({
+        id: row,
+        name: 'Match',
+        parentGroupId: null,
+        layerIds: layerIds.slice(2),
+      }),
+      expect.objectContaining({
+        id: child,
+        name: 'Clubs',
+        color: '#2a3854',
+        collapsed: true,
+        parentGroupId: row,
+        layerIds: layerIds.slice(0, 2),
+      }),
+    ]);
+    const scene = await client.callTool({ name: 'ograf_inspect_scene', arguments: { sessionId } });
+    expect(scene.structuredContent).toMatchObject({ compositions: [{ layerGroups: groups }] });
+    const read = await client.callTool({
+      name: 'ograf_get_project',
+      arguments: { sessionId, include: ['layers'] },
+    });
+    expect(read.structuredContent).toMatchObject({
+      project: { compositions: [{ layerGroups: groups }] },
+    });
+    const move = { type: 'move_layer_items', items: [{ groupId: child }], move: 'out' };
+    const unlock = { ...edit, patch: { locked: false, visible: true } };
+    expect((await run([move])).isError).toBe(true);
+    expect(
+      (
+        await run([
+          unlock,
+          { ...move, items: [{ groupId: row }], move: 'inside', target: { groupId: child } },
+        ])
+      ).isError,
+    ).toBe(true);
+    expect(session.revision).toBe(before + 1);
+    expect((await run([unlock, move])).isError).not.toBe(true);
+    const comp = session.snapshot().project.compositions[0]!;
+    expect(comp.layout.layerGroups?.find((group) => group.id === child)?.parentGroupId).toBeNull();
+    expect(comp.layers.map((layer) => layer.id)).toEqual(layerIds);
+    expect(comp.layers.every((layer) => !layer.isLocked && layer.isVisible)).toBe(true);
+    expect((await run([{ type: 'ungroup_layers', groupId: child }])).isError).not.toBe(true);
+    expect(
+      session
+        .snapshot()
+        .project.compositions[0]!.layers.slice(0, 2)
+        .map((layer) => layer.groupId),
+    ).toEqual([null, null]);
+  });
+
   it('materializes synchronized effects across a persistent canvas group', async () => {
     const sessionId = 'group-effect-stack-test';
     await createProjectViaMcp(sessionId);

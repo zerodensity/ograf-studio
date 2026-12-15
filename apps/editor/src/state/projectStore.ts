@@ -67,9 +67,25 @@ import {
   assertMaskSourcesRemovable,
   assertModifierSourcesRemovable,
   assertModifierGroupCopySafe,
-  applyModifierSafeGroupChanges,
+  createLayerGroup,
+  updateLayerGroup,
+  moveLayerItems,
+  groupIdsForLayers,
+  layerGroupMembers,
+  copyLayerGroups,
+  dissolveLayerGroup,
+  exactLayerGroup,
+  pruneLayerGroups,
+  type LayerTreeItem,
+  type LayerMove,
+  type LayerGroup,
+  type LayerGroupPatch,
   layerModifierFieldIds,
   layerModifiersErrors,
+  linkedInstanceKey,
+  completeLinkedInstanceKeys,
+  rememberCopiedSchemaIds,
+  remapCopiedComponentLink,
   remapLayerModifierReferences,
   layerMaskErrors,
   addEffect,
@@ -466,7 +482,7 @@ interface ProjectActions {
     direction?: 'horizontal' | 'vertical',
     gap?: number,
   ) => MaterializedRepeater | null;
-  pasteLayers: (layers: Layer[], offset?: number) => string[];
+  pasteLayers: (layers: Layer[], offset?: number, groups?: LayerGroup[]) => string[];
   duplicateLayers: (layerIds: string[]) => string[];
   removeLayer: (layerId: string) => void;
   updateLayerTransform: (layerId: string, frame: number, patch: Partial<LayerTransform>) => void;
@@ -626,7 +642,11 @@ interface ProjectActions {
   toggleLayerGuide: (layerId: string) => void;
   setLayerBlendMode: (layerId: string, blendMode: BlendMode) => void;
   toggleLayerLock: (layerId: string) => void;
-  groupLayers: (layerIds: string[]) => string | null;
+  groupLayers: (layerIds: string[], name?: string) => string | null;
+  updateLayerGroup: (groupId: string, patch: LayerGroupPatch) => void;
+  moveLayerItems: (items: LayerTreeItem[], move: LayerMove, target?: LayerTreeItem) => void;
+  duplicateLayerGroup: (groupId: string) => string[];
+  ungroupLayerGroup: (groupId: string) => void;
   ungroupLayers: (layerIds: string[]) => void;
   setLayerParent: (layerId: string, parentId: string | null) => void;
   setLayerClipChildren: (layerId: string, clipChildren: boolean) => void;
@@ -1373,44 +1393,6 @@ function descendantLayers(composition: Composition, parentId: string): Layer[] {
   return result;
 }
 
-function linkedInstanceKey(layer: Layer): string | null {
-  const link = layer.componentLink;
-  return link ? `${link.componentId}\u0000${link.instanceId}` : null;
-}
-
-function completeLinkedInstanceKeys(composition: Composition, copiedLayers: Layer[]): Set<string> {
-  const copiedLayerIds = new Set(copiedLayers.map((layer) => layer.id));
-  const candidateKeys = new Set(
-    copiedLayers.map(linkedInstanceKey).filter((key): key is string => key !== null),
-  );
-  const complete = new Set<string>();
-
-  for (const key of candidateKeys) {
-    const members = composition.layers.filter((layer) => linkedInstanceKey(layer) === key);
-    const link = members[0]?.componentLink;
-    const definition = link
-      ? composition.components.find((candidate) => candidate.id === link.componentId)
-      : undefined;
-    if (!definition || members.length !== definition.layers.length) continue;
-    if (members.some((layer) => !copiedLayerIds.has(layer.id))) continue;
-    const sourceLayerIds = members.map((layer) => layer.componentLink?.sourceLayerId);
-    if (sourceLayerIds.some((sourceLayerId) => !sourceLayerId)) continue;
-    if (new Set(sourceLayerIds).size !== definition.layers.length) continue;
-    if (!definition.layers.every((source) => sourceLayerIds.includes(source.id))) continue;
-    if (
-      members.some((layer) =>
-        layer.bindings.some(
-          (binding) => !composition.dataFields.some((field) => field.id === binding.fieldId),
-        ),
-      )
-    )
-      continue;
-    complete.add(key);
-  }
-
-  return complete;
-}
-
 function uniqueCopiedFieldKey(base: string, used: Set<string>): string {
   if (!used.has(base)) {
     used.add(base);
@@ -1423,137 +1405,28 @@ function uniqueCopiedFieldKey(base: string, used: Set<string>): string {
   return key;
 }
 
-function rememberCopiedSchemaIds(
-  source: FieldDefinition,
-  copy: FieldDefinition,
-  ids: Map<string, string>,
-): void {
-  ids.set(source.id, copy.id);
-  source.properties.forEach((child, index) => {
-    if (copy.properties[index]) rememberCopiedSchemaIds(child, copy.properties[index]!, ids);
-  });
-  if (source.items && copy.items) rememberCopiedSchemaIds(source.items, copy.items, ids);
-}
-
-/** A duplicated live instance needs a fresh identity map, including its cached inherited values. */
-function remapCopiedComponentLink(
-  source: Layer,
-  copy: Layer,
-  composition: Composition,
-  layers: Map<string, string>,
-  fields: Map<string, string>,
-  offset: number,
-  groups: ReadonlyMap<string, string>,
-): void {
-  if (!source.componentLink || !copy.componentLink) return;
-  const link = structuredClone(source.componentLink);
-  link.instanceId = copy.componentLink.instanceId;
-  const keys = new Map<string, string>();
-  const pairKeys = (before: Array<{ id: string }>, after: Array<{ id: string }>) => {
-    before.forEach((key, index) => {
-      if (after[index]) keys.set(key.id, after[index]!.id);
-    });
-  };
-  pairKeys(source.keyframes, copy.keyframes);
-  for (const [property, entries] of Object.entries(getResolvedLayerAnimationTracks(source)))
-    pairKeys(entries ?? [], copy.animationTracks[property as AnimatableLayerProperty] ?? []);
-  if (source.loop && copy.loop) {
-    keys.set(source.loop.id, copy.loop.id);
-    for (const [property, entries] of Object.entries(source.loop.tracks))
-      pairKeys(entries ?? [], copy.loop.tracks[property as AnimatableLayerProperty] ?? []);
-  }
-  pairKeys(source.visualRules, copy.visualRules);
-  const keyId = (id: string): string => {
-    let result = keys.get(id);
-    if (!result) {
-      result = createId('component-key');
-      keys.set(id, result);
-    }
-    return result;
-  };
-  link.fieldIds = Object.fromEntries(
-    Object.entries(link.fieldIds ?? {}).map(([id, actual]) => [id, fields.get(actual) ?? actual]),
-  );
-  link.keyIds = Object.fromEntries(
-    Object.entries(link.keyIds ?? {}).map(([id, actual]) => [id, keyId(actual)]),
-  );
-  if (link.offset) link.offset = { x: link.offset.x + offset, y: link.offset.y + offset };
-  if (link.baseline) {
-    const base = link.baseline;
-    base.id = copy.id;
-    base.groupId = copy.groupId;
-    if (base.parentId) base.parentId = layers.get(base.parentId) ?? base.parentId;
-    if (base.mask)
-      base.mask.sourceLayerId = layers.get(base.mask.sourceLayerId) ?? base.mask.sourceLayerId;
-    if (base.motionPath)
-      base.motionPath.sourceLayerId =
-        layers.get(base.motionPath.sourceLayerId) ?? base.motionPath.sourceLayerId;
-    if (base.textPath)
-      base.textPath.sourceLayerId =
-        layers.get(base.textPath.sourceLayerId) ?? base.textPath.sourceLayerId;
-    if (base.modifiers)
-      base.modifiers = remapLayerModifierReferences(base.modifiers, { layers, groups, fields })!;
-    for (const key of base.keyframes) {
-      key.id = keyId(key.id);
-      key.transform.x += offset;
-      key.transform.y += offset;
-    }
-    for (const tracks of [base.animationTracks, base.loop?.tracks])
-      for (const [property, entries] of Object.entries(tracks ?? {}))
-        for (const key of entries ?? []) {
-          key.id = keyId(key.id);
-          if (property === 'x' || property === 'y') key.value += offset;
-        }
-    if (base.loop) base.loop.id = keyId(base.loop.id);
-    base.bindings = base.bindings.map((binding) => ({
-      ...binding,
-      fieldId: fields.get(binding.fieldId) ?? binding.fieldId,
-    }));
-    base.visualRules = base.visualRules.map((rule) =>
-      remapVisualRule(rule, {
-        id: keyId(rule.id),
-        layerIds: layers,
-        fieldIds: fields,
-        groupIds: groups,
-      }),
-    );
-    remapClockTimerLayerActions(base as Layer, layers);
-  }
-  const remapField = (field: FieldDefinition): void => {
-    field.id = fields.get(field.id) ?? field.id;
-    field.properties.forEach(remapField);
-    if (field.items) remapField(field.items);
-    if (field.generatedShaderParameter)
-      field.generatedShaderParameter.layerId =
-        layers.get(field.generatedShaderParameter.layerId) ??
-        field.generatedShaderParameter.layerId;
-  };
-  for (const base of Object.values(link.fieldBaselines ?? {})) {
-    remapField(base);
-    const actual = composition.dataFields.find((field) => field.id === base.id);
-    if (actual) base.key = actual.key;
-  }
-  copy.componentLink = link;
-}
-
 function appendLayerCopies(
   composition: Composition,
   sourceComposition: Composition,
   sources: Layer[],
   offset: number,
   placement: 'front' | 'after-selection' = 'front',
+  clipboardGroups?: readonly LayerGroup[],
 ): string[] {
   assertModifierGroupCopySafe(sourceComposition, sources);
   const copiedIds: string[] = [];
   const copiedLayers: Layer[] = [];
   const usedNames = new Set(composition.layers.map((layer) => layer.name));
   const idMap = new Map(sources.map((layer) => [layer.id, createId('layer')]));
-  const groupMap = new Map(
-    sources
-      .map((layer) => layer.groupId)
-      .filter((groupId): groupId is string => Boolean(groupId))
-      .map((groupId) => [groupId, createId('group')]),
-  );
+  const groupIds = new Set(sources.flatMap((layer) => (layer.groupId ? [layer.groupId] : [])));
+  const complete =
+    clipboardGroups?.map((group) => group.id) ??
+    groupIdsForLayers(
+      sourceComposition,
+      sources.map((layer) => layer.id),
+    );
+  for (const id of complete) groupIds.add(id);
+  const groupMap = new Map([...groupIds].map((id) => [id, createId('group')]));
   const safeLinkedInstances = completeLinkedInstanceKeys(sourceComposition, sources);
   const linkedInstanceCopies = new Map(
     [...safeLinkedInstances].map((key) => [key, createId('component-instance')]),
@@ -1728,7 +1601,15 @@ function appendLayerCopies(
     }
     remapClockTimerLayerActions(layer, idMap);
     if (fieldIds)
-      remapCopiedComponentLink(source, layer, composition, idMap, fieldIds, offset, groupMap);
+      remapCopiedComponentLink(
+        source,
+        layer,
+        composition,
+        idMap,
+        fieldIds,
+        { x: offset, y: offset },
+        groupMap,
+      );
     copiedLayers.push(layer);
     copiedIds.push(layer.id);
   }
@@ -1745,6 +1626,7 @@ function appendLayerCopies(
     composition.layers.push(...copiedLayers);
   }
 
+  copyLayerGroups(composition, groupMap, idMap, clipboardGroups);
   syncCompositionShaderParameterFields(composition);
   const generatedFieldIds = new Map<string, string>();
   for (const source of sources) {
@@ -2644,7 +2526,7 @@ export const useProjectStore = create<ProjectStore>()(
         }
       },
 
-      pasteLayers: (layers, offset = 20) => {
+      pasteLayers: (layers, offset = 20, groups) => {
         if (layers.length === 0) return [];
         const snapshot = get();
         const sourceComposition = getActiveComposition(
@@ -2655,7 +2537,14 @@ export const useProjectStore = create<ProjectStore>()(
         let pastedIds: string[] = [];
         set((state) => {
           const composition = getActiveComposition(state.project, state.activeCompositionId);
-          pastedIds = appendLayerCopies(composition, sourceComposition, sources, offset);
+          pastedIds = appendLayerCopies(
+            composition,
+            sourceComposition,
+            sources,
+            offset,
+            'front',
+            groups,
+          );
           // Rules pasted from another composition may aim at layers that aren't here.
           pruneVisualRuleReferences(composition);
         });
@@ -2711,6 +2600,7 @@ export const useProjectStore = create<ProjectStore>()(
           composition.layout.timelineFolders = composition.layout.timelineFolders.filter(
             (folder) => folder.layerIds.length > 0,
           );
+          pruneLayerGroups(composition);
           pruneVisualRuleReferences(composition);
         }),
 
@@ -4359,44 +4249,67 @@ export const useProjectStore = create<ProjectStore>()(
           if (layer) layer.isLocked = !layer.isLocked;
         }),
 
-      groupLayers: (layerIds) => {
-        const unique = [...new Set(layerIds)];
-        if (unique.length < 2) return null;
-        const groupId = createId('group');
+      groupLayers: (layerIds, name) => {
+        if (new Set(layerIds).size < 2) return null;
+        let id: string | null = null;
         set((state) => {
-          const composition = getActiveComposition(state.project, state.activeCompositionId);
-          applyModifierSafeGroupChanges(
-            composition.layers,
-            new Map(unique.map((id) => [id, groupId])),
+          id = createLayerGroup(
+            getActiveComposition(state.project, state.activeCompositionId),
+            layerIds,
+            name,
           );
         });
-        return groupId;
+        return id;
       },
-
+      updateLayerGroup: (groupId, patch) =>
+        set((state) => {
+          updateLayerGroup(
+            getActiveComposition(state.project, state.activeCompositionId),
+            groupId,
+            patch,
+          );
+        }),
+      moveLayerItems: (items, move, target) =>
+        set((state) => {
+          moveLayerItems(
+            getActiveComposition(state.project, state.activeCompositionId),
+            items,
+            move,
+            target,
+          );
+        }),
+      duplicateLayerGroup: (groupId) => {
+        const state = get();
+        const composition = getActiveComposition(state.project, state.activeCompositionId);
+        const members = layerGroupMembers(composition, groupId);
+        if (!members.length) throw new Error('Select a layer group to duplicate.');
+        return state.duplicateLayers(members.map((l) => l.id));
+      },
+      ungroupLayerGroup: (groupId) =>
+        set((state) => {
+          dissolveLayerGroup(
+            getActiveComposition(state.project, state.activeCompositionId),
+            groupId,
+          );
+        }),
       ungroupLayers: (layerIds) =>
         set((state) => {
           const composition = getActiveComposition(state.project, state.activeCompositionId);
           if (
             composition.runtimeCollections.some((collection) =>
-              collection.prototypeLayerIds.some((layerId) => layerIds.includes(layerId)),
+              collection.prototypeLayerIds.some((id) => layerIds.includes(id)),
             )
-          ) {
+          )
             return;
-          }
-          const groupIds = new Set(
-            composition.layers
-              .filter((layer) => layerIds.includes(layer.id))
-              .map((layer) => layer.groupId)
-              .filter((groupId): groupId is string => Boolean(groupId)),
-          );
-          applyModifierSafeGroupChanges(
-            composition.layers,
-            new Map(
-              composition.layers
-                .filter((layer) => layer.groupId && groupIds.has(layer.groupId))
-                .map((layer) => [layer.id, null]),
-            ),
-          );
+          const selected = exactLayerGroup(composition, layerIds);
+          const groups = selected
+            ? [selected]
+            : new Set(
+                composition.layers.flatMap((layer) =>
+                  layer.groupId && layerIds.includes(layer.id) ? [layer.groupId] : [],
+                ),
+              );
+          for (const id of groups) dissolveLayerGroup(composition, id);
         }),
 
       createComponent: (layerIds, name) => {

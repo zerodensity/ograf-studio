@@ -1,3 +1,4 @@
+import { layerGroupErrors, pruneLayerGroups } from './layerGroups';
 import {
   createFieldDefinition,
   createDefaultTransform,
@@ -624,6 +625,7 @@ function normalizeComposition(composition: LegacyComposition): Composition {
       boundsMode: composition.layout?.boundsMode ?? 'allow',
       overflowPreview: composition.layout?.overflowPreview ?? 'visible',
       guides: composition.layout?.guides ?? [],
+      ...(composition.layout?.layerGroups ? { layerGroups: composition.layout.layerGroups } : {}),
       timelineFolders: (composition.layout?.timelineFolders ?? []).map((folder) => ({
         ...folder,
         layerIds: [...new Set(folder.layerIds)].filter((layerId) =>
@@ -661,6 +663,9 @@ export function migrateProject(project: Project | LegacyProject): Project {
     ),
     compositions: cloned.compositions.map((composition) => {
       const normalized = normalizeComposition(composition);
+      const groupErrors = layerGroupErrors(normalized);
+      if (groupErrors.length) throw new Error(groupErrors.join(' '));
+      pruneLayerGroups(normalized);
       const result = compositionWithShaderParameterFields({
         ...normalized,
         layers: normalized.layers.map((layer) => ({

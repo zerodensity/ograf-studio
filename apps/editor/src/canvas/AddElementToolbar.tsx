@@ -9,6 +9,7 @@ import {
   type ParametricShapeKind,
 } from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore, type NewLayerKind } from '../state/projectStore';
+import { groupLayers, ungroupLayers } from '../state/layerCommands';
 import { useSelectionStore } from '../state/selectionStore';
 import { useTimelineStore } from '../state/timelineStore';
 import { isPersistentGroupSelection } from './groupSelection';
@@ -230,8 +231,6 @@ export function AddElementToolbar() {
   const alignLayers = useProjectStore((s) => s.alignLayers);
   const distributeLayers = useProjectStore((s) => s.distributeLayers);
   const reorderLayers = useProjectStore((s) => s.reorderLayers);
-  const groupLayers = useProjectStore((s) => s.groupLayers);
-  const ungroupLayers = useProjectStore((s) => s.ungroupLayers);
   const select = useSelectionStore((s) => s.select);
   const selectMany = useSelectionStore((s) => s.selectMany);
   const selectedLayerIds = useSelectionStore((s) => s.selectedLayerIds);

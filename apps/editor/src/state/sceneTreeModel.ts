@@ -40,6 +40,42 @@ export function activeSceneTreeBranch(root: ProjectSetSceneNode, activeTemplateI
   return { expanded, selectedId: active?.id ?? root.id };
 }
 
+/** Keep local tree navigation until a corresponding saved group disclosure changes. */
+export function sceneGroupDisclosures(root: ProjectSetSceneNode) {
+  const values = new Map<string, boolean>();
+  function collect(node: ProjectSetSceneNode) {
+    if (node.layerGroup) values.set(node.id, !node.layerGroup.collapsed);
+    if (
+      node.kind === 'set' ||
+      node.kind === 'template' ||
+      node.kind === 'composition' ||
+      node.kind === 'layers' ||
+      node.kind === 'layer-group'
+    )
+      node.children.forEach(collect);
+  }
+  collect(root);
+  return values;
+}
+
+export function reconcileSceneGroupDisclosures(
+  current: Set<string>,
+  previous: ReadonlyMap<string, boolean>,
+  next: ReadonlyMap<string, boolean>,
+): Set<string> {
+  let changed: Set<string> | undefined;
+  for (const id of previous.keys()) {
+    if (!next.has(id) && current.has(id)) (changed ??= new Set(current)).delete(id);
+  }
+  for (const [id, open] of next) {
+    if (previous.get(id) === open || current.has(id) === open) continue;
+    changed ??= new Set(current);
+    if (open) changed.add(id);
+    else changed.delete(id);
+  }
+  return changed ?? current;
+}
+
 export interface VisibleSceneTreeNode {
   node: ProjectSetSceneNode;
   depth: number;

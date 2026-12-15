@@ -737,9 +737,12 @@
   font: inherit;
 }
 
-.timeline-gutter-row.in-folder .timeline-property-toggle {
-  width: 31px;
-  padding-left: 9px;
+.timeline-layer-group .timeline-folder-name {
+  cursor: pointer;
+}
+
+.timeline-layer-group.is-hidden .timeline-folder-name {
+  opacity: 0.55;
 }
 
 .timeline-property-toggle,

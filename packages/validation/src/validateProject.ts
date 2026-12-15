@@ -73,6 +73,7 @@ import {
   parseEffectProperty,
   effectParameterSpec,
   layerModifiersErrors,
+  layerGroupErrors,
   parseModifierProperty,
   modifierParameterSpec,
 } from '@ograf-editor/scene-model';
@@ -1035,6 +1036,7 @@ function validateComposition(composition: Composition, errors: string[], warning
   }
   const layerIds = new Set(composition.layers.map((layer) => layer.id));
   errors.push(
+    ...layerGroupErrors(composition).map((problem) => `${prefix}: ${problem}`),
     ...layerModifiersErrors(composition.layers, composition.dataFields).map(
       (error) => `${prefix}: ${error}`,
     ),

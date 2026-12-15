@@ -10,9 +10,15 @@ import {
   buildOutlinerTree,
   filterSceneTree,
   findSceneTreePath,
+  sceneGroupDisclosures,
+  reconcileSceneGroupDisclosures,
   visibleSceneTreeNodes,
 } from './sceneTreeModel';
-import { activateSceneTreeNode, applyProjectSetChange } from './projectSetSession';
+import {
+  activateSceneTreeNode,
+  applyProjectSetChange,
+  toggleSceneTreeNodeVisibility,
+} from './projectSetSession';
 import { useProjectStore } from './projectStore';
 import { useProjectSetStore } from './projectSetStore';
 import { useSelectionStore } from './selectionStore';
@@ -144,6 +150,124 @@ describe('Scene Tree explorer', () => {
       selectedId: empty.id,
       expanded: new Set([empty.id]),
     });
+  });
+
+  it('shows group hierarchy without losing transform links, search targets or paint order', () => {
+    const project = createProject({ name: 'Sports' });
+    const composition = project.compositions[0]!;
+    const parent = { ...createImageLayer(), name: 'Plate', groupId: 'match' };
+    const label = {
+      ...createImageLayer(),
+      name: 'Team name',
+      groupId: 'match',
+      parentId: parent.id,
+    };
+    const logo = { ...createImageLayer(), name: 'Team logo', groupId: 'team', parentId: parent.id };
+    composition.layers = [parent, label, logo];
+    composition.layout.layerGroups = [
+      { id: 'match', name: 'Match 01', color: '#5566aa', parentGroupId: null, collapsed: false },
+      { id: 'team', name: 'Visitors', color: '#cc5533', parentGroupId: 'match', collapsed: true },
+    ];
+    const set = createProjectSet('Show', project);
+    const template = set.templates[0]!;
+    const root = buildOutlinerTree(set, template.id, project, true);
+    const branch = findSceneTreePath(root, (n) => n.targetId === logo.id)!;
+    expect(branch.slice(-3).map((node) => node.label)).toEqual([
+      'Match 01',
+      'Visitors',
+      'Team logo',
+    ]);
+    expect(branch.at(-1)).toMatchObject({ zOrder: 3, referencePath: 'Parent · Plate' });
+    expect(
+      findSceneTreePath(root, (n) => n.targetId === label.id)
+        ?.slice(-3)
+        .map((node) => node.label),
+    ).toEqual(['Match 01', 'Plate', 'Team name']);
+    const match = branch.at(-3)!;
+    const visitors = branch.at(-2)!;
+    expect(match.layerGroup).toMatchObject({
+      color: '#5566aa',
+      layerIds: [logo.id, label.id, parent.id],
+    });
+    const saved = sceneGroupDisclosures(root);
+    const open = reconcileSceneGroupDisclosures(
+      new Set(branch.slice(0, -3).map((n) => n.id)),
+      new Map(),
+      saved,
+    );
+    expect(open.has(match.id)).toBe(true);
+    expect(open.has(visitors.id)).toBe(false);
+    expect(visibleSceneTreeNodes(root, open).some((row) => row.node.targetId === logo.id)).toBe(
+      false,
+    );
+    const filtered = filterSceneTree(root, 'team logo')!;
+    expect(visibleSceneTreeNodes(filtered, open, true).at(-1)?.node.targetId).toBe(logo.id);
+    const external = new Map(saved).set(visitors.id, true);
+    const expanded = reconcileSceneGroupDisclosures(open, saved, external);
+    expect(visibleSceneTreeNodes(root, expanded).some((row) => row.node.targetId === logo.id)).toBe(
+      true,
+    );
+    expanded.delete(match.id);
+    expect(reconcileSceneGroupDisclosures(expanded, external, external).has(match.id)).toBe(false);
+    expect(composition.layers.map((item) => item.id)).toEqual([parent.id, label.id, logo.id]);
+    expect(logo.parentId).toBe(parent.id);
+  });
+
+  it('activates group descendants in the owning template even when another template reuses its group ID', () => {
+    const first = createProject({ name: 'Home' });
+    const second = createProject({ name: 'Away' });
+    const home = { ...createImageLayer(), groupId: 'team' };
+    const away = { ...createImageLayer(), groupId: 'team' };
+    const emblem = { ...createImageLayer(), groupId: 'badge' };
+    first.compositions[0]!.layers = [home];
+    second.compositions[0]!.layers = [away, emblem];
+    second.compositions[0]!.layout.layerGroups = [
+      { id: 'team', name: 'Team', color: '#5566aa', parentGroupId: null, collapsed: false },
+      { id: 'badge', name: 'Badge', color: '#cc5533', parentGroupId: 'team', collapsed: true },
+    ];
+    const set = addProjectSetTemplate(createProjectSet('Show', first), second);
+    const target = set.templates[1]!;
+    useProjectSetStore.getState().setProjectSet(set);
+    useProjectSetStore.getState().setActiveTemplateId(set.templates[0]!.id);
+    useProjectStore.getState().loadProject(first);
+    const path = findSceneTreePath(
+      buildProjectSetSceneTree(set),
+      (n) => n.kind === 'layer-group' && n.templateId === target.id && n.groupId === 'team',
+    )!;
+    activateSceneTreeNode(path.at(-1)!);
+    expect(useProjectSetStore.getState().activeTemplateId).toBe(target.id);
+    expect(new Set(useSelectionStore.getState().selectedLayerIds)).toEqual(
+      new Set([away.id, emblem.id]),
+    );
+  });
+
+  it('toggles all nested members in the correct template and keeps manually hidden layers hidden', () => {
+    const project = createProject({ name: 'Scores' });
+    const composition = project.compositions[0]!;
+    const plate = { ...createImageLayer(), groupId: 'match', isLocked: true };
+    const badge = { ...createImageLayer(), groupId: 'badge', isLocked: true, isVisible: false };
+    composition.layers = [plate, badge];
+    composition.layout.layerGroups = [
+      { id: 'match', name: 'Match', color: '#776644', parentGroupId: null, collapsed: false },
+      { id: 'badge', name: 'Badge', color: '#44aacc', parentGroupId: 'match', collapsed: true },
+    ];
+    const set = createProjectSet('Show', project);
+    const template = set.templates[0]!;
+    useProjectSetStore.getState().setProjectSet(set);
+    useProjectSetStore.getState().setActiveTemplateId(template.id);
+    useProjectStore.getState().loadProject(project);
+    const header = findSceneTreePath(
+      buildProjectSetSceneTree(set),
+      (n) => n.kind === 'layer-group' && n.groupId === 'match',
+    )!.at(-1)!;
+    expect(header).toMatchObject({ isVisible: true, layerGroup: { locked: true } });
+    const visibility = () =>
+      useProjectStore.getState().project.compositions[0]!.layers.map((layer) => layer.isVisible);
+    toggleSceneTreeNodeVisibility(header);
+    expect(visibility()).toEqual([false, false]);
+    toggleSceneTreeNodeVisibility(header);
+    expect(visibility()).toEqual([true, false]);
+    expect(useSelectionStore.getState().selectedLayerIds).toEqual([]);
   });
 
   it('selects an asset instance in its actual composition without changing the main composition', () => {

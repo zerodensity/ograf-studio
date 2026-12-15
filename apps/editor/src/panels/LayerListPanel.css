@@ -9,6 +9,9 @@
 }
 
 .layer-list {
+  container-type: inline-size;
+  --tree-step: 16px;
+  --tree-marker: 27px;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -24,8 +27,9 @@
 .layer-list li {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 6px;
+  min-height: 28px;
+  gap: 2px;
+  padding: 0 3px;
   border-radius: var(--radius-control);
   cursor: pointer;
 }
@@ -51,17 +55,64 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-.layer-list li.drop-parent {
+.layer-list li.drop-parent,
+.layer-list li.drop-inside {
   background: color-mix(in srgb, var(--accent) 24%, var(--bg-panel-raised));
   outline: 1px solid var(--accent);
 }
 
-.layer-list-drag-handle {
+.layer-list-guides {
+  display: flex;
   flex: none;
-  width: 14px;
-  text-align: center;
+  align-self: stretch;
+  margin-right: -2px;
+  pointer-events: none;
+}
+
+.layer-list-guides > span {
+  position: relative;
+  width: var(--tree-step);
+  opacity: 0.72;
+}
+
+.layer-list-guides > span::before {
+  content: '';
+  position: absolute;
+  left: 5px;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid currentColor;
+}
+
+.layer-list-guides > .end::before {
+  bottom: 50%;
+}
+
+.layer-list-guides > span:last-child::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 5px;
+  right: 0;
+  border-top: 1px solid currentColor;
+}
+
+.layer-list-drag-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: none;
+  width: var(--tree-marker);
+  margin-left: calc(var(--parent-depth, 0) * var(--tree-step));
   color: var(--text-dim);
   cursor: grab;
+}
+
+.layer-list-drag-handle svg {
+  color: var(--text-dim);
+  margin-right: 2px;
+  flex: none;
 }
 
 .layer-list-name {
@@ -69,8 +120,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: calc(var(--layer-depth, 0) * 16px);
-  transition: padding-left 100ms ease;
+  min-width: 0;
 }
 
 .layer-list-icon-btn {
@@ -86,6 +136,24 @@
   color: var(--text-dim);
   cursor: pointer;
   font-size: 11px;
+}
+
+/* Reserve space for names in narrow trees. Keep active locks and guides visible,
+ * and expose all actions for touch, pointer hover and keyboard focus. */
+@media (hover: hover) {
+  @container (max-width: 300px) {
+    .layer-list
+      li:not(:hover, :focus-within)
+      .layer-list-guides
+      ~ .layer-list-secondary:not(.active) {
+      width: 0;
+      margin-left: -2px;
+      padding: 0;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
+    }
+  }
 }
 
 .layer-list-icon-btn:hover {
@@ -133,14 +201,90 @@
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
-.layer-list-group-header button {
-  width: 100%;
-  padding: 4px 8px;
+.layer-list li.layer-list-group-header {
+  padding-left: 0;
+  border-left: 3px solid var(--group-color);
+  cursor: grab;
+}
+
+.layer-list-group-header:not(:hover, .active, .drop-inside) {
+  background: color-mix(in srgb, var(--group-color) 8%, var(--bg-header));
+}
+
+.layer-list-group-name,
+.layer-list-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+}
+
+.layer-list-group-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text-heading);
+  cursor: grab;
+  padding: 0;
+}
+
+.layer-list-icon-btn.layer-list-disclosure {
+  width: var(--tree-marker);
+  padding: 0;
+  color: var(--text-primary);
+}
+
+.layer-list-disclosure svg:last-child {
+  color: var(--group-color);
+}
+
+.layer-list-group-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-list-count {
+  flex: none;
   color: var(--text-dim);
-  background: var(--bg-header);
-  border: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.layer-list-group-create,
+.layer-list-rename {
+  background: var(--bg-panel);
+  color: var(--text-heading);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  padding: 1px 5px;
+}
+
+.layer-list-group-create {
   cursor: pointer;
+}
+
+.layer-list-group-create:hover {
+  background: var(--bg-hover);
+}
+
+.layer-list :focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.layer-list li.layer-list-root-drop {
+  margin: 3px;
+  justify-content: center;
+  min-height: 30px;
+  color: var(--text-dim);
+  border: 1px dashed var(--border-strong);
+}
+
+.layer-list li.layer-list-root-drop.drop-inside {
+  color: var(--text-heading);
+  outline-offset: -1px;
 }
 .layer-list-shader-paused {
   color: #ffd29b;

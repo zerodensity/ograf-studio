@@ -633,19 +633,19 @@ export function RulesPanel() {
     () => visualRuleGroupMembers(composition.layers),
     [composition.layers],
   );
-  const groupLabels = useMemo(
-    () =>
-      new Map(
-        [...groupMembers].map(([id, members]) => {
-          const names = members.map((member) => layerById.get(member)?.name ?? 'Missing object');
-          return [
-            id,
+  const groupLabels = useMemo(() => {
+    const labels = new Map(composition.layout.layerGroups?.map((group) => [group.id, group.name]));
+    return new Map(
+      [...groupMembers].map(([id, members]) => {
+        const names = members.map((member) => layerById.get(member)?.name ?? 'Missing object');
+        return [
+          id,
+          labels.get(id) ??
             names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : ''),
-          ];
-        }),
-      ),
-    [groupMembers, layerById],
-  );
+        ] as const;
+      }),
+    );
+  }, [groupMembers, layerById, composition.layout.layerGroups]);
 
   // Which matched state rules lose a property to a later rule on the same target.
   const overriddenBy = useMemo(() => {
@@ -799,10 +799,9 @@ export function RulesPanel() {
         kind: 'object' as const,
       })),
     ...[...groupMembers].map(([groupId, memberIds]) => {
-      const names = memberIds.map((id) => layerById.get(id)?.name ?? 'Missing object');
       return {
         value: `group:${groupId}`,
-        label: names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : ''),
+        label: groupLabels.get(groupId) ?? groupId,
         kind: 'group' as const,
         detail: `${memberIds.length} ${memberIds.length === 1 ? 'object' : 'objects'}`,
       };

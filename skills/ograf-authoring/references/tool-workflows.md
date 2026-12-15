@@ -130,7 +130,7 @@ Supported operation discriminators:
   installs/uninstalls or trusts code. See [renderer-plugins.md](./renderer-plugins.md).
 - Layers: `add_layer`, `duplicate_group`, `remove_layer`, `update_layer` (name, flags, semantics),
   `set_layer_layout`, `create_recipe` (`recipe`: lower-third, bug, ticker, scoreboard, clock,
-  countdown), `create_repeater`, `group_layers`, `ungroup_layers`, `reorder_layers`
+  countdown), `create_repeater`, `group_layers`, `update_layer_group`, `move_layer_items`, `ungroup_layers`, `reorder_layers`
 - Components: `save_component` (`componentId` updates one), `instantiate_component`,
   `update_component_layer`, `update_component_field`, `reset_component_overrides`,
   `make_component_unique`, `refresh_component_instances`, `rename_component`, `remove_component`
@@ -238,9 +238,9 @@ and `frame` for bounded adjacent-transition retiming, and `remove_lifecycle_step
 for pausable Steps. Start cannot move and Start/End cannot be removed. Treat stranded-key warnings
 as actionable; lifecycle edits never silently move layer property keys.
 
-`group_layers` assigns a generated persistent canvas group ID to at least two existing layers;
-`ungroup_layers` accepts that `groupId` or member `layerIds` and dissolves the complete matching
-group. These are transform/selection groups, distinct from UI-only Timeline Groups.
+Use `group_layers` (2+ layerIds, optional name) to nest intact groups. Inspect `layerGroups`.
+Use `update_layer_group` for flags, `move_layer_items` for order or membership and
+`ungroup_layers` to promote children. Parenting stays separate.
 
 `save_component` links originals; `scope:set` shares the asset. `instantiate_component` defaults
 `linked:true`; false makes copies. `instanceId` shares continuity.
