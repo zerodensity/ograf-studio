@@ -594,8 +594,19 @@ use your browser's Downloads list to locate the file. Keep Studio's tab in front
 
 ### Show the Live session in OBS
 
+To open the session on a phone or tablet on the same network, go to **Preview & Export → Export**.
+Scan **Output** for the transparent graphic or **Dock** for the controls. If the Dock asks to pair,
+choose **Create pairing code** in Studio and enter the code on the device.
+
+In the standalone server terminal, use the **arrow keys** to cycle through QR codes or press
+**1** for Viewer, **2** for Output, **3** for Operator or **4** for Dock. This changes only the
+code on screen. **Ctrl+C** stops the server. If the code doesn't fit, enlarge the terminal.
+
+QR codes require a network address. If the links point to this computer only, restart Studio with
+`--playout-host <LAN IPv4>` using this computer's address on the network.
+
 The **Export** section in **Preview & Export** lists an **Output link** beside the viewer and operator
-links. Choose **Copy output link**, add a **Browser** source in OBS, paste the link as its URL and
+links. Choose **Copy** beside **Output link**, add a **Browser** source in OBS, paste the link as its URL and
 set the source's width and height to the template's output size. The page shows the graphic alone
 on a transparent background, so the layers below it in OBS stay visible.
 
@@ -604,7 +615,7 @@ output follows them and has no controls of its own. Publishing another document 
 the graphic at the same link. Keep the Studio server running while the source is on air. Any browser
 source that accepts a URL works the same way, such as one in a vision mixer.
 
-To control the session from inside OBS, choose **Copy dock link**, open **Docks → Custom Browser
+To control the session from inside OBS, choose **Copy** beside **Dock link**, open **Docks → Custom Browser
 Docks…** in OBS, give the dock a name and paste the link as its URL. The dock and operator links
 use the fixed paths **`/dock/`** and **`/control/`** on the shared playout address and stay the same
 after Studio restarts.

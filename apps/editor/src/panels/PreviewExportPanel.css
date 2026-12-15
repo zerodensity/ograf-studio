@@ -804,6 +804,37 @@
   font-size: 11px;
 }
 
+.preview-playout-links {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(114px, 100%), 1fr));
+  gap: 6px 10px;
+  max-width: 352px;
+}
+
+.preview-playout-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 5px;
+}
+
+.preview-playout-link .preview-controls-row {
+  justify-content: space-between;
+  gap: 3px;
+}
+
+.preview-playout-link button {
+  padding: 3px 5px;
+}
+
+.preview-playout-qr {
+  width: 148px;
+  max-width: 100%;
+  height: auto;
+  justify-self: center;
+  image-rendering: pixelated;
+}
+
 .preview-qa-results {
   display: grid;
   gap: 4px;

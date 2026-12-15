@@ -7,7 +7,7 @@ import { loadAuthoringSkills } from './authoringSkills';
 import { createOGrafAuthoringHost } from './index';
 import { assertStaticEditorRoot } from './staticEditor';
 import { exportBundledAuthoringSkill, formatStandaloneSetupPrompt } from './standaloneSetup';
-import { formatTerminalQr } from './terminalQr';
+import { showTerminalQr } from './terminalQr';
 import {
   createSharedPlayoutHost,
   loadSharedPlayoutAssets,
@@ -143,21 +143,12 @@ async function main(): Promise<void> {
   console.log(`Editor:    ${baseUrl}/`);
   console.log(`MCP:       ${baseUrl}/mcp`);
   console.log(`Health:    ${baseUrl}/health`);
-  if (sharedPlayout) {
-    const viewerUrl = sharedPlayout.viewerEntryUrl();
-    console.log(`Viewer:    ${viewerUrl.href}`);
-    console.log(`Output:    ${sharedPlayout.outputEntryUrl().href}`);
-    if (
-      !viewerUrl.hostname.startsWith('127.') &&
-      viewerUrl.hostname !== '[::1]' &&
-      process.stdout.isTTY &&
-      process.env.TERM !== 'dumb' &&
-      process.env.NO_COLOR === undefined
-    ) {
-      const qr = formatTerminalQr(viewerUrl.href);
-      if ((process.stdout.columns ?? 80) >= qr.columns) console.log(qr.text);
-      else console.log(`Widen the terminal to ${qr.columns} columns to scan the viewer QR.`);
-    }
+  const links = sharedPlayout?.entryLinks();
+  if (links) {
+    console.log(`Viewer:    ${links.viewerUrl}`);
+    console.log(`Output:    ${links.outputUrl}`);
+    console.log(`Operator:  ${links.operatorUrl}`);
+    console.log(`Dock:      ${links.dockUrl}`);
   }
   console.log(`Workspace: ${workspace.root}`);
   if (embeddedSkillAsset)
@@ -168,9 +159,11 @@ async function main(): Promise<void> {
   if (options.openBrowser) openDefaultBrowser(`${baseUrl}/`);
 
   let closing = false;
+  let closeQr: (() => void) | undefined;
   const shutdown = () => {
     if (closing) return;
     closing = true;
+    closeQr?.();
     sharedPlayout?.disconnectClients();
     const listeners = sharedPlayout ? [httpServer, sharedPlayout.httpServer] : [httpServer];
     void closeMcp()
@@ -180,6 +173,7 @@ async function main(): Promise<void> {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+  if (links) closeQr = showTerminalQr(links, shutdown);
 }
 
 void main().catch((error: unknown) => {
