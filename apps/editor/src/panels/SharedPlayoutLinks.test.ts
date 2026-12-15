@@ -52,24 +52,26 @@ it.each(['127.0.0.1', '127.0.0.2', '[::1]', 'localhost'])(
     expect(html).toContain('--playout-host');
     expect(html).toContain(`href="http://${host}:4320/output/"`);
     expect(html).not.toContain('<img');
+    expect(html).not.toContain('type="radio"');
   },
 );
 
 it.each(['192.168.1.42', '[fd00::42]'])(
-  'renders only the two fixed Output and Dock addresses for %s without creating a pairing code',
+  'offers all four destinations but only renders the selected Dock code for %s',
   (host) => {
     playout.host = host;
     const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
-    expect(html.match(/<img /g)).toHaveLength(2);
-    for (const label of ['Output', 'Dock']) {
-      const url = `http://${host}:4320/${label.toLowerCase()}/`;
-      const qr = qrcode(0, 'M');
-      qr.addData(url, 'Byte');
-      qr.make();
-      const tag = html.match(new RegExp(`<img [^>]*alt="${label} QR code"[^>]*>`))?.[0];
-      expect(tag).toContain(`src="${qr.createDataURL(4)}"`);
-      expect(html).toContain(`href="${url}"`);
+    expect(html.match(/<img /g)).toHaveLength(1);
+    expect(html.match(/type="radio"/g)).toHaveLength(4);
+    for (const label of ['Viewer', 'Output', 'Operator', 'Dock']) {
+      expect(html).toContain(`aria-label="Show ${label} QR code"`);
+      expect(html).toContain(`aria-label="Copy ${label.toLowerCase()} link"`);
     }
+    const qr = qrcode(0, 'M');
+    qr.addData(`http://${host}:4320/dock/`, 'Byte');
+    qr.make();
+    expect(html).toContain('alt="Dock QR code"');
+    expect(html).toContain(`src="${qr.createDataURL(4)}"`);
     expect(html).not.toContain('--playout-host');
     expect(issue).not.toHaveBeenCalled();
   },
@@ -79,6 +81,7 @@ it('does not turn a legacy operator key into a scannable Dock link', () => {
   playout.host = '192.168.1.42';
   playout.dockPath = '/control/legacy-key/?dock=1';
   const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
-  expect(html).not.toContain('Dock QR code');
-  expect(html).toContain('Output QR code');
+  expect(html).toMatch(/<input [^>]*aria-label="Show Dock QR code"[^>]*disabled/);
+  expect(html).not.toContain('alt="Dock QR code"');
+  expect(html).toContain('alt="Viewer QR code"');
 });

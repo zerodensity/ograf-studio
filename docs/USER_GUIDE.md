@@ -595,8 +595,9 @@ use your browser's Downloads list to locate the file. Keep Studio's tab in front
 ### Show the Live session in OBS
 
 To open the session on a phone or tablet on the same network, go to **Preview & Export → Export**.
-Scan **Output** for the transparent graphic or **Dock** for the controls. If the Dock asks to pair,
-choose **Create pairing code** in Studio and enter the code on the device.
+Select the circle beside a link to show its QR code. Only one code is visible at a time.
+**Dock** is selected first and opens the controls. Choose **Output** for the transparent graphic.
+If the Dock asks to pair, choose **Create pairing code** in Studio and enter the code on the device.
 
 In the standalone server terminal, use the **arrow keys** to cycle through QR codes or press
 **1** for Viewer, **2** for Output, **3** for Operator or **4** for Dock. This changes only the
