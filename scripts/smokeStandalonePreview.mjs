@@ -403,19 +403,29 @@ async function checkPreview(chrome, origin) {
   });
   console.log('Playback mode, Shared Live controls, and independent external transport verified.');
   const playoutLinks = 'section[aria-label="Shared LAN playout"]';
-  await waitFor('the Studio pairing button', () =>
+  const checkOutput = async () => {
+    const clean = await evaluate((selector) => {
+      const section = document.querySelector(selector);
+      return (
+        section?.querySelector('[aria-label="Select Output"]')?.checked &&
+        !section.querySelector('[aria-label="Browser pairing code"]') &&
+        !/pairing|copy code|enter the code/i.test(section.textContent)
+      );
+    }, playoutLinks);
+    assert(clean, 'Output should be selected without any pairing controls');
+  };
+  await waitFor('the Controller selector', () =>
     evaluate((selector) => {
       const section = document.querySelector(selector);
-      const button = Array.from(section?.querySelectorAll('button') ?? []).find(
-        (item) => item.textContent.trim() === 'Create pairing code',
-      );
-      if (!button || button.disabled) return false;
+      if (!section?.querySelector('[aria-label="Select Controller"]')) return false;
       const details = section.closest('details');
       if (details && !details.open) details.querySelector('summary')?.click();
-      button.click();
       return true;
     }, playoutLinks),
   );
+  await checkOutput();
+  await click(`${playoutLinks} [aria-label="Select Controller"]`);
+  await click(`${playoutLinks} button`, 'Create pairing code');
   const { code, operatorUrl, outputUrl } = await waitFor(
     'the pairing code and default links in Studio',
     () =>
@@ -457,9 +467,21 @@ async function checkPreview(chrome, origin) {
     );
   };
   await selectMode('Interactive preview', '/preview/');
+  await checkOutput();
   const dockUrl = await selectMode('Compact dock layout', '/dock/');
+  const sameCode = () =>
+    evaluate(
+      (selector, expected) =>
+        document.querySelector(`${selector} [aria-label="Browser pairing code"]`)?.textContent ===
+        expected,
+      playoutLinks,
+      code,
+    );
+  assert(await sameCode(), 'The compact dock should retain the active Controller code');
   assert.equal(await selectMode('Interactive preview', '/output/'), outputUrl);
+  await checkOutput();
   assert.equal(await selectMode('Compact dock layout', '/control/'), operatorUrl);
+  assert(await sameCode(), 'Returning to Controller should restore its unexpired code');
   await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl });
 }
 
