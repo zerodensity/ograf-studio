@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import JSZip from 'jszip';
 import {
@@ -13,6 +14,7 @@ import {
   rendererPluginDigest,
   animationPresetPluginDigest,
   type RendererPluginManifest,
+  type StudioPluginSnapshot,
   createShaderPaint,
   shaderPackPluginDigest,
 } from '@ograf-editor/scene-model';
@@ -183,6 +185,49 @@ async function animationBundle(
   if (options.extra) zip.file(options.extra, 'throw new Error("must not execute")');
   return zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' });
 }
+it('verifies bundled ZIPs without SubtleCrypto and retries only the rejected plugin', async () => {
+  const chart = await bundle();
+  const motion = await animationBundle();
+  const chartSnapshot = await parseStudioPluginBundle(chart);
+  const motionSnapshot = await parseStudioPluginBundle(motion);
+  const entry = (snapshot: StudioPluginSnapshot, bytes: ArrayBuffer) => ({
+    ...snapshot.manifest,
+    filename: `${snapshot.manifest.id}.ogsplugin.zip`,
+    snapshotSha256: snapshot.sha256,
+    bundleSha256: createHash('sha256').update(new Uint8Array(bytes)).digest('hex'),
+  });
+  const chartEntry = entry(chartSnapshot, chart);
+  // Change only the ZIP timestamp. The extracted plugin still has the expected identity.
+  const changed = new Uint8Array(chart.slice(0));
+  changed[10] = changed[10]! ^ 1;
+  expect(await parseStudioPluginBundle(changed.buffer)).toEqual(chartSnapshot);
+  let chartBytes = changed.buffer;
+  const fetch = vi.fn(
+    async (url: string) => new Response(url.endsWith(chartEntry.filename) ? chartBytes : motion),
+  );
+  vi.doMock('../generated/bundledPlugins', () => ({
+    BUNDLED_STUDIO_PLUGINS: [chartEntry, entry(motionSnapshot, motion)],
+  }));
+  vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+  vi.stubGlobal('fetch', fetch);
+  try {
+    const { loadBundledStudioPlugins } = await import('./bundledStudioPlugins');
+    expect(await loadBundledStudioPlugins()).toEqual({
+      snapshots: [motionSnapshot],
+      errors: [`Included plugin ${manifest.name} does not match this Studio build.`],
+    });
+    chartBytes = chart;
+    expect(await loadBundledStudioPlugins()).toEqual({
+      snapshots: [chartSnapshot, motionSnapshot],
+      errors: [],
+    });
+    expect(fetch).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.unstubAllGlobals();
+    vi.doUnmock('../generated/bundledPlugins');
+  }
+});
+
 describe('multi-kind Studio plugin dispatcher', () => {
   it('loads a shader JSON pack without creating a GPU context and roundtrips its exact hash', async () => {
     const shaders = [

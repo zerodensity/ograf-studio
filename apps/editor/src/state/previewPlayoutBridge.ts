@@ -3,6 +3,7 @@ import {
   MAX_PLAYOUT_REQUEST_BYTES,
 } from '@ograf-editor/agent-tools/playout';
 import type { CoordinatedPlayoutSnapshot } from '@ograf-editor/ograf-types';
+import { randomUuid } from '@ograf-editor/scene-model';
 import { readBehaviorPreviewPlayout, updateBehaviorPreviewSlot } from './behaviorPreviewStore';
 
 interface Receipt {
@@ -13,7 +14,7 @@ interface Receipt {
   error: string | null;
 }
 
-const epoch = crypto.randomUUID();
+const epoch = randomUuid();
 let revision = 0;
 let lastStamp = '';
 const commands = new Map<string, { fingerprint: string; receipt: Receipt }>();

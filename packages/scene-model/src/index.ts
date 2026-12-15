@@ -93,7 +93,7 @@ export * from './transitionLogicPlayPlan';
 export * from './presenter';
 export * from './playoutCompatibility';
 export * from './rulePlayout';
-export { createId, withStableGeneratedIds } from './id';
+export { createId, randomUuid, withStableGeneratedIds } from './id';
 export { testRundownErrors } from './testRundowns';
 export { reviewProjectFingerprint } from './reviewFingerprint';
 export * from './patternLighting';

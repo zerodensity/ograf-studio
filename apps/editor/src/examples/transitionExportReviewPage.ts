@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 import { getExportProfile, EXPORTED_RESOURCE_URLS_KEY } from '@ograf-editor/codegen';
 import type { Graphic, ReturnPayload, ScheduledAction } from '@ograf-editor/ograf-types';
+import { randomUuid } from '@ograf-editor/scene-model';
 import { createTransitionLogicNewsExample } from './transitionLogicNews';
 import {
   createCertifiedCoordinatedPackage,
@@ -116,10 +117,10 @@ async function mount(renderType: 'realtime' | 'non-realtime') {
       deployedMain.ok && (await deployedMain.text()) === main,
       'HTTP module matches the certified ZIP bytes',
     );
-    importUrl += `?review=${crypto.randomUUID()}`;
+    importUrl += `?review=${randomUuid()}`;
   }
   const module = await import(/* @vite-ignore */ importUrl);
-  const tag = `ograf-news-review-${crypto.randomUUID()}`;
+  const tag = `ograf-news-review-${randomUuid()}`;
   customElements.define(tag, module.default);
   const instance = document.createElement(tag) as HTMLElement & Graphic;
   graphic = instance;

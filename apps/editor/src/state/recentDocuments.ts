@@ -1,3 +1,4 @@
+import { randomUuid } from '@ograf-editor/scene-model';
 import type { StudioDocument } from './studioDocument';
 import {
   assertSupportedStudioDocumentName,
@@ -137,7 +138,7 @@ export function createRecentDocumentsHistory(
         }
       } else existing = previous.find((item) => item.url === source.url);
       await storage.commit({
-        id: existing?.id ?? options.id?.() ?? crypto.randomUUID(),
+        id: existing?.id ?? options.id?.() ?? randomUuid(),
         name: 'handle' in source ? source.handle.name : source.name,
         openedAt: Math.max(options.now?.() ?? Date.now(), (previous[0]?.openedAt ?? 0) + 1),
         ...source,

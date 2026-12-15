@@ -3,6 +3,7 @@ import type { CoordinatedGraphicElement } from '@ograf-editor/ograf-runtime';
 import type { CompiledTransitionLogicDescriptor, RenderType } from '@ograf-editor/ograf-types';
 import {
   compositionWithShaderParameterFields,
+  randomUuid,
   type FieldValue,
   type FieldDefinition,
   type TransitionLogicDefinition,
@@ -107,7 +108,7 @@ export async function createCoordinatedPreviewRuntime(
       default: CustomElementConstructor;
     };
     if (disposed) throw new Error('Playout loading was cancelled.');
-    const tagName = `ograf-coordinated-preview-${crypto.randomUUID()}`;
+    const tagName = `ograf-coordinated-preview-${randomUuid()}`;
     globalThis.customElements.define(tagName, module.default);
     graphic = globalThis.document.createElement(tagName) as CoordinatedGraphicElement;
     parking.append(graphic);

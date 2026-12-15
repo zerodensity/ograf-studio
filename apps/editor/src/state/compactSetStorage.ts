@@ -1,4 +1,5 @@
 import type { ComponentDefinition, Project } from '@ograf-editor/scene-model';
+import { sha256Hex } from './sha256Hex';
 
 /** Archive-only references. The editor always receives fully hydrated ordinary projects. */
 export interface SetResourceReference {
@@ -33,13 +34,6 @@ const resourceByteLengths = new WeakMap<ReadonlyMap<string, string>, Map<string,
 const componentByteLengths = new WeakMap<ComponentDefinition, number>();
 export const setResourcePath = (hash: string): string => `resources/${hash}.uri`;
 
-export async function setStorageSha256(bytes: Uint8Array): Promise<string> {
-  const owned = new Uint8Array(bytes.byteLength);
-  owned.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', owned.buffer);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
 /** Exact URI bytes retain MIME parameters, percent encoding and base64 spelling. */
 export class SetResourcePool {
   readonly entries = new Map<string, { record: SetResourceRecord; bytes: Uint8Array }>();
@@ -55,7 +49,7 @@ export class SetResourcePool {
         const bytes = new TextEncoder().encode(uri);
         if (bytes.byteLength > 128 * 1024 * 1024)
           throw new Error('A shared embedded resource exceeds the 128 MiB limit.');
-        const hash = await setStorageSha256(bytes);
+        const hash = await sha256Hex(bytes);
         if (!this.entries.has(hash)) {
           if (this.entries.size >= 8192)
             throw new Error('A template set can contain at most 8192 embedded resources.');
