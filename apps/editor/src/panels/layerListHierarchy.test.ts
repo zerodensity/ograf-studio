@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   createProject,
+  createLayerGroup,
+  updateLayerGroup,
   createLayerOfKind,
   layerGroupRows,
   moveLayerItems,
@@ -10,6 +12,7 @@ import {
   hierarchyDropIntent,
   layerDropIntent,
   layerIndentDepth,
+  layerBranchGuides,
   layerScrollVelocity,
   type LayerRelationship,
 } from './layerListHierarchy';
@@ -27,6 +30,41 @@ describe('Layers hierarchy presentation', () => {
     expect(layerIndentDepth(byId, 'root')).toBe(0);
     expect(layerIndentDepth(byId, 'child')).toBe(1);
     expect(layerIndentDepth(byId, 'grandchild')).toBe(2);
+  });
+
+  it('ends each folder guide on the last direct child, including expanded folders', () => {
+    const c = createProject().compositions[0]!;
+    const top = createLayerOfKind('text');
+    const a = createLayerOfKind('rectangle');
+    const b = createLayerOfKind('ellipse');
+    const outside = createLayerOfKind('text');
+    c.layers = [outside, b, a, top];
+    const inner = createLayerGroup(c, [a.id, b.id], 'Inside');
+    const outer = createLayerGroup(c, [top.id, a.id, b.id], 'Outside');
+    updateLayerGroup(c, inner, { color: '#d38c52' });
+    updateLayerGroup(c, outer, { color: '#56a3e1' });
+    // Outside, top, Inside, a, b, outside the hierarchy.
+    const paths = layerBranchGuides(layerGroupRows(c));
+    expect(paths.map((path) => path.length)).toEqual([0, 1, 1, 2, 2, 0]);
+    expect(paths[3]).toEqual([
+      { color: '#56a3e1', lastChild: 2 },
+      { color: '#d38c52', lastChild: 4 },
+    ]);
+    updateLayerGroup(c, inner, { collapsed: true });
+    expect(
+      layerBranchGuides(layerGroupRows(c)).map((path) => path.map((branch) => branch.lastChild)),
+    ).toEqual([[], [2], [2], []]);
+  });
+
+  it('uses the folder depth alone for linked layers in the same or different groups', () => {
+    const layers = new Map(
+      hierarchy.map((layer) => [
+        layer.id,
+        { ...layer, groupId: layer.id === 'root' ? 'other' : 'team' },
+      ]),
+    );
+    expect(layerIndentDepth(layers, 'child')).toBe(0);
+    expect(layerIndentDepth(layers, 'grandchild')).toBe(0);
   });
 
   it('classifies row edges as reorder zones and its centre as parenting', () => {

@@ -1,6 +1,28 @@
+import type { LayerGroupRow } from '@ograf-editor/scene-model';
+
+interface LayerBranch {
+  color: string;
+  lastChild: number;
+}
+
+/** The visible stack is in preorder. End each guide at its last direct child,
+ * even if that child is an expanded folder with more descendants below it. */
+export function layerBranchGuides(rows: readonly LayerGroupRow[]) {
+  const path: LayerBranch[] = [];
+  return rows.map((row, index) => {
+    path.length = row.depth;
+    const parent = path.at(-1);
+    if (parent) parent.lastChild = index;
+    const guides = path.slice();
+    if (row.kind === 'group') path.push({ color: row.group.color, lastChild: index });
+    return guides;
+  });
+}
+
 export interface LayerRelationship {
   id: string;
   parentId: string | null;
+  groupId?: string | null;
 }
 
 export type LayerDropIntent = 'before' | 'parent' | 'after';
@@ -11,10 +33,14 @@ export function layerIndentDepth(
 ): number {
   const visited = new Set<string>([layerId]);
   let depth = 0;
-  let parentId = byId.get(layerId)?.parentId ?? null;
+  const layer = byId.get(layerId);
+  // Folder membership sets the tree column. A transform link gets a separate
+  // marker on grouped layers, even if its target shares the same folder.
+  if (layer?.groupId) return 0;
+  let parentId = layer?.parentId ?? null;
   while (parentId && !visited.has(parentId)) {
     const parent = byId.get(parentId);
-    if (!parent) break;
+    if (!parent || parent.groupId) break;
     visited.add(parentId);
     depth += 1;
     parentId = parent.parentId;

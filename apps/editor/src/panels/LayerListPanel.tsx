@@ -24,7 +24,7 @@ import { useSelectionStore } from '../state/selectionStore';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { Panel } from './Panel';
 import { CollapsibleSection } from '../components/CollapsibleSection';
-import { layerIndentDepth } from './layerListHierarchy';
+import { layerBranchGuides, layerIndentDepth } from './layerListHierarchy';
 import { useLayerListDrag } from './useLayerListDrag';
 import {
   AGENT_LAYER_REFERENCE_MIME,
@@ -88,6 +88,7 @@ export function LayerListPanel() {
   const deselectLayer = useSelectionStore((s) => s.deselectLayer);
   const { window: owner } = useEditorWindow();
   const rows = useMemo(() => layerGroupRows(composition), [composition]);
+  const branches = useMemo(() => layerBranchGuides(rows), [rows]);
   const layers = useMemo(
     () => new Map(composition.layers.map((layer) => [layer.id, layer])),
     [composition.layers],
@@ -265,7 +266,23 @@ export function LayerListPanel() {
     return commands;
   }
 
-  function groupControls(row: Extract<LayerRow, { kind: 'group' }>) {
+  function branchGuides(index: number) {
+    const guides = branches[index]!;
+    if (!guides.length) return null;
+    return (
+      <span className="layer-list-guides" aria-hidden="true">
+        {guides.map(({ color, lastChild }, depth) => (
+          <span
+            key={depth}
+            className={lastChild === index ? 'end' : undefined}
+            style={{ color: lastChild < index ? 'transparent' : color }}
+          />
+        ))}
+      </span>
+    );
+  }
+
+  function groupControls(row: Extract<LayerRow, { kind: 'group' }>, index: number) {
     const { group, layerIds: ids } = row;
     const visible = ids.some((id) => layers.get(id)?.isVisible);
     const locked = ids.every((id) => layers.get(id)?.isLocked);
@@ -275,15 +292,6 @@ export function LayerListPanel() {
       );
     return (
       <>
-        <button
-          type="button"
-          className="layer-list-icon-btn"
-          aria-expanded={!group.collapsed}
-          aria-label={(group.collapsed ? 'Expand ' : 'Collapse ') + group.name}
-          onClick={toggle}
-        >
-          {group.collapsed ? '▸' : '▾'}
-        </button>
         <button
           type="button"
           className={`layer-list-icon-btn layer-list-visibility-btn${visible ? ' is-visible' : ''}`}
@@ -296,6 +304,36 @@ export function LayerListPanel() {
           }
         >
           <LayerVisibilityIcon visible={visible} />
+        </button>
+        {branchGuides(index)}
+        <button
+          type="button"
+          className="layer-list-icon-btn layer-list-disclosure"
+          aria-expanded={!group.collapsed}
+          aria-label={(group.collapsed ? 'Expand ' : 'Collapse ') + group.name}
+          onClick={toggle}
+        >
+          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+            <path
+              d={group.collapsed ? 'M4 2.5 7.5 6 4 9.5' : 'M2.5 4 6 7.5 9.5 4'}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <svg
+            viewBox="0 0 16 16"
+            width="15"
+            height="15"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            aria-hidden="true"
+          >
+            <path d="M1.5 4V2.8H6l1.8 2h6.7v8.4h-13z" strokeLinejoin="round" />
+          </svg>
         </button>
         {editingId === group.id ? (
           <input
@@ -341,17 +379,6 @@ export function LayerListPanel() {
               event.stopPropagation();
             }}
           >
-            <svg
-              viewBox="0 0 16 16"
-              width="15"
-              height="15"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.3"
-              aria-hidden="true"
-            >
-              <path d="M1.5 4V2.8H6l1.8 2h6.7v8.4h-13z" strokeLinejoin="round" />
-            </svg>
             <span>{group.name}</span>
           </button>
         )}
@@ -360,7 +387,7 @@ export function LayerListPanel() {
         </span>
         <button
           type="button"
-          className={`layer-list-icon-btn${locked ? ' active' : ''}`}
+          className={`layer-list-icon-btn layer-list-secondary${locked ? ' active' : ''}`}
           title={locked ? 'Unlock group' : 'Lock group'}
           aria-label={(locked ? 'Unlock ' : 'Lock ') + group.name}
           onClick={() =>
@@ -416,7 +443,7 @@ export function LayerListPanel() {
               Drop on a group to nest, a layer to parent or an edge to reorder.
             </p>
             <ul className="layer-list" {...listProps}>
-              {rows.map((row) => {
+              {rows.map((row, index) => {
                 const id = rowId(row);
                 const ids = memberIds(row);
                 const picked = ids.length > 0 && ids.every((member) => selected.has(member));
@@ -434,19 +461,14 @@ export function LayerListPanel() {
                       key={'group:' + id}
                       data-group-id={id}
                       className={'layer-list-group-header ' + className}
-                      style={
-                        {
-                          '--group-color': group.color,
-                          '--group-depth': row.depth,
-                        } as CSSProperties
-                      }
+                      style={{ '--group-color': group.color } as CSSProperties}
                       draggable={
                         editingId !== id && !ids.every((member) => layers.get(member)?.isLocked)
                       }
                       onDragStart={(event) => beginDrag(row, event)}
                       onContextMenu={(event) => openMenu(row, event)}
                     >
-                      {groupControls(row)}
+                      {groupControls(row, index)}
                     </li>
                   );
                 }
@@ -462,12 +484,6 @@ export function LayerListPanel() {
                     onContextMenu={(event) => openMenu(row, event)}
                     onDragStart={(event) => beginDrag(row, event)}
                   >
-                    <span
-                      className="layer-list-drag-handle"
-                      title="Drag to parent/reorder, or drop in AI Assistant to reference this layer"
-                    >
-                      {'⠿'}
-                    </span>
                     <button
                       type="button"
                       className={`layer-list-icon-btn layer-list-visibility-btn${layer.isVisible ? ' is-visible' : ''}`}
@@ -480,13 +496,35 @@ export function LayerListPanel() {
                     >
                       <LayerVisibilityIcon visible={layer.isVisible} />
                     </button>
+                    {branchGuides(index)}
+                    <span
+                      className="layer-list-drag-handle"
+                      style={
+                        { '--parent-depth': layerIndentDepth(layers, layer.id) } as CSSProperties
+                      }
+                      title={
+                        parent
+                          ? 'Transform parent: ' + parent.name
+                          : 'Drag to parent/reorder, or drop in AI Assistant to reference this layer'
+                      }
+                    >
+                      {parent && (
+                        <svg
+                          width="12"
+                          height="12"
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.4"
+                          aria-hidden="true"
+                        >
+                          <path d="M6 6 9 3a3 3 0 0 1 4 4l-3 3M10 10l-3 3a3 3 0 0 1-4-4l3-3M5.5 10.5l5-5" />
+                        </svg>
+                      )}
+                      {'⠿'}
+                    </span>
                     <span
                       className="layer-list-name"
-                      style={
-                        {
-                          '--layer-depth': row.depth + layerIndentDepth(layers, layer.id),
-                        } as CSSProperties
-                      }
                       title={parent ? `${layer.name} · child of ${parent.name}` : layer.name}
                     >
                       {layer.name}
@@ -506,7 +544,7 @@ export function LayerListPanel() {
                     )}
                     <button
                       type="button"
-                      className={`layer-list-icon-btn${layer.isLocked ? ' active' : ''}`}
+                      className={`layer-list-icon-btn layer-list-secondary${layer.isLocked ? ' active' : ''}`}
                       title={layer.isLocked ? 'Unlock layer' : 'Lock layer'}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -517,7 +555,7 @@ export function LayerListPanel() {
                     </button>
                     <button
                       type="button"
-                      className={`layer-list-icon-btn${layer.isGuide ? ' active' : ''}`}
+                      className={`layer-list-icon-btn layer-list-secondary${layer.isGuide ? ' active' : ''}`}
                       title="Toggle guide layer (excluded from export)"
                       onClick={(e) => {
                         e.stopPropagation();
@@ -528,7 +566,7 @@ export function LayerListPanel() {
                     </button>
                     <button
                       type="button"
-                      className="layer-list-icon-btn"
+                      className="layer-list-icon-btn layer-list-secondary"
                       title="Delete layer"
                       onClick={(e) => {
                         e.stopPropagation();
