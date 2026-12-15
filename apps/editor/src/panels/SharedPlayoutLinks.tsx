@@ -1,10 +1,91 @@
-import { useEffect, useRef, useState } from 'react';
+import qrcode from 'qrcode-generator';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useEditorWindow } from '../layout/EditorWindow';
 import { useSharedPlayoutEditor } from '../state/sharedPlayoutEditor';
+import type { SharedPlayoutLinks as PlayoutLinks } from '../state/sharedPlayoutPublish';
 import {
   createSharedPlayoutPairingCode,
   type SharedPlayoutPairingCode,
 } from '../state/sharedPlayoutPairing';
+
+function PlayoutQr({ label, url }: { label: string; url: string }) {
+  const src = useMemo(() => {
+    const qr = qrcode(0, 'M');
+    qr.addData(url, 'Byte');
+    qr.make();
+    return qr.createDataURL(4);
+  }, [url]);
+
+  return (
+    <figure className="preview-playout-qr">
+      <img key={url} src={src} alt={`${label} QR code`} />
+      <figcaption>Scan for {label}</figcaption>
+    </figure>
+  );
+}
+
+function PlayoutDestinations({
+  links,
+  onCopy,
+}: {
+  links: PlayoutLinks;
+  onCopy: (label: string, url: string) => void;
+}) {
+  const group = useId();
+  const [selected, setSelected] = useState('Dock');
+  const { origin, hostname } = new URL(links.outputUrl);
+  const local = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.');
+  const destinations = [
+    { label: 'Viewer', url: links.viewerUrl, path: '/preview/' },
+    { label: 'Output', url: links.outputUrl, path: '/output/' },
+    { label: 'Operator', url: links.operatorUrl, path: '/control/' },
+    { label: 'Dock', url: links.dockUrl, path: '/dock/' },
+  ];
+  // Never encode a legacy bookmark containing an operator key.
+  const scannable = destinations.filter(({ url, path }) => !local && url === origin + path);
+  const active = scannable.find(({ label }) => label === selected) ?? scannable[0];
+  return (
+    <div className="preview-playout-links">
+      <div className="preview-playout-destinations" role="group" aria-label="Playout links">
+        {destinations.map((destination) => {
+          const { label, url } = destination;
+          return (
+            <div className="preview-controls-row" key={label}>
+              {active && (
+                <input
+                  type="radio"
+                  name={group}
+                  aria-label={`Show ${label} QR code`}
+                  title={`Show ${label} QR code`}
+                  disabled={!scannable.includes(destination)}
+                  checked={active === destination}
+                  onChange={() => setSelected(label)}
+                />
+              )}
+              <a href={url} target="_blank" rel="noreferrer">
+                {label} link
+              </a>
+              <button
+                type="button"
+                aria-label={`Copy ${label.toLowerCase()} link`}
+                onClick={() => onCopy(label, url)}
+              >
+                Copy
+              </button>
+            </div>
+          );
+        })}
+      </div>
+      {active && <PlayoutQr label={active.label} url={active.url} />}
+      {local && (
+        <p className="preview-export-status">
+          These links work only on this computer. To show QR codes for other devices, start Studio
+          with <code>--playout-host &lt;LAN IPv4&gt;</code>.
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function SharedPlayoutLinks() {
   const { window } = useEditorWindow();
@@ -92,23 +173,7 @@ export function SharedPlayoutLinks() {
                 ? `The viewer link shows the shared Live session for “${publicationName}”.`
                 : 'Open a template to start the shared Live session.'}
           </p>
-          {(
-            [
-              ['Viewer', links.viewerUrl],
-              ['Output', links.outputUrl],
-              ['Operator', links.operatorUrl],
-              ['Dock', links.dockUrl],
-            ] as const
-          ).map(([label, url]) => (
-            <div className="preview-controls-row" key={label}>
-              <a href={url} target="_blank" rel="noreferrer">
-                {label} link
-              </a>
-              <button type="button" onClick={() => void copyLink(label, url)}>
-                Copy {label.toLowerCase()} link
-              </button>
-            </div>
-          ))}
+          <PlayoutDestinations links={links} onCopy={copyLink} />
           <p className="preview-export-status">
             Add the output link as a browser source in OBS or a vision mixer. It shows the graphic
             alone on a transparent page and follows this Live session.

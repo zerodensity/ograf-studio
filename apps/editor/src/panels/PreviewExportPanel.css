@@ -804,6 +804,57 @@
   font-size: 11px;
 }
 
+.preview-playout-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 352px;
+}
+
+.preview-playout-destinations {
+  flex: 1 1 130px;
+  display: grid;
+  gap: 3px;
+}
+
+.preview-playout-destinations .preview-controls-row {
+  gap: 3px;
+  padding: 2px;
+  border-radius: var(--radius-control);
+}
+
+.preview-playout-destinations .preview-controls-row:has(:checked) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.preview-playout-destinations input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.preview-playout-destinations button {
+  margin-left: auto;
+  padding: 3px;
+}
+
+.preview-playout-qr {
+  flex: 1 1 111px;
+  min-width: 0;
+  max-width: 148px;
+  margin: 0 auto;
+  text-align: center;
+  font-size: 11px;
+}
+
+.preview-playout-qr img {
+  display: block;
+  width: 100%;
+  margin-bottom: 3px;
+  image-rendering: pixelated;
+}
+
 .preview-qa-results {
   display: grid;
   gap: 4px;
