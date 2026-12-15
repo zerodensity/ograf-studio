@@ -32,7 +32,8 @@ import {
   getElementShaderPaints,
   isShaderPaint,
   createShaderPaint,
-  normalizeMediaPaint,
+  authoredLiveInput,
+  authoredMediaPaint,
   normalizeLayerAutoLayout,
   normalizeTextAnimation,
   textAnimationErrors,
@@ -197,8 +198,11 @@ import {
   type MaterializedLowerThird,
   type LayerPropertyKeyframe,
   type LayerTransform,
+  type MediaCueSource,
+  type MediaPaint,
   type Paint,
   type Project,
+  type TickerItem,
   type ChartElement,
 } from '@ograf-editor/scene-model';
 import type { AuthoringChangeSummary, AuthoringOperation } from './types';
@@ -285,7 +289,11 @@ function applyComponentChildOperations(
       },
     ],
   };
-  const updated = applyAuthoringOperations(temporary, operations).project.compositions[0]!;
+  const result = applyAuthoringOperations(temporary, operations).project;
+  // A live source on a linked component also changes the owning project's playback profile.
+  project.supportsRealTime = result.supportsRealTime;
+  project.supportsNonRealTime = result.supportsNonRealTime;
+  const updated = result.compositions[0]!;
   definition.layers = updated.layers;
   definition.dataFields = updated.dataFields;
 }
@@ -727,9 +735,42 @@ function bakeResponsiveResize(
   for (const layer of composition.layers) resizeConstrainedLayer(layer, oldSize, newSize);
 }
 
-function applyElementPatch(layer: Layer, patch: Record<string, unknown>): void {
+function authorPaint(project: Project, paint: MediaPaint, previous?: unknown) {
+  const normalized = authoredMediaPaint(paint, previous);
+  if (normalized.source.kind === 'live') {
+    project.supportsRealTime = true;
+    project.supportsNonRealTime = false;
+  }
+  return normalized;
+}
+
+function applyElementPatch(project: Project, layer: Layer, patch: Record<string, unknown>): void {
   const { parametricShape, ...properties } = patch;
   const element = layer.element;
+  if (isMediaPaint(properties.fill))
+    properties.fill = authorPaint(
+      project,
+      properties.fill,
+      'fill' in element ? element.fill : undefined,
+    );
+  if (element.type === 'ticker') {
+    if (isMediaPaint(properties.background))
+      properties.background = authorPaint(project, properties.background, element.background);
+    if (Array.isArray(properties.items)) {
+      const previous = new Map(element.items.map((item) => [item.id, item.element]));
+      properties.items = (properties.items as TickerItem[]).map((item) => {
+        if (!item?.element || !('fill' in item.element) || !isMediaPaint(item.element.fill))
+          return item;
+        const old = previous.get(item.id);
+        const fill = authorPaint(
+          project,
+          item.element.fill,
+          old && 'fill' in old ? old.fill : undefined,
+        );
+        return { ...item, element: { ...item.element, fill } };
+      });
+    }
+  }
   if (element.type !== 'path') {
     if (parametricShape !== undefined)
       throw new Error('Parametric geometry belongs to a path layer.');
@@ -752,6 +793,7 @@ function applyElementPatch(layer: Layer, patch: Record<string, unknown>): void {
 }
 
 function addLayer(
+  project: Project,
   composition: Composition,
   operation: Extract<AuthoringOperation, { type: 'add_layer' }>,
 ): string {
@@ -789,7 +831,6 @@ function addLayer(
       elementPatch.borderRadius = normalizeCornerRadii(elementPatch.borderRadius as never);
     }
     if (isShaderPaint(elementPatch.fill)) elementPatch.fill = createShaderPaint(elementPatch.fill);
-    if (isMediaPaint(elementPatch.fill)) elementPatch.fill = normalizeMediaPaint(elementPatch.fill);
     if ('strokePaint' in elementPatch && layer.element.type !== 'text')
       throw new Error('Shader outlines are supported only on text layers.');
     if (isShaderPaint(elementPatch.strokePaint))
@@ -821,7 +862,7 @@ function addLayer(
     }
     if (layer.element.type === 'chart' && elementPatch.data !== undefined)
       elementPatch.data = parseChartData(elementPatch.data);
-    applyElementPatch(layer, elementPatch);
+    applyElementPatch(project, layer, elementPatch);
     if (layer.element.type === 'text') {
       const errors = textAnimatorPaintErrors(layer.element);
       if (errors.length) throw new Error(errors.join('\n'));
@@ -845,6 +886,19 @@ function addLayer(
   composition.layers.splice(index, 0, layer);
   syncShaderParameterFields(composition, layer);
   return layer.id;
+}
+
+function authoredCueSources(
+  sources: MediaCueSource[],
+  previous: MediaCueSource[] = [],
+): MediaCueSource[] {
+  const prior = new Map(previous.map((source) => [source.id, source]));
+  return sources.map((source) => {
+    if (source.kind !== 'live') return source;
+    const old = prior.get(source.id);
+    const live = authoredLiveInput(source, old?.kind === 'live' ? old : undefined, 'cue');
+    return { ...live, id: source.id, name: source.name };
+  });
 }
 
 function assertImageSequenceStartFrame(layer: Layer, patch: Record<string, unknown>): void {
@@ -1564,9 +1618,18 @@ export function applyAuthoringOperations(
           );
         if (operation.updateInterruption !== undefined)
           composition.updateInterruption = operation.updateInterruption;
-        if (operation.backgroundColor !== undefined) {
-          composition.backgroundColor = operation.backgroundColor;
-          delete composition.backgroundPaint;
+        if (operation.backgroundColor !== undefined || operation.backgroundPaint !== undefined) {
+          if (operation.backgroundColor !== undefined && operation.backgroundPaint !== undefined)
+            throw new Error('Set backgroundColor or backgroundPaint in one operation.');
+          if (operation.backgroundColor !== undefined)
+            composition.backgroundColor = operation.backgroundColor;
+          const paint = operation.backgroundPaint;
+          if (paint == null) delete composition.backgroundPaint;
+          else {
+            composition.backgroundPaint = isMediaPaint(paint)
+              ? authorPaint(project, paint, composition.backgroundPaint)
+              : clone(paint);
+          }
           delete composition.backgroundStyleId;
           composition.backgroundPaintOverridden = true;
         }
@@ -2391,10 +2454,7 @@ export function applyAuthoringOperations(
             const fill = paintElement?.fill;
             if (isMediaPaint(fill)) {
               if (fill.source.kind === 'live' && fill.source.fallback === reference) {
-                mutablePaintElement!.fill = {
-                  ...fill,
-                  source: { kind: 'live', tag: fill.source.tag },
-                };
+                delete fill.source.fallback;
               } else if (fill.source.kind === 'clip' && fill.source.src === reference) {
                 if (
                   layer.element.type === 'image' ||
@@ -2428,6 +2488,7 @@ export function applyAuthoringOperations(
       }
       case 'add_media_cue': {
         const cue = createMediaCue(operation.cue);
+        cue.sources = authoredCueSources(cue.sources);
         if (composition.mediaCues.some((candidate) => candidate.id === cue.id)) {
           throw new Error(`Media cue id already exists: ${cue.id}`);
         }
@@ -2440,7 +2501,9 @@ export function applyAuthoringOperations(
       case 'update_media_cue': {
         const cue = composition.mediaCues.find((candidate) => candidate.id === operation.cueId);
         if (!cue) throw new Error(`Media cue not found: ${operation.cueId}`);
-        Object.assign(cue, structuredClone(operation.patch));
+        const patch = structuredClone(operation.patch);
+        if (patch.sources) patch.sources = authoredCueSources(patch.sources, cue.sources);
+        Object.assign(cue, patch);
         if (!cue.sources.some((source) => source.id === cue.activeSourceId)) {
           cue.activeSourceId = cue.sources[0]?.id ?? null;
         }
@@ -2458,7 +2521,7 @@ export function applyAuthoringOperations(
         break;
       }
       case 'add_layer': {
-        const id = addLayer(composition, operation);
+        const id = addLayer(project, composition, operation);
         summary.affectedLayerIds.push(id);
         summary.generatedIds.push({ operationIndex, kind: 'layer', id });
         warnForDegenerateShrinkToFit(
@@ -3105,8 +3168,6 @@ export function applyAuthoringOperations(
             },
           });
         }
-        if (isMediaPaint(elementPatch.fill))
-          elementPatch.fill = normalizeMediaPaint(elementPatch.fill);
         if (
           isShaderPaint(elementPatch.fill) &&
           elementPatch.fill.parameters !== undefined &&
@@ -3197,7 +3258,7 @@ export function applyAuthoringOperations(
             : layer.element.content;
           if (String(elementPatch.content) !== authoredText) elementPatch.runs = [];
         }
-        applyElementPatch(layer, elementPatch);
+        applyElementPatch(project, layer, elementPatch);
         if (layer.element.type === 'text') {
           const errors = textAnimatorPaintErrors(layer.element);
           if (errors.length) throw new Error(errors.join('\n'));

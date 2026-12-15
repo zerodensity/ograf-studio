@@ -1,7 +1,7 @@
 import { ColorInput } from '../components/ColorInput';
 import { WithWarning } from '../components/WarningBadge';
 import { LiveInputControls } from '../components/LiveInputControls';
-import { liveMediaInputNames } from '../state/liveMediaInputs';
+import { liveMediaInputNames, replaceLiveBinding } from '../state/liveMediaInputs';
 import { DEFAULT_NODOS_TEXTURE_SLOT } from '../state/nodosTextureSlots';
 import { PropertyRow } from '../components/PropertyRow';
 import { useEffect, useRef, useState } from 'react';
@@ -164,7 +164,7 @@ export function PaintEditor({
                 setMediaDraft(null);
                 onChange(
                   createMediaPaint({
-                    source: { kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
+                    source: { kind: 'live', inputType: 'nodos', tag: DEFAULT_NODOS_TEXTURE_SLOT },
                   }),
                 );
                 return;
@@ -461,7 +461,7 @@ function MediaPaintControls({
               patch({
                 source:
                   event.target.value === 'live'
-                    ? { kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT }
+                    ? { kind: 'live', inputType: 'nodos', tag: DEFAULT_NODOS_TEXTURE_SLOT }
                     : { kind: 'clip', src: '' },
               })
             }
@@ -559,14 +559,17 @@ function MediaPaintControls({
       ) : (
         <>
           <LiveInputControls
-            inputNames={liveMediaInputNames(composition)}
-            currentName={value.source.tag}
+            key={layerId ?? composition.id}
+            mode="paint"
+            inputNames={liveMediaInputNames(composition, 'other')}
+            current={value.source}
             destination={
               composition.layers.find((layer) => layer.id === layerId)?.name ?? 'this fill'
             }
             disabled={disabled}
-            onUse={(tag) => {
-              patch({ source: { ...value.source, kind: 'live', tag } });
+            onUse={(input) => {
+              if (value.source.kind !== 'live') return false;
+              patch({ source: replaceLiveBinding(value.source, input) });
               return true;
             }}
           />
@@ -578,15 +581,13 @@ function MediaPaintControls({
             <select
               value={value.source.fallback ?? ''}
               disabled={disabled}
-              onChange={(event) =>
-                patch({
-                  source: {
-                    kind: 'live',
-                    tag: value.source.kind === 'live' ? value.source.tag : '',
-                    ...(event.target.value ? { fallback: event.target.value } : {}),
-                  },
-                })
-              }
+              onChange={(event) => {
+                if (value.source.kind !== 'live') return;
+                const source = { ...value.source };
+                if (event.target.value) source.fallback = event.target.value;
+                else delete source.fallback;
+                patch({ source });
+              }}
             >
               <option value="">Transparent</option>
               {imageAssets.map((asset) => (

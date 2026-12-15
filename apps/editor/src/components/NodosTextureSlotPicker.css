@@ -15,6 +15,7 @@
   gap: 5px;
 }
 
+.nodos-texture-slot-row input,
 .nodos-texture-slot-row select {
   flex: 1 1 110px;
   min-width: 0;

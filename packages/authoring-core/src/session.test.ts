@@ -7,6 +7,7 @@ import {
   defaultTransformForRole,
   createProject,
   createMediaCue,
+  createMediaPaint,
   getEffectStack,
   getLayerPropertyValueAtFrame,
   getLayerTransformAtFrame,
@@ -284,6 +285,144 @@ describe('AuthoringSession', () => {
       operations: [{ type: 'remove_media_cue', cueId }],
     });
     expect(removed.project.compositions[0]!.mediaCues).toEqual([]);
+  });
+
+  it('preserves older saved live bindings while preventing new custom tags from becoming pins', () => {
+    const project = createProject({ supportsNonRealTime: false });
+    const c = project.compositions[0]!;
+    const legacy = { kind: 'live', tag: 'studio.legacy' } as const;
+    const layer = createLayerOfKind('rectangle');
+    layer.keyframes = [createLayerKeyframe(0, defaultTransformForRole('rectangle', 'step'))];
+    Object.assign(layer.element, { fill: createMediaPaint({ source: legacy }) });
+    c.layers.push(layer);
+    const cue = createMediaCue({
+      activeSourceId: 'legacy',
+      sources: [{ ...legacy, id: 'legacy', name: 'Existing' }],
+    });
+    c.mediaCues.push(cue);
+    const session = new AuthoringSession(project, 'live-inputs');
+    const result = session.apply({
+      expectedRevision: 0,
+      operations: [
+        {
+          type: 'update_element',
+          layerId: layer.id,
+          patch: { fill: { type: 'media', source: legacy, fit: 'contain' } },
+        },
+        {
+          type: 'update_media_cue',
+          cueId: cue.id,
+          patch: {
+            sources: [
+              ...cue.sources,
+              { kind: 'live', id: 'custom', name: 'Custom', tag: 'Local Camera' },
+              { kind: 'live', id: 'slot', name: 'Slot', tag: 'TextureInput16' },
+            ],
+          },
+        },
+        {
+          type: 'set_composition',
+          backgroundPaint: createMediaPaint({ source: { kind: 'live', tag: 'custom' } }),
+        },
+        {
+          type: 'add_layer',
+          kind: 'rectangle',
+          element: { fill: { type: 'media', source: { kind: 'live', tag: 'new.feed' } } },
+        },
+      ],
+    });
+    const updated = result.project.compositions[0]!;
+    expect(updated.layers[0]!.element).toMatchObject({ fill: { source: legacy, fit: 'contain' } });
+    expect(updated.layers[0]!.element).not.toHaveProperty('fill.source.inputType');
+    expect(updated.mediaCues[0]!.sources[0]).toEqual(cue.sources[0]);
+    expect(updated.mediaCues[0]!.sources[1]).toMatchObject({ inputType: 'other' });
+    expect(updated.mediaCues[0]!.sources[2]).toMatchObject({ inputType: 'nodos' });
+    expect(updated.backgroundPaint).toMatchObject({ source: { inputType: 'other' } });
+    expect(updated.layers[1]!.element).toMatchObject({ fill: { source: { inputType: 'other' } } });
+  });
+
+  it.each(['nodos', 'other'] as const)(
+    'uses real-time playback for %s inputs applied through linked components',
+    (inputType) => {
+      const project = createProject();
+      const composition = project.compositions[0]!;
+      const panel = createLayerOfKind('rectangle');
+      panel.keyframes = [createLayerKeyframe(0, defaultTransformForRole('rectangle', 'step'))];
+      composition.layers.push(panel);
+      const definition = buildComponentDefinition(composition, [panel.id], 'Camera window');
+      composition.components.push(definition);
+      linkExistingComponentLayers(composition, definition, [panel.id]);
+      const session = new AuthoringSession(project, 'component-source');
+      const source = {
+        kind: 'live',
+        inputType,
+        tag: inputType === 'nodos' ? 'TextureInput9' : 'Desk camera',
+      };
+      const result = session.apply({
+        expectedRevision: 0,
+        operations: [
+          {
+            type: 'update_component_layer',
+            componentId: definition.id,
+            sourceLayerId: definition.layers[0]!.id,
+            patch: { element: { fill: { type: 'media', source } } },
+          },
+        ],
+      });
+      expect(result.validation.errors).toEqual([]);
+      expect(result.project).toMatchObject({ supportsRealTime: true, supportsNonRealTime: false });
+      expect(result.project.compositions[0]!.layers[0]!.element).toMatchObject({
+        fill: { source },
+      });
+      expect(session.undo(1).project.supportsNonRealTime).toBe(project.supportsNonRealTime);
+    },
+  );
+
+  it('keeps the input type and Studio label when removing a live fallback asset', () => {
+    const session = new AuthoringSession(createProject(), 'live-fallback');
+    const asset = session.apply({
+      expectedRevision: 0,
+      operations: [{ type: 'add_asset', name: 'poster.png', mimeType: 'image/png', data: 'AAAA' }],
+    });
+    const assetId = asset.project.compositions[0]!.assets[0]!.id;
+    const source = {
+      kind: 'live',
+      inputType: 'other',
+      tag: 'TextureInput2',
+      studioLabel: 'North camera',
+    };
+    const added = session.apply({
+      expectedRevision: 1,
+      operations: [
+        {
+          type: 'add_layer',
+          kind: 'rectangle',
+          element: { fill: { type: 'media', source: { ...source, fallback: 'asset:' + assetId } } },
+        },
+      ],
+    });
+    expect(added.validation.valid).toBe(true);
+    const layerId = added.project.compositions[0]!.layers[0]!.id;
+    const reroute = (expectedRevision: number, input: Record<string, unknown>) =>
+      session.apply({
+        expectedRevision,
+        operations: [
+          { type: 'update_element', layerId, patch: { fill: { type: 'media', source: input } } },
+        ],
+      }).project.compositions[0]!.layers[0]!.element;
+    expect(reroute(2, { kind: 'live', tag: source.tag, inputType: 'nodos' })).toMatchObject({
+      fill: { source: { inputType: 'nodos', fallback: 'asset:' + assetId } },
+    });
+    expect(reroute(3, source)).toMatchObject({
+      fill: { source: { ...source, fallback: 'asset:' + assetId } },
+    });
+    const removed = session.apply({
+      expectedRevision: 4,
+      operations: [{ type: 'remove_asset', assetId, force: true }],
+    });
+    const element = removed.project.compositions[0]!.layers[0]!.element;
+    expect(element).toMatchObject({ fill: { source } });
+    expect(element).not.toHaveProperty('fill.source.fallback');
   });
 
   it('authors packaged audio layers and protects referenced assets', () => {

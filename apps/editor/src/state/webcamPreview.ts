@@ -1,4 +1,4 @@
-import { LIVE_MEDIA_ELEMENT_TAG } from '@ograf-editor/scene-model';
+import { LIVE_MEDIA_ELEMENT_TAG, type LiveInputType } from '@ograf-editor/scene-model';
 import {
   initialWebcamControls,
   normalizeWebcamSettings,
@@ -22,6 +22,7 @@ export * from './webcamCameraSettings';
 export interface WebcamPreviewState {
   status: 'idle' | 'starting' | 'running' | 'error';
   tag: string | null;
+  inputType?: LiveInputType | undefined;
   presentation: boolean;
   deviceId: string;
   devices: Array<{ deviceId: string; label: string }>;
@@ -228,9 +229,21 @@ export function getWebcamPreviewState(): WebcamPreviewState {
   return state;
 }
 
-export function getWebcamPreviewFrame(tag: string): HTMLVideoElement | null {
+/** Untyped bindings retain the Nodos route that older documents exported. */
+export function matchesWebcamSource(
+  webcam: WebcamPreviewState,
+  tag: string,
+  inputType?: LiveInputType,
+): boolean {
+  return webcam.tag === tag && (webcam.inputType ?? 'nodos') === (inputType ?? 'nodos');
+}
+
+export function getWebcamPreviewFrame(
+  tag: string,
+  inputType?: LiveInputType,
+): HTMLVideoElement | null {
   return state.status === 'running' &&
-    state.tag === tag &&
+    matchesWebcamSource(state, tag, inputType) &&
     video &&
     video.readyState >= 2 &&
     video.videoWidth > 0 &&
@@ -246,7 +259,7 @@ export function getWebcamPresentationStream(): MediaStream | null {
 export function stopWebcamPreview(): void {
   generation++;
   releaseMedia();
-  publish({ status: 'idle', tag: null, presentation: false, error: null });
+  publish({ status: 'idle', tag: null, inputType: undefined, presentation: false, error: null });
   publishSettings({
     deviceLabel: null,
     actual: null,
@@ -394,7 +407,7 @@ function enqueueSettings(
 }
 
 export function stopLiveWebcamPreview(): void {
-  if (state.presentation) publish({ tag: null });
+  if (state.presentation) publish({ tag: null, inputType: undefined });
   else stopWebcamPreview();
 }
 
@@ -407,6 +420,7 @@ export async function startWebcamPreview(
   tag: string,
   deviceId = '',
   ownerWindow: Window & typeof globalThis = globalThis as Window & typeof globalThis,
+  inputType?: LiveInputType,
 ): Promise<void> {
   const sourceTag = tag.trim();
   if (!sourceTag) {
@@ -426,10 +440,10 @@ export async function startWebcamPreview(
     deviceId === state.deviceId &&
     captureWindow === ownerWindow
   ) {
-    publish({ tag: sourceTag, error: null });
+    publish({ tag: sourceTag, inputType, error: null });
     return;
   }
-  await startCapture(sourceTag, state.presentation, deviceId, ownerWindow);
+  await startCapture(sourceTag, state.presentation, deviceId, ownerWindow, inputType);
 }
 
 export async function startWebcamPresentation(
@@ -445,7 +459,7 @@ export async function startWebcamPresentation(
     publish({ presentation: true, error: null });
     return;
   }
-  await startCapture(state.tag, true, deviceId, ownerWindow);
+  await startCapture(state.tag, true, deviceId, ownerWindow, state.inputType);
 }
 
 async function startCapture(
@@ -453,6 +467,7 @@ async function startCapture(
   presentation: boolean,
   deviceId: string,
   ownerWindow: Window & typeof globalThis,
+  inputType?: LiveInputType,
 ): Promise<void> {
   const request = ++generation;
   const requested = {
@@ -462,7 +477,7 @@ async function startCapture(
   releaseMedia();
   captureWindow = ownerWindow;
   captureWindow.addEventListener?.('pagehide', stopWebcamPreview);
-  publish({ status: 'starting', tag, presentation, deviceId, error: null });
+  publish({ status: 'starting', tag, inputType, presentation, deviceId, error: null });
   publishSettings({
     requested,
     deviceLabel: null,
@@ -539,6 +554,7 @@ async function startCapture(
     publish({
       status: 'error',
       tag: null,
+      inputType: undefined,
       presentation: false,
       error: cause instanceof Error ? cause.message : String(cause),
     });
@@ -563,7 +579,10 @@ export function registerWebcamPreviewAdapter(
   if (existing) return existing === adapterConstructors.get(targetRegistry);
   class StudioWebcamMediaElement extends base {
     getFrame(): HTMLVideoElement | null {
-      return getWebcamPreviewFrame(this.dataset.sourceTag ?? '');
+      return getWebcamPreviewFrame(
+        this.dataset.sourceTag ?? '',
+        this.dataset.inputType === 'other' ? 'other' : 'nodos',
+      );
     }
   }
   adapterConstructors.set(targetRegistry, StudioWebcamMediaElement);

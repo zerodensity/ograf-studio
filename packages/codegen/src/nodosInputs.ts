@@ -2,6 +2,7 @@ import {
   compositionWithShaderParameterFields,
   getElementMediaPaint,
   isMediaPaint,
+  liveInputError,
   walkElementContents,
   LIVE_MEDIA_ELEMENT_TAG,
   type Composition,
@@ -185,18 +186,21 @@ export function buildNodosInputContract(
         ),
       ),
   ]);
-  const liveTags = [
+  const liveSources = [
     ...paints.flatMap((paint) =>
-      isMediaPaint(paint) && paint.source.kind === 'live' ? [paint.source.tag] : [],
+      isMediaPaint(paint) && paint.source.kind === 'live' ? [paint.source] : [],
     ),
-    ...liveCompositions.flatMap((source) =>
-      (source.mediaCues ?? []).flatMap((cue) =>
-        cue.sources.flatMap((source) => (source.kind === 'live' ? [source.tag] : [])),
+    ...liveCompositions.flatMap((composition) =>
+      (composition.mediaCues ?? []).flatMap((cue) =>
+        cue.sources.filter((source) => source.kind === 'live'),
       ),
     ),
   ];
-  for (const tag of liveTags) {
-    const error = add(tag, 'nos.sys.vulkan.Texture');
+  for (const source of liveSources) {
+    // An untyped source retains the historical binding, including saved custom tags.
+    if (source.inputType === 'other') continue;
+    const routeError = source.inputType === undefined ? undefined : liveInputError(source);
+    const error = routeError ?? add(source.tag, 'nos.sys.vulkan.Texture');
     if (error) return { error };
   }
   return {

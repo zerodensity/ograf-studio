@@ -620,6 +620,52 @@ describe('Nodos preset', () => {
     );
   });
 
+  it('ignores explicit Other names in every texture position, including reserved and numbered names', () => {
+    const main = composition();
+    const custom = (tag: string) =>
+      createMediaPaint({ source: { kind: 'live', inputType: 'other', tag } });
+    main.backgroundPaint = custom('URL');
+    const live = createLayerOfKind('rectangle');
+    live.element = createRectangleElement({ fill: custom('TextureInput1') });
+    const ticker = createLayerOfKind('ticker');
+    ticker.element = createTickerElement({
+      background: custom('Output'),
+      items: [
+        {
+          id: 'camera',
+          width: 80,
+          element: createRectangleElement({ fill: custom('入力 カメラ') }),
+        },
+      ],
+    });
+    main.layers = [live, ticker];
+    main.mediaCues = [
+      createMediaCue({
+        sources: [
+          { id: 'local', name: 'Preview', kind: 'live', inputType: 'other', tag: 'camera.program' },
+        ],
+        activeSourceId: 'local',
+      }),
+    ];
+    expect(buildNodosInputDeclarations(main)).toEqual([]);
+    expect(buildNodosRendererPage('Custom only', main)).toContain(
+      '<script id="nodos-inputs" type="application/json">[]</script>',
+    );
+  });
+
+  it.each(['TextureInput0', 'TextureInput17', 'textureinput1', 'TextureInput01', 'CustomFeed'])(
+    'rejects an explicitly Nodos source with an unlisted slot %s',
+    (tag) => {
+      const main = composition();
+      main.backgroundPaint = createMediaPaint({
+        source: { kind: 'live', inputType: 'nodos', tag },
+      });
+      expect(() => buildNodosRendererPage('Invalid', main)).toThrow(
+        /TextureInput1.*TextureInput16/,
+      );
+    },
+  );
+
   it('reads the current matching Nodos texture canvas and tolerates unavailable frames', () => {
     const main = composition();
     main.backgroundPaint = createMediaPaint({
@@ -662,6 +708,10 @@ describe('Nodos preset', () => {
     target.shadowRoot = { querySelector: vi.fn(() => canvas) };
     expect(live.getFrame()).toBe(canvas);
     canvas = { frame: 2 };
+    expect(live.getFrame()).toBe(canvas);
+    live.dataset.inputType = 'other';
+    expect(live.getFrame()).toBeNull();
+    live.dataset.inputType = 'nodos';
     expect(live.getFrame()).toBe(canvas);
     canvas = null;
     expect(live.getFrame()).toBeNull();

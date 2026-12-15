@@ -461,6 +461,7 @@ export class MediaCueRuntime {
     if (source.kind === 'live') {
       const live = this.#host.ownerDocument.createElement(LIVE_MEDIA_ELEMENT_TAG);
       live.dataset.sourceTag = source.tag;
+      if (source.inputType) live.dataset.inputType = source.inputType;
       live.dataset.ografMediaCueId = cue.id;
       live.style.display = 'none';
       this.#host.appendChild(live);

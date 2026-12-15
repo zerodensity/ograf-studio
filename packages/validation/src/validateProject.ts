@@ -119,6 +119,7 @@ import {
   typographyBindingErrors,
   backgroundStylesErrors,
   mediaPaintAssetReferences,
+  liveInputError,
   type Composition,
   type FieldDefinition,
   type Project,
@@ -1702,9 +1703,8 @@ function validateComposition(composition: Composition, errors: string[], warning
           }
         }
       } else {
-        if (!/^[A-Za-z0-9._:-]+$/.test(source.tag)) {
-          errors.push(`${owner} live source "${source.name}" has an invalid renderer tag.`);
-        }
+        const issue = liveInputError(source, 'cue');
+        if (issue) errors.push(`${owner} live source "${source.name}": ${issue}`);
         if (source.fallback) {
           validateAssetReference(source.fallback, `media cue "${cue.name}" live fallback`);
         }

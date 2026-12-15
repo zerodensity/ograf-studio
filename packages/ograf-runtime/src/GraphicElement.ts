@@ -56,6 +56,7 @@ import {
 } from './renderElement';
 import {
   getElementShaderPaints,
+  liveInputForPlayback,
   effectEnabled,
   getEffectStack,
   getShaderAnimationValue,
@@ -1861,11 +1862,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         source:
           source.kind === 'clip'
             ? { kind: 'clip' as const, src: source.src }
-            : {
-                kind: 'live' as const,
-                tag: source.tag,
-                ...(source.fallback ? { fallback: source.fallback } : {}),
-              },
+            : liveInputForPlayback(source),
         fit: cue.visual.fit,
         ...(cue.visual.crop ? { crop: cue.visual.crop } : {}),
         positionX: cue.visual.positionX,

@@ -6,6 +6,7 @@ import {
 import { exportFailure } from './certifiedArtifactSave';
 import type { CoordinatedExportRequest } from '@ograf-editor/agent-tools/template-set-storage';
 import {
+  authoredMediaPaint,
   hasElementMediaPaint,
   isMediaPaint,
   normalizeCanvasCrop,
@@ -367,6 +368,13 @@ function snapshot(
   return result;
 }
 
+/** Apply the same live-input routing contract as standalone authoring operations. */
+function authoredBackground(style: BackgroundStyle, kit?: DesignSystem): BackgroundStyle {
+  if (!isMediaPaint(style.paint) || style.paint.source?.kind !== 'live') return style;
+  const previous = kit?.backgrounds?.find((item) => item.id === style.id);
+  return { ...style, paint: authoredMediaPaint(style.paint, previous?.paint) };
+}
+
 export function handleTemplateSetRequest(request: {
   action: 'read' | 'command';
   expectedRevision?: string;
@@ -439,7 +447,7 @@ export function handleTemplateSetRequest(request: {
             typography: [...(set.brandKit.typography ?? []), style],
           });
       } else {
-        const style = operation.style as BackgroundStyle;
+        const style = authoredBackground(operation.style as BackgroundStyle, set.brandKit);
         if (set.brandKit.backgrounds?.some((item) => item.id === style.id))
           updateBackgroundStyle('set', style.id, style);
         else
@@ -491,11 +499,19 @@ export function handleTemplateSetRequest(request: {
       if (operation.asDefault) setDefaultBackgroundStyle(operation.styleId as string | null);
       else applyBackgroundStyle(operation.styleId as string | null);
       break;
-    case 'set_background_paint':
+    case 'set_background_paint': {
+      const editor = useProjectStore.getState();
+      const current = editor.project.compositions.find(
+        (item) => item.id === editor.activeCompositionId,
+      );
+      const paint = operation.paint as Paint | null;
       updateCompositionBackgroundPaint(
-        operation.paint === null ? undefined : (operation.paint as Paint),
+        isMediaPaint(paint) && paint.source?.kind === 'live'
+          ? authoredMediaPaint(paint, current?.backgroundPaint)
+          : (paint ?? undefined),
       );
       break;
+    }
     case 'reset_background':
       resetCompositionBackground();
       break;
@@ -523,9 +539,19 @@ export function handleTemplateSetRequest(request: {
       );
       break;
     }
-    case 'set_brand_kit':
-      replaceSharedBrandKit(operation.brandKit as DesignSystem);
+    case 'set_brand_kit': {
+      const kit = operation.brandKit as DesignSystem;
+      const previous = requireSet().brandKit;
+      replaceSharedBrandKit(
+        kit.backgrounds
+          ? {
+              ...kit,
+              backgrounds: kit.backgrounds.map((style) => authoredBackground(style, previous)),
+            }
+          : kit,
+      );
       break;
+    }
     case 'upsert_brand_token': {
       const set = requireSet();
       if (!set.brandKit) throw new Error('Create the master Brand Kit first.');

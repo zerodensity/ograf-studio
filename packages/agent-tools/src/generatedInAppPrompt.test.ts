@@ -22,6 +22,9 @@ describe('generated in-app authoring prompt', () => {
     expect(first).toContain('dataFieldUsage');
     expect(first).toContain('set_output_layer');
     expect(first).toContain('v_layer');
+    expect(first).toContain('choose `inputType` first');
+    expect(first).toMatch(/`TextureInput1` through\s+`TextureInput16`/);
+    expect(first).toContain('`other` for custom tags without Nodos pins');
   });
 
   it('keeps a body under every section heading after stripping unavailable guidance', () => {

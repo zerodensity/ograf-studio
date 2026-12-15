@@ -1,25 +1,22 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
+import { isNodosTextureSlot } from '@ograf-editor/scene-model';
 import { NODOS_TEXTURE_SLOTS, useNodosTextureSlotLabels } from '../state/nodosTextureSlots';
 import './NodosTextureSlotPicker.css';
 
 export function NodosTextureSlotPicker({
   slot,
-  inputNames,
   onSelect,
   disabled,
   children,
 }: {
   slot: string;
-  inputNames: readonly string[];
   onSelect: (slot: string) => void;
   disabled?: boolean;
   children?: ReactNode;
 }) {
   const { labels, setLabel } = useNodosTextureSlotLabels();
   const id = useId();
-  const legacySlots = [...new Set([...inputNames, slot])].filter(
-    (name) => name && !NODOS_TEXTURE_SLOTS.some((canonical) => canonical === name),
-  );
+  const legacy = !isNodosTextureSlot(slot);
   const labelFor = (name: string) => (Object.hasOwn(labels, name) ? labels[name] : undefined);
   const option = (name: string) => {
     const label = labelFor(name);
@@ -32,24 +29,20 @@ export function NodosTextureSlotPicker({
 
   return (
     <div className="nodos-texture-slot-picker">
-      <label htmlFor={id}>Texture input</label>
+      <label htmlFor={id}>{legacy ? 'Saved input name' : 'Texture input'}</label>
       <div className="nodos-texture-slot-row">
-        <select
-          id={id}
-          value={slot}
-          disabled={disabled}
-          onChange={(event) => onSelect(event.target.value)}
-        >
-          {!slot && (
-            <option value="" disabled>
-              Select texture input…
-            </option>
-          )}
-          {NODOS_TEXTURE_SLOTS.map(option)}
-          {legacySlots.length > 0 && (
-            <optgroup label="Existing custom inputs">{legacySlots.map(option)}</optgroup>
-          )}
-        </select>
+        {legacy ? (
+          <input id={id} value={slot} readOnly />
+        ) : (
+          <select
+            id={id}
+            value={slot}
+            disabled={disabled}
+            onChange={(event) => onSelect(event.target.value)}
+          >
+            {NODOS_TEXTURE_SLOTS.map(option)}
+          </select>
+        )}
         {children}
       </div>
       {slot && (

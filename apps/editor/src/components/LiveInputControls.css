@@ -6,6 +6,17 @@
   border-bottom: 1px solid var(--border);
   font-size: var(--ui-font-size);
 }
+.live-input-field {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  color: var(--text-dim);
+}
+.live-input-field input,
+.live-input-field select {
+  width: 100%;
+  min-width: 0;
+}
 .live-input-controls p {
   margin: 0;
   overflow-wrap: anywhere;
@@ -15,6 +26,23 @@
 }
 .live-input-controls [role='alert'] {
   color: #ff8b8b;
+}
+.live-input-controls .webcam-preview-controls-row button {
+  background: var(--bg-panel-raised);
+  color: var(--text-heading);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  min-height: var(--ui-control-height);
+  padding: 2px 5px;
+  cursor: pointer;
+}
+.live-input-controls .webcam-preview-controls-row button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--accent);
+}
+.live-input-controls .webcam-preview-controls-row button:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .live-input-controls .webcam-preview-controls {
   padding: 6px 0 0;

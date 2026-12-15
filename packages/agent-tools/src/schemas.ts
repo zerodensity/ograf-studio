@@ -578,8 +578,10 @@ const mediaCueSourceSchema = z.discriminatedUnion('kind', [
       id: z.string().min(1),
       name: z.string().min(1),
       kind: z.literal('live'),
+      inputType: z.enum(['nodos', 'other']).optional(),
       tag: z.string().min(1),
-      fallback: z.string().min(1).optional(),
+      studioLabel: z.string().optional(),
+      fallback: z.string().optional(),
     })
     .strict(),
 ]);
@@ -891,6 +893,7 @@ const engineOperationVariants = [
     updateTransitionFrames: z.number().int().nonnegative().optional(),
     updateInterruption: z.enum(['queue', 'replace']).optional(),
     backgroundColor: z.string().optional(),
+    backgroundPaint: z.union([z.string(), z.record(z.string(), z.unknown()), z.null()]).optional(),
     crop: cropRectSchema.nullable().optional(),
   }),
   z.object({

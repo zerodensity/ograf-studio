@@ -705,8 +705,19 @@ export interface ShaderPaint {
 
 export type MediaPaintFit = 'cover' | 'contain' | 'fill';
 
-export type MediaPaintSource =
-  { kind: 'clip'; src: string } | { kind: 'live'; tag: string; fallback?: string };
+export type LiveInputType = 'nodos' | 'other';
+
+export interface LiveInputSource {
+  kind: 'live';
+  /** Untyped sources in older files retain their original renderer and Nodos routing. */
+  inputType?: LiveInputType;
+  tag: string;
+  /** Editor-only label for a custom feed. Numbered slot labels are shared by the set. */
+  studioLabel?: string;
+  fallback?: string;
+}
+
+export type MediaPaintSource = { kind: 'clip'; src: string } | LiveInputSource;
 
 /** Moving-image paint clipped by the object's native geometry or alpha. Audio is never emitted. */
 export interface MediaPaint {
@@ -1794,14 +1805,7 @@ export type MediaCueSource =
       /** URL, data URI, or asset:<id> reference. */
       src: string;
     }
-  | {
-      id: string;
-      name: string;
-      kind: 'live';
-      tag: string;
-      /** Optional image or video fallback URL/data URI/asset reference. */
-      fallback?: string;
-    };
+  | (LiveInputSource & { id: string; name: string });
 
 export type MediaCueTrigger =
   | { type: 'timeline'; startFrame: number }

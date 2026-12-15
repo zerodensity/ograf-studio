@@ -20,6 +20,7 @@ import {
   layerModifierGeometryReferences,
   isContainerModifier,
   layerModifierFieldIds,
+  liveInputForPlayback,
   normalizeLayerAutoLayout,
   normalizeTextAnimation,
   textPathCompatibilityErrors,
@@ -178,13 +179,7 @@ export function compileDescriptor(
               source:
                 activeMediaSource.kind === 'clip'
                   ? { kind: 'clip' as const, src: activeMediaSource.src }
-                  : {
-                      kind: 'live' as const,
-                      tag: activeMediaSource.tag,
-                      ...(activeMediaSource.fallback
-                        ? { fallback: activeMediaSource.fallback }
-                        : {}),
-                    },
+                  : liveInputForPlayback(activeMediaSource),
               fit: mediaCue.visual.fit,
               ...(mediaCue.visual.crop ? { crop: mediaCue.visual.crop } : {}),
               positionX: mediaCue.visual.positionX,
@@ -532,7 +527,9 @@ export function compileDescriptor(
         source.kind === 'clip'
           ? { ...source, src: resolveAssetValue(source.src, composition.assets) }
           : {
-              ...source,
+              id: source.id,
+              name: source.name,
+              ...liveInputForPlayback(source),
               ...(source.fallback
                 ? { fallback: resolveAssetValue(source.fallback, composition.assets) }
                 : {}),

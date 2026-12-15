@@ -610,6 +610,31 @@ Capture over a solid `matte` in the reference's background colour, and export th
 the composition's aspect ratio, because a reference of another shape is stretched to fit. The
 comparison applies to one composition frame, not to a strip or the editor viewport.
 
+## Live input routing
+
+Choose the destination before the name. Set `inputType` on a live source in a media fill,
+a composition background or a Media Cue. The examples below show source objects.
+
+```json
+{ "kind": "live", "inputType": "nodos", "tag": "TextureInput1" }
+```
+
+```json
+{ "kind": "live", "inputType": "other", "tag": "Studio A", "studioLabel": "Desk camera" }
+```
+
+- `nodos` requires one of the 16 case-sensitive slot keys, `TextureInput1` through `TextureInput16`.
+- `other` accepts a custom source name. It creates no Nodos pin. The optional `studioLabel`
+  is for Studio only. A webcam preview works with either route.
+- Use a media paint with `source` in `add_layer.element.fill`, `update_element.patch.fill`,
+  `set_composition.backgroundPaint` or `set_background_paint.paint`. In `set_media_cue.cue.sources`
+  also provide each source's unique `id` and display `name`. Live sources require real-time playback.
+
+Saved projects without an input type keep their original routing. When older clients omit
+`inputType`, new numbered slots default to Nodos and new custom names default to Other.
+Send the type explicitly to change an existing route. Operator data fields use
+`exposeToNodos` separately.
+
 ## Layer groups
 
 Read `layerGroups` in `ograf_get_project` with `include: ["layers"]`. Group IDs are stable across

@@ -607,6 +607,9 @@
                     "updateTransitionFrames": { "$ref": "#/$defs/y" },
                     "updateInterruption": { "enum": ["queue", "replace"] },
                     "backgroundColor": { "type": "string" },
+                    "backgroundPaint": {
+                      "anyOf": [{ "type": "string" }, { "type": "object" }, { "type": "null" }]
+                    },
                     "crop": { "$ref": "#/$defs/1w" }
                   }
                 },
@@ -1887,6 +1890,44 @@
                       ],
                       "type": "object",
                       "properties": {
+                        "sources": {
+                          "minItems": 1,
+                          "type": "array",
+                          "items": {
+                            "oneOf": [
+                              {
+                                "properties": {
+                                  "id": {},
+                                  "name": {},
+                                  "kind": { "const": "clip" },
+                                  "mediaType": { "enum": ["audio", "video"] },
+                                  "src": { "$ref": "#/$defs/4" }
+                                },
+                                "additionalProperties": false,
+                                "minProperties": 5
+                              },
+                              {
+                                "properties": {
+                                  "id": {},
+                                  "name": {},
+                                  "kind": { "const": "live" },
+                                  "inputType": { "enum": ["nodos", "other"] },
+                                  "tag": { "$ref": "#/$defs/4" },
+                                  "studioLabel": { "type": "string" },
+                                  "fallback": { "type": "string" }
+                                },
+                                "required": ["tag"],
+                                "additionalProperties": false
+                              }
+                            ],
+                            "type": "object",
+                            "required": ["id", "name", "kind"],
+                            "properties": {
+                              "id": { "$ref": "#/$defs/4" },
+                              "name": { "$ref": "#/$defs/4" }
+                            }
+                          }
+                        },
                         "visual": {
                           "type": "object",
                           "properties": {
@@ -1943,42 +1984,6 @@
                           ],
                           "type": "object",
                           "required": ["type"]
-                        },
-                        "sources": {
-                          "minItems": 1,
-                          "type": "array",
-                          "items": {
-                            "oneOf": [
-                              {
-                                "properties": {
-                                  "id": {},
-                                  "name": {},
-                                  "kind": { "const": "clip" },
-                                  "mediaType": { "enum": ["audio", "video"] },
-                                  "src": { "$ref": "#/$defs/4" }
-                                },
-                                "additionalProperties": false,
-                                "minProperties": 5
-                              },
-                              {
-                                "properties": {
-                                  "id": {},
-                                  "name": {},
-                                  "kind": { "const": "live" },
-                                  "tag": { "$ref": "#/$defs/4" },
-                                  "fallback": { "$ref": "#/$defs/4" }
-                                },
-                                "required": ["tag"],
-                                "additionalProperties": false
-                              }
-                            ],
-                            "type": "object",
-                            "required": ["id", "name", "kind"],
-                            "properties": {
-                              "id": { "$ref": "#/$defs/4" },
-                              "name": { "$ref": "#/$defs/4" }
-                            }
-                          }
                         },
                         "transition": {
                           "type": "object",
