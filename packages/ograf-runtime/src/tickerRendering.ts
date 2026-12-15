@@ -8,6 +8,9 @@ import {
   tickerItemRevision,
   peekTickerPlaybackCandidates,
   resizeTickerPlayback,
+  tickerTravelAt,
+  changeTickerSpeed,
+  type TickerMotion,
   type TickerPlaybackState,
   type TickerPlaybackSample,
   type Element,
@@ -55,6 +58,16 @@ interface TransportMirror {
   target: HTMLElement;
   animation?: Animation;
 }
+/** One stretch of crawl handed to the compositor: the model's travel as keyframes. */
+interface TransportRun {
+  keyframes: Keyframe[];
+  timing: KeyframeAnimationOptions;
+}
+/** Ties sample time to one page clock: sample time plus `offset` is that page's timeline time. */
+interface TransportClock {
+  timeline: AnimationTimeline | null;
+  offset: number;
+}
 interface MountedTicker {
   host: HTMLElement;
   viewport: HTMLElement;
@@ -70,11 +83,13 @@ interface MountedTicker {
   period: number;
   offset: number;
   elapsed: number;
-  anchorTime: number;
-  anchorTravel: number;
+  /** Travel of the immediate policy. The next-appearance queue keeps its own. */
+  motion: TickerMotion;
   playing: boolean;
   animation?: Animation;
   animationKey?: string;
+  run?: TransportRun;
+  clock?: TransportClock;
   mirrors: Set<TransportMirror>;
   observer?: ResizeObserver;
   images: Map<string, { image: HTMLImageElement; ready: Promise<void> }>;
@@ -85,13 +100,21 @@ interface MountedTicker {
   spares: Cell[];
   reservations: Map<string, Cell>;
   origin: number;
-  linearStart?: { offset: number; time: number };
   statusSignature?: string;
   instanceId: string;
   deterministic: boolean;
 }
 const mounted = new WeakMap<HTMLElement, MountedTicker>();
 const tracks = new WeakMap<HTMLElement, MountedTicker>();
+/** The track is laid out again around its content every this many pixels of travel. */
+const REBASE_PIXELS = 4096;
+/** A run reaches this far past the pose it starts at, so a late re-base still finds it moving. */
+const RUN_PIXELS = 8192;
+/**
+ * A run starts this long before the sample that creates it. The frame being drawn began before
+ * its script ran, and its time must fall inside the run.
+ */
+const RUN_LEAD_IN_MS = 100;
 /** A hard resource bound, including repeated copies of very short feeds. Never silently drop items. */
 export const MAX_PREPARED_TICKER_INSTANCES = 2048;
 export interface TickerUpdateStatus {
@@ -230,17 +253,19 @@ function dimensions(host: HTMLElement) {
 function periodOf(element: TickerElement) {
   return element.items.reduce((sum, item) => sum + item.width + element.gap, 0);
 }
-function modulo(value: number, period: number) {
-  return period > 0 ? ((value % period) + period) % period : 0;
+function steadyMotion(element: TickerElement, time = 0, travel = 0): TickerMotion {
+  const speed = element.speedPixelsPerSecond;
+  return { anchorTime: time, anchorTravel: travel, speed, speedBefore: speed };
 }
-function travelAt(state: MountedTicker, time: number) {
-  return (
-    state.anchorTravel + ((time - state.anchorTime) * state.element.speedPixelsPerSecond) / 1000
-  );
+function motionOf(state: MountedTicker): TickerMotion {
+  return nextAppearance(state) && state.playbackSample ? state.playbackSample.motion : state.motion;
 }
-function offsetFor(state: MountedTicker, travel: number) {
-  const phase = modulo(travel, state.period);
-  return state.element.direction === 'right' ? phase - state.period : -phase;
+/** Where the model puts the track at a time. It never wraps: content is laid out along it. */
+function translationAt(state: MountedTicker, time: number) {
+  const travel = tickerTravelAt(motionOf(state), time);
+  if (state.element.direction !== 'right') return -travel;
+  // The immediate feed starts a rightward crawl one period back, where its first copy is laid out.
+  return nextAppearance(state) ? travel : travel - state.period;
 }
 function setMask(state: MountedTicker) {
   const { element, width, viewport } = state;
@@ -269,46 +294,24 @@ function stopTransport(state: MountedTicker) {
   state.animation?.cancel();
   delete state.animation;
   delete state.animationKey;
+  delete state.run;
   for (const mirror of state.mirrors) {
     mirror.animation?.cancel();
     delete mirror.animation;
     mirror.target.style.transform = state.track.style.transform;
   }
 }
-function keyframes(state: MountedTicker) {
-  if (nextAppearance(state)) {
-    const from = state.linearStart?.offset ?? state.offset;
-    const distance = state.element.direction === 'right' ? 8192 : -8192;
-    return [
-      { transform: `translate3d(${from}px,0,0)` },
-      { transform: `translate3d(${from + distance}px,0,0)` },
-    ];
-  }
-  return state.element.direction === 'right'
-    ? [{ transform: `translate3d(${-state.period}px,0,0)` }, { transform: 'translate3d(0px,0,0)' }]
-    : [{ transform: 'translate3d(0px,0,0)' }, { transform: `translate3d(${-state.period}px,0,0)` }];
-}
-function transportTiming(state: MountedTicker) {
-  return nextAppearance(state)
-    ? {
-        duration: (8192 / state.element.speedPixelsPerSecond) * 1000,
-        iterations: 1,
-        easing: 'linear',
-        fill: 'forwards' as const,
-      }
-    : {
-        duration: (state.period / state.element.speedPixelsPerSecond) * 1000,
-        iterations: Infinity,
-        easing: 'linear',
-      };
-}
 function syncMirror(state: MountedTicker, mirror: TransportMirror) {
   mirror.animation?.cancel();
   delete mirror.animation;
   mirror.target.style.transform = state.track.style.transform;
-  if (!state.animation || typeof mirror.target.animate !== 'function') return;
-  mirror.animation = mirror.target.animate(keyframes(state), transportTiming(state));
-  mirror.animation.currentTime = state.animation.currentTime;
+  if (!state.animation || !state.run || typeof mirror.target.animate !== 'function') return;
+  mirror.animation = mirror.target.animate(state.run.keyframes, state.run.timing);
+  // On the same page clock the mirror takes the same start. Another page has another time
+  // origin, so it takes the position instead.
+  if (mirror.target.ownerDocument.timeline === state.animation.timeline)
+    mirror.animation.startTime = state.animation.startTime;
+  else mirror.animation.currentTime = state.animation.currentTime;
   if (state.animation.playState === 'paused') mirror.animation.pause();
 }
 /** Mirror compositor travel without introducing another playback clock or reading pixels. */
@@ -326,36 +329,74 @@ export function mirrorTickerTransport(
     state.mirrors.delete(mirror);
   };
 }
+/**
+ * Hand the compositor the model's travel around `time` as one animation with a set start time.
+ * Every run is a piece of the same travel on the same page clock, so a new run continues the
+ * last one exactly, whenever the page gets to show it.
+ */
+function startRun(state: MountedTicker, clock: TransportClock, time: number, key: string) {
+  const motion = motionOf(state);
+  const from = time - RUN_LEAD_IN_MS;
+  const change = motion.anchorTime;
+  // With no speed left the run ends where the crawl stops, and holds that pose.
+  const to =
+    motion.speed > 0 ? Math.max(time, change) + (RUN_PIXELS / motion.speed) * 1000 : change;
+  // A change of pace inside the run is its middle keyframe.
+  const times =
+    motion.speed !== motion.speedBefore && change > from && change < to
+      ? [from, change, to]
+      : [from, to];
+  const run: TransportRun = {
+    keyframes: times.map((at) => ({
+      offset: (at - from) / (to - from),
+      transform: `translate3d(${translationAt(state, at) - state.origin}px,0,0)`,
+    })),
+    timing: { duration: to - from, easing: 'linear', fill: 'both' },
+  };
+  const previous = state.animation;
+  state.animation = state.track.animate(run.keyframes, run.timing);
+  state.animation.startTime = clock.offset + from;
+  state.animationKey = key;
+  state.run = run;
+  // The new run is already in place when the old one goes, so no frame falls between them.
+  previous?.cancel();
+  for (const mirror of state.mirrors) syncMirror(state, mirror);
+}
 function transport(state: MountedTicker, time: number, playing: boolean) {
-  const travel = travelAt(state, time);
-  const translation = state.playbackSample?.translation ?? 0;
-  const origin = Math.floor(translation / 4096) * 4096;
-  state.origin = nextAppearance(state) ? origin : 0;
-  state.offset = nextAppearance(state) ? translation - origin : offsetFor(state, travel);
-  const animationKey = nextAppearance(state)
-    ? `queue/${state.origin}/${state.element.speedPixelsPerSecond}/${state.element.direction}`
-    : `${state.period}/${state.element.speedPixelsPerSecond}/${state.element.direction}`;
-  const compositor =
+  const motion = motionOf(state);
+  const translation = translationAt(state, time);
+  state.origin = Math.floor(translation / REBASE_PIXELS) * REBASE_PIXELS;
+  state.offset = translation - state.origin;
+  const pose = `translate3d(${state.offset}px,0,0)`;
+  const moves = motion.speed > 0 || (motion.speedBefore > 0 && time < motion.anchorTime);
+  const clock =
     playing &&
+    moves &&
     (state.period > 0 || nextAppearance(state)) &&
-    state.element.speedPixelsPerSecond > 0 &&
-    typeof state.track.animate === 'function';
+    typeof state.track.animate === 'function'
+      ? state.clock
+      : undefined;
   // Inline transform remains the exact sampled pose for screenshots, unsupported engines and seeks.
   // The compositor owns live movement between samples; it is never re-created or rewound per frame.
-  if (!compositor) {
+  if (!clock) {
     stopTransport(state);
-    state.track.style.transform = `translate3d(${state.offset}px,0,0)`;
-    for (const mirror of state.mirrors) mirror.target.style.transform = state.track.style.transform;
-  } else if (!state.animation || state.animationKey !== animationKey) {
-    stopTransport(state);
-    state.track.style.transform = `translate3d(${state.offset}px,0,0)`;
-    if (nextAppearance(state)) state.linearStart = { offset: state.offset, time };
-    state.animation = state.track.animate(keyframes(state), transportTiming(state));
-    state.animation.currentTime = nextAppearance(state)
-      ? 0
-      : (modulo(travel, state.period) / state.element.speedPixelsPerSecond) * 1000;
-    state.animationKey = animationKey;
-    for (const mirror of state.mirrors) syncMirror(state, mirror);
+    state.track.style.transform = pose;
+    for (const mirror of state.mirrors) mirror.target.style.transform = pose;
+  } else {
+    // Everything that decides where the track is at a time. A change starts the next run.
+    const key = [
+      nextAppearance(state) ? 'queue' : state.period,
+      state.element.direction,
+      state.origin,
+      motion.anchorTime,
+      motion.anchorTravel,
+      motion.speed,
+      motion.speedBefore,
+    ].join('/');
+    if (state.animationKey !== key) {
+      state.track.style.transform = pose;
+      startRun(state, clock, time, key);
+    }
   }
   // Publish telemetry only on explicit samples. No layout measurement occurs in this path.
   state.viewport.dataset.ografTickerOffset = String(state.offset);
@@ -677,7 +718,7 @@ function prepareNextWindow(
   );
   state.playbackSample = sample;
   state.period = sample.period;
-  state.origin = Math.floor(sample.translation / 4096) * 4096;
+  state.origin = Math.floor(sample.translation / REBASE_PIXELS) * REBASE_PIXELS;
   state.offset = sample.translation - state.origin;
   retireUnused(state, new Set(sample.instances.map((instance) => instance.key)));
   for (const instance of sample.instances) {
@@ -729,49 +770,42 @@ function prepareNextWindow(
 }
 function prepareWindow(state: MountedTicker) {
   const layout = getTickerLayout(state.element, state.height);
+  // The feed repeats along the track, copy after copy. Content is prepared this far beyond both
+  // edges, so the compositor finds it drawn while the main thread is late.
   const overscan = Math.max(state.width * 0.5, state.element.speedPixelsPerSecond * 2, 64);
-  // Keep both seam windows prepared as well as the approaching content. A compositor repeat can
-  // cross its seam before the main thread's next callback, and must always find decoded content.
-  const windows = [
-    [-state.offset - overscan, -state.offset + state.width + overscan],
-    [-overscan, state.width + overscan],
-    [state.period - overscan, state.period + state.width + overscan],
-  ];
+  const view = -(state.origin + state.offset);
+  const start = view - overscan;
+  const end = view + state.width + overscan;
   const wanted = new Map<string, { item: TickerItem; x: number; cycle: number }>();
   if (state.period > 0)
-    for (const [start, end] of windows) {
-      const first = Math.max(0, Math.floor(start! / state.period));
-      const last = Math.ceil(end! / state.period);
-      for (let cycle = first; cycle <= last; cycle++)
-        for (let index = 0; index < layout.length; index++) {
-          const entry = layout[index]!;
-          const x = cycle * state.period + entry.x;
-          if (x + entry.width < start! || x > end!) continue;
-          wanted.set(`${entry.id}@${cycle}`, { item: state.element.items[index]!, x, cycle });
-          if (wanted.size > MAX_PREPARED_TICKER_INSTANCES)
-            throw new Error(
-              `Ticker needs more than ${MAX_PREPARED_TICKER_INSTANCES} prepared items. Increase item widths or the gap.`,
-            );
-        }
-    }
-  for (const [key, cell] of state.cells)
-    if (!wanted.has(key)) {
-      disposeCell(state, cell);
-      state.cells.delete(key);
-    }
+    for (
+      let cycle = Math.floor(start / state.period);
+      cycle <= Math.floor(end / state.period);
+      cycle++
+    )
+      for (let index = 0; index < layout.length; index++) {
+        const entry = layout[index]!;
+        const x = cycle * state.period + entry.x;
+        if (x + entry.width < start || x > end) continue;
+        wanted.set(`${entry.id}@${cycle}`, { item: state.element.items[index]!, x, cycle });
+        if (wanted.size > MAX_PREPARED_TICKER_INSTANCES)
+          throw new Error(
+            `Ticker needs more than ${MAX_PREPARED_TICKER_INSTANCES} prepared items. Increase item widths or the gap.`,
+          );
+      }
+  // A copy that left the window is kept for the next copy of the same item entering it.
+  retireUnused(state, new Set(wanted.keys()));
   for (const [key, { item, x, cycle }] of wanted) {
-    let cell = state.cells.get(key);
-    if (!cell) {
-      cell = prepareCell(state, item, key);
-      state.cells.set(key, cell);
-    } else if (
+    const cell = obtainCell(state, key, item, state.element.textDirection);
+    if (
       cell.item !== item ||
       cell.wrapper.style.height !== `${item.height ?? state.height}px` ||
       cell.content.dir !== state.element.textDirection
     )
       updateCell(state, cell, item);
-    if (cell.wrapper.style.left !== `${x}px`) cell.wrapper.style.left = `${x}px`;
-    cell.x = x;
+    const left = x + state.origin;
+    if (cell.wrapper.style.left !== `${left}px`) cell.wrapper.style.left = `${left}px`;
+    cell.x = left;
     if (cell.wrapper.dataset.ografTickerCycle !== String(cycle))
       cell.wrapper.dataset.ografTickerCycle = String(cycle);
   }
@@ -859,8 +893,7 @@ export function mountTicker(
     period: 0,
     offset: 0,
     elapsed: 0,
-    anchorTime: 0,
-    anchorTravel: 0,
+    motion: steadyMotion(element),
     playing: false,
     mirrors: new Set(),
     images: new Map(),
@@ -913,19 +946,12 @@ export function updateTicker(
     state.element = element;
     state.options = options;
     updateBackground(state);
-    if (
-      old.speedPixelsPerSecond !== element.speedPixelsPerSecond ||
-      old.direction !== element.direction ||
-      old.updatePolicy !== element.updatePolicy
-    )
-      stopTransport(state);
     if (nextAppearance(state)) {
       refresh(state);
       return true;
     }
     // Switching to immediate publishes the current desired feed at the current travel pose.
-    state.anchorTime = time;
-    state.anchorTravel = before?.travel ?? 0;
+    state.motion = steadyMotion(element, time, before?.travel ?? 0);
     delete state.playback;
     delete state.playbackSample;
     for (const cell of state.cells.values()) disposeCell(state, cell);
@@ -936,9 +962,9 @@ export function updateTicker(
     refresh(state);
     return true;
   }
-  // Keep the visible source item anchored when feed geometry changes, and keep phase when speed
+  // Keep the visible source item anchored when feed geometry changes, and keep the pose when speed
   // or data changes. Offline seeks deliberately ignore this live anchor and use absolute time.
-  let travel = travelAt(state, state.elapsed);
+  let motion = changeTickerSpeed(state.motion, state.elapsed, element.speedPixelsPerSecond);
   if (
     state.playing &&
     state.period > 0 &&
@@ -946,32 +972,39 @@ export function updateTicker(
       JSON.stringify(old.items.map((i) => [i.id, i.width])) !==
         JSON.stringify(element.items.map((i) => [i.id, i.width])))
   ) {
-    const oldLayout = getTickerLayout(old, state.height);
-    const center = modulo(-state.offset + state.width / 2, state.period);
-    const entry = oldLayout.find((i) => i.x <= center && i.x + i.width + old.gap > center);
+    const translation = translationAt(state, state.elapsed);
+    const middle = -translation + state.width / 2;
+    const cycle = Math.floor(middle / state.period);
+    const center = middle - cycle * state.period;
+    const entry = getTickerLayout(old, state.height).find(
+      (i) => i.x <= center && i.x + i.width + old.gap > center,
+    );
     const next = getTickerLayout(element, state.height).find((i) => i.id === entry?.id);
     if (entry && next) {
-      const cycle = Math.floor((-state.offset + state.width / 2) / state.period);
-      const desiredOffset = state.offset + cycle * state.period + entry.x - next.x;
-      travel = element.direction === 'right' ? periodOf(element) + desiredOffset : -desiredOffset;
+      // The same copy of that item stays where it is on screen while the feed around it changes.
+      const period = periodOf(element);
+      const desired = translation + cycle * state.period + entry.x - (cycle * period + next.x);
+      const travel = element.direction === 'right' ? desired + period : -desired;
+      motion = {
+        ...motion,
+        anchorTravel: motion.anchorTravel + travel - tickerTravelAt(motion, state.elapsed),
+      };
     }
   }
-  state.anchorTime = state.elapsed;
-  state.anchorTravel = travel;
+  state.motion = motion;
   state.element = element;
   state.options = options;
   updateBackground(state);
-  if (
-    old.speedPixelsPerSecond !== element.speedPixelsPerSecond ||
-    old.direction !== element.direction ||
-    old.gap !== element.gap ||
-    JSON.stringify(old.items.map((i) => [i.id, i.width])) !==
-      JSON.stringify(element.items.map((i) => [i.id, i.width]))
-  )
-    stopTransport(state);
   refresh(state);
   return true;
 }
+/**
+ * Show the ticker at `elapsedMs` of content time.
+ *
+ * While `playing`, content time must advance with the page's clock; a sample may come late or
+ * repeat. Before content time jumps against that clock, as at a seek or after a pause, sample
+ * once with `playing: false` or call `pauseTickerAnimations`. A backward sample is a seek.
+ */
 export function renderTickerAtTime(
   host: HTMLElement,
   _element: TickerElement,
@@ -982,15 +1015,23 @@ export function renderTickerAtTime(
   if (!state) return;
   const time = Math.max(0, Number.isFinite(elapsedMs) ? elapsedMs : 0);
   const playing = options.playing === true;
+  const page = state.track.ownerDocument;
+  const timeline = page.timeline ?? null;
   // Live compositor travel survives a delayed main-thread sample. Explicit paused/backward
   // samples are seeks; a forward RAF gap must not restart an otherwise continuous animation.
-  if (!playing || time < state.elapsed) stopTransport(state);
+  if (!playing || time < state.elapsed || (state.clock && state.clock.timeline !== timeline)) {
+    stopTransport(state);
+    delete state.clock;
+  }
+  // Playing samples follow real time. One that moved on from the last sample was taken now, so
+  // it ties their clock to the page's. Every run of this play then starts from that one tie.
+  const now = page.defaultView?.performance;
+  if (playing && !state.clock && time > state.elapsed && now)
+    state.clock = { timeline, offset: now.now() - time };
   // A changed stopped timestamp is an explicit scrub/offline seek. A pause at the current
   // timestamp retains the live data/speed anchor, so resuming cannot jump to a new phase.
-  if (!playing && Math.abs(time - state.elapsed) > 0.001) {
-    state.anchorTime = 0;
-    state.anchorTravel = 0;
-  }
+  if (!playing && Math.abs(time - state.elapsed) > 0.001)
+    state.motion = steadyMotion(state.element);
   state.elapsed = time;
   state.playing = playing;
   if (nextAppearance(state)) prepareNextWindow(state, time, playing);
@@ -1084,6 +1125,7 @@ export function pauseTickerAnimations(root: ParentNode): void {
   for (const state of tickersWithin(root)) {
     state.track.style.transform = `translate3d(${state.offset}px,0,0)`;
     stopTransport(state);
+    delete state.clock;
     state.playing = false;
   }
 }
@@ -1146,6 +1188,8 @@ export function inheritTickerPlayback(
   const time = timestampMs ?? previous.elapsed;
   updateTickerPlayback(next.playback, desired, next.width, time);
   next.elapsed = time;
+  // Both copies are on screen together during the update, and must crawl as one.
+  if (previous.clock) next.clock = { ...previous.clock };
   for (const cell of next.cells.values()) delete cell.lockedRevision;
   prepareNextWindow(next, time, previous.playing);
   transport(next, time, false);

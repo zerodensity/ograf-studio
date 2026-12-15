@@ -10,6 +10,9 @@ import {
   resizeTickerPlayback,
   peekTickerPlaybackCandidates,
   updateTickerPlayback,
+  changeTickerSpeed,
+  tickerTravelAt,
+  TICKER_SPEED_CHANGE_LEAD_MS,
   type TickerElement,
   type TickerItem,
 } from './index';
@@ -243,17 +246,31 @@ describe('ticker transport lifecycle', () => {
       expect(state.events).toHaveLength(0);
     },
   );
-  it('reanchors speed changes without jumping the current pass', () => {
+  it('keeps the pace until the lead has passed, then changes speed without moving the pass', () => {
     const element = ticker();
     const state = createTickerPlayback(element, 400);
     const before = visible(sampleTickerPlayback(state, 500), 400)[0]!;
     updateTickerPlayback(state, { ...element, speedPixelsPerSecond: 250 }, 400, 500);
-    expect(
-      sampleTickerPlayback(state, 500).instances.find((row) => row.key === before.key)?.x,
-    ).toBe(before.x);
-    expect(
-      sampleTickerPlayback(state, 600).instances.find((row) => row.key === before.key)?.x,
-    ).toBeCloseTo(before.x - 25);
+    const x = (time: number) =>
+      sampleTickerPlayback(state, time).instances.find((row) => row.key === before.key)?.x;
+    expect(x(500)).toBe(before.x);
+    expect(x(500 + TICKER_SPEED_CHANGE_LEAD_MS / 2)).toBeCloseTo(before.x - 5);
+    expect(x(500 + TICKER_SPEED_CHANGE_LEAD_MS)).toBeCloseTo(before.x - 10);
+    expect(x(600 + TICKER_SPEED_CHANGE_LEAD_MS)).toBeCloseTo(before.x - 10 - 25);
+    // A backward seek replays the same delayed change.
+    expect(x(500 + TICKER_SPEED_CHANGE_LEAD_MS / 2)).toBeCloseTo(before.x - 5);
+  });
+  it('replaces a speed change that is still waiting and never moves the crawl', () => {
+    const start = { anchorTime: 0, anchorTravel: 0, speed: 100, speedBefore: 100 };
+    const first = changeTickerSpeed(start, 1000, 300);
+    expect(first).toEqual({ anchorTime: 1100, anchorTravel: 110, speed: 300, speedBefore: 100 });
+    expect(tickerTravelAt(first, 1000)).toBeCloseTo(100);
+    expect(tickerTravelAt(first, 1200)).toBeCloseTo(140);
+    const second = changeTickerSpeed(first, 1050, 50);
+    expect(second).toEqual({ anchorTime: 1150, anchorTravel: 115, speed: 50, speedBefore: 100 });
+    expect(tickerTravelAt(second, 1050)).toBeCloseTo(tickerTravelAt(first, 1050));
+    expect(tickerTravelAt(second, 1250)).toBeCloseTo(120);
+    expect(changeTickerSpeed(second, 1060, 50)).toBe(second);
   });
   it('retains prepared pass identities during speed and stationary mask updates', () => {
     const element = ticker();
