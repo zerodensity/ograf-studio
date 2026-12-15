@@ -22,8 +22,6 @@ const previewStage = document.querySelector('#preview-stage');
 const previewState = document.querySelector('#preview-state');
 const programState = document.querySelector('#program-state');
 const dockWorkflow = document.querySelector('#dock-workflow');
-const dockMonitor = document.querySelector('#dock-monitor');
-const dockMonitorControl = document.querySelector('#dock-monitor-control');
 const dockTemplates = document.querySelector('#dock-templates');
 const dockTemplatesToggle = document.querySelector('#dock-templates-toggle');
 const dockTemplatesChevron = document.querySelector('#dock-templates-chevron');
@@ -103,27 +101,12 @@ function singleDockWorkflow() {
   return dock && layout.dataset.dockWorkflow === 'single';
 }
 
-function programOnlyDock() {
-  return singleDockWorkflow() && layout.dataset.dockMonitor === 'program';
-}
-
-function refreshDockView() {
-  fitStage();
-  refreshForms();
-  refreshStatus();
-}
-
 function showDockWorkflow(value) {
   const mode = value === 'single' ? 'single' : 'dual';
   layout.dataset.dockWorkflow = dockWorkflow.value = mode;
-  dockMonitorControl.hidden = mode !== 'single';
-  if (programOnlyDock()) stopPreviewRehearsal(preview);
-  refreshDockView();
-}
-
-function showDockMonitor(value) {
-  layout.dataset.dockMonitor = dockMonitor.value = value === 'preview' ? 'preview' : 'program';
-  refreshDockView();
+  fitStage();
+  refreshForms();
+  refreshStatus();
 }
 
 function refreshFeedback() {
@@ -197,12 +180,7 @@ function refreshStatus() {
     button.disabled =
       button.dataset.unavailable === 'true' ||
       (button.dataset.deck === 'preview'
-        ? programOnlyDock() ||
-          !preview ||
-          preview.busy ||
-          Boolean(preview.workflowStop) ||
-          Boolean(nativeCue) ||
-          Boolean(templateTake)
+        ? !preview || preview.busy || Boolean(nativeCue) || Boolean(templateTake)
         : !ready ||
           Boolean(sending) ||
           Boolean(templateTake) ||
@@ -396,7 +374,8 @@ function mountDockTemplates(lanes, selected, cue) {
           publicationId !== expectedPublication ||
           !activePreview() ||
           !canControl ||
-          (!programOnlyDock() && (!preview || preview.busy || preview.workflowStop))
+          !preview ||
+          preview.busy
         )
           return;
         cue(slot.id, state.id);
@@ -440,10 +419,7 @@ function mountDockTemplates(lanes, selected, cue) {
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
     const selection = selected();
-    const programOnly = programOnlyDock();
-    const previewSlots = programOnly
-      ? undefined
-      : preview?.player.element?.getPlayoutSnapshot?.()?.slots;
+    const previewSlots = preview?.player.element?.getPlayoutSnapshot?.()?.slots;
     const programSlots = player?.element?.getPlayoutSnapshot?.()?.slots;
     for (const { card, indicators, state } of cards) {
       const chosen = selection.slotId === state.slotId && selection.stateId === state.id;
@@ -455,9 +431,7 @@ function mountDockTemplates(lanes, selected, cue) {
       card.dataset.preview = String(shown(previewSlots));
       card.dataset.program = String(shown(programSlots));
       card.setAttribute('aria-pressed', String(chosen));
-      card.disabled =
-        !active || (!programOnly && (!preview || preview.busy || Boolean(preview.workflowStop)));
-      card.title = `${programOnly ? 'Select' : 'Preview'} ${state.name || state.id}`;
+      card.disabled = !active || !preview || preview.busy;
       indicators.replaceChildren();
       if (chosen) indicators.append(element('span', 'Selected'));
       for (const [deck, slots] of [
@@ -584,7 +558,6 @@ function nativeCandidateReady() {
   return (
     preview?.prepared &&
     !preview.busy &&
-    !preview.workflowStop &&
     !nativeCue &&
     preview.catalogId === dockInventory?.id &&
     dockInventory?.id === announcedDockCatalogId &&
@@ -641,11 +614,9 @@ function mountNativeDockTemplates() {
     dockTemplates.hidden = !active;
     if (!active) delete layout.dataset.templates;
     else layout.dataset.templates = templatesCollapsed ? 'collapsed' : 'expanded';
-    const programOnly = programOnlyDock();
     for (const { card, indicators, template } of cards) {
       const selected = selectedTemplateId === template.id;
       const rehearsed =
-        !programOnly &&
         preview?.catalogId === catalogId &&
         preview.templateId === template.id &&
         preview.currentStep !== undefined;
@@ -655,7 +626,6 @@ function mountNativeDockTemplates() {
       card.dataset.program = String(onAir);
       card.setAttribute('aria-pressed', String(selected));
       card.disabled = !active || Boolean(templateTake);
-      card.title = `${programOnly ? 'Select' : 'Preview'} ${template.name}`;
       indicators.replaceChildren();
       if (selected) indicators.append(element('span', nativeCue ? 'Loading…' : 'Selected'));
       for (const [deck, showing] of [
@@ -674,32 +644,8 @@ function mountNativeDockTemplates() {
 async function disposePreview(copy) {
   if (!copy) return;
   // Stop a native Play before disposal so a superseded rehearsal cannot keep sounding.
-  if (copy.workflowStop) await copy.workflowStop;
-  else if (copy.busy) await copy.player.stop({ skipAnimation: true }).catch(() => undefined);
+  if (copy.busy) await copy.player.stop({ skipAnimation: true }).catch(() => undefined);
   await copy.player.dispose();
-}
-
-function stopPreviewRehearsal(copy) {
-  if (!copy?.rehearsing || copy.workflowStop) return;
-  copy.workflowStop = copy.player
-    .stop({ skipAnimation: true })
-    .then(
-      () => {
-        copy.currentStep = undefined;
-        copy.rehearsing = false;
-      },
-      (error) => {
-        if (preview === copy)
-          showError(`Preview: ${error instanceof Error ? error.message : String(error)}`);
-      },
-    )
-    .finally(() => {
-      copy.workflowStop = undefined;
-      if (preview === copy) {
-        refreshForms();
-        refreshStatus();
-      }
-    });
 }
 
 /** Decode/load on a hidden host first; a failed rehearsal never changes the shared Program. */
@@ -753,15 +699,10 @@ async function cueNativeTemplate(template) {
     fitStage();
     mountControls();
     refreshStatus();
-    if (programOnlyDock()) {
-      copy.prepared = true;
-      return;
-    }
-    copy.rehearsing = true;
     const change = await runCommandOn(next, { kind: 'play', delta: 1 }, {});
     await waitForGraphicImages(next, request.abort.signal);
     if (!current() || preview !== copy) return;
-    if (copy.rehearsing && !copy.workflowStop) copy.currentStep = change.currentStep;
+    copy.currentStep = change.currentStep;
     copy.prepared = true;
   } catch (error) {
     if (current() && !request.abort.signal.aborted)
@@ -1525,7 +1466,7 @@ function deckRow(deck) {
 
 function deckButton(deck, label, run) {
   const result = button(label, run);
-  if (deck === previewDeck) result.dataset.deck = 'preview';
+  if (dock) result.dataset.deck = deck === previewDeck ? 'preview' : 'program';
   return result;
 }
 
@@ -1552,6 +1493,8 @@ function mountLaneControls(lanes, actions) {
   const active = () => onAir(programDeck);
   const transports = decks().map((deck) => {
     const buttons = deckRow(deck);
+    const programLane = dock && deck === programDeck;
+    if (programLane) buttons.className += ' dock-program-lane';
     const take = deckButton(deck, 'Take', () => {
       const values = deck.values(form);
       deck.run(
@@ -1567,6 +1510,7 @@ function mountLaneControls(lanes, actions) {
         form,
       );
     });
+    if (programLane) take.className = 'dock-lane-take';
     buttons.append(take);
     const patch = actions.has('transition.patch')
       ? deckButton(deck, deck === previewDeck ? 'Update' : 'Update on air', () => {
@@ -1600,6 +1544,7 @@ function mountLaneControls(lanes, actions) {
       buttons,
       refresh() {
         const selection = onAir(deck);
+        if (programLane) take.textContent = singleDockWorkflow() ? 'Take to Program' : 'Take';
         take.dataset.unavailable = String(!state.select.value);
         if (patch)
           patch.dataset.unavailable = String(
@@ -1657,7 +1602,6 @@ function mountLaneControls(lanes, actions) {
         lane.select.value = slotId;
         showStates(stateId);
       }
-      if (programOnlyDock()) return;
       const values = previewDeck.values(form);
       previewDeck.run({
         kind: 'action',
@@ -1767,7 +1711,6 @@ function mountNativeDeckControls(kind, copy) {
   const graphic = local ? copy?.player : copy;
   const name = graphic?.manifest.name || (local ? 'Select a template' : 'Program');
   const group = panel(`${local ? 'Preview' : 'Program'} · ${name}`);
-  const legend = group.firstElementChild;
   group.className = 'dock-native-deck';
   group.dataset.deck = kind;
   if (!graphic) {
@@ -1851,14 +1794,7 @@ function mountNativeDeckControls(kind, copy) {
     refresh() {
       back.dataset.unavailable = String(deck.step() === undefined);
       next.textContent = deck.step() === undefined ? 'Take In ▶' : 'Next ⏭';
-      if (take) {
-        const ready = nativeCandidateReady();
-        take.dataset.unavailable = String(!ready);
-        take.hidden = programOnlyDock() && !ready;
-        group.dataset.nextTemplate = String(ready);
-        const label = `${programOnlyDock() ? 'Next template' : 'Preview'} · ${name}`;
-        if (legend.textContent !== label) legend.textContent = label;
-      }
+      if (take) take.dataset.unavailable = String(!nativeCandidateReady());
       form.refresh(local ? copy.data : data);
     },
   };
@@ -1934,20 +1870,13 @@ async function runGraphicCommand(command, options, currentPublication) {
 /** Runs a Preview button's command on this page's own copy only. */
 async function sendPreviewCommand(command) {
   const copy = preview;
-  if (programOnlyDock() || !copy || copy.busy || copy.workflowStop || templateTake) return;
-  if (command.kind !== 'stop') copy.rehearsing = true;
+  if (!copy || copy.busy || templateTake) return;
   copy.busy = true;
   showError();
   refreshStatus();
   try {
     const change = await runCommandOn(copy.player, command, {});
-    if (
-      'currentStep' in change &&
-      !copy.workflowStop &&
-      (copy.rehearsing || command.kind === 'stop')
-    )
-      copy.currentStep = change.currentStep;
-    if (command.kind === 'stop') copy.rehearsing = false;
+    if ('currentStep' in change) copy.currentStep = change.currentStep;
     if (change.data) copy.data = { ...copy.data, ...change.data };
   } catch (error) {
     if (preview === copy)
@@ -2393,14 +2322,11 @@ function start() {
 
 if (dock) {
   let savedWorkflow;
-  let savedMonitor;
   try {
     savedWorkflow = window.localStorage.getItem('ograf-dock-workflow');
-    savedMonitor = window.localStorage.getItem('ograf-dock-monitor');
   } catch {
     // Browser docks with storage disabled use the default and can still switch views.
   }
-  showDockMonitor(savedMonitor);
   showDockWorkflow(savedWorkflow);
   dockWorkflow.addEventListener('change', () => {
     if (!canControl) return;
@@ -2411,21 +2337,16 @@ if (dock) {
       // The current dock can still use the selected view.
     }
   });
-  dockMonitor.addEventListener('change', () => {
-    if (!canControl || !singleDockWorkflow()) return;
-    showDockMonitor(dockMonitor.value);
-    try {
-      window.localStorage.setItem('ograf-dock-monitor', dockMonitor.value);
-    } catch {
-      // The current dock can still switch monitors.
-    }
-  });
   installDockTemplateLayout();
-  if (typeof ResizeObserver === 'function')
-    new ResizeObserver(() => {
+  if (typeof ResizeObserver === 'function') {
+    const monitorResize = new ResizeObserver(() => {
       fitStage();
       placeSharedPointer();
-    }).observe(stage);
+    });
+    // Resizing Templates can change only Preview's width while Program is hidden.
+    monitorResize.observe(previewStage);
+    monitorResize.observe(stage);
+  }
 }
 installPopup();
 start();
