@@ -7,7 +7,7 @@ import { loadAuthoringSkills } from './authoringSkills';
 import { createOGrafAuthoringHost } from './index';
 import { assertStaticEditorRoot } from './staticEditor';
 import { exportBundledAuthoringSkill, formatStandaloneSetupPrompt } from './standaloneSetup';
-import { showTerminalQr } from './terminalQr';
+import { formatTerminalLinks, showTerminalQr } from './terminalQr';
 import {
   createSharedPlayoutHost,
   loadSharedPlayoutAssets,
@@ -144,12 +144,7 @@ async function main(): Promise<void> {
   console.log(`MCP:       ${baseUrl}/mcp`);
   console.log(`Health:    ${baseUrl}/health`);
   const links = sharedPlayout?.entryLinks();
-  if (links) {
-    console.log(`Viewer:    ${links.viewerUrl}`);
-    console.log(`Output:    ${links.outputUrl}`);
-    console.log(`Operator:  ${links.operatorUrl}`);
-    console.log(`Dock:      ${links.dockUrl}`);
-  }
+  if (links) console.log(formatTerminalLinks(links));
   console.log(`Workspace: ${workspace.root}`);
   if (embeddedSkillAsset)
     console.log(

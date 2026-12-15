@@ -45,14 +45,12 @@ export function formatTerminalQr(url: string, width = Infinity, height = Infinit
   return { columns: 2 * side, text: rows.join('\n') };
 }
 
-/** The selector is the last block printed by the standalone server. */
-export function showTerminalQr(
-  links: ReturnType<SharedPlayoutHost['entryLinks']>,
-  shutdown: () => void,
-  input: ReadStream = process.stdin,
-  output: WriteStream = process.stdout,
-) {
-  const { hostname } = new URL(links.viewerUrl);
+type PlayoutLinks = ReturnType<SharedPlayoutHost['entryLinks']>;
+const PREVIEW = 'Interactive preview';
+const DOCK = 'Compact dock layout (for OBS, vMix, etc.)';
+
+function qrMode(links: PlayoutLinks, input: ReadStream, output: WriteStream) {
+  const { hostname } = new URL(links.outputUrl);
   if (
     hostname.startsWith('127.') ||
     hostname === '[::1]' ||
@@ -60,35 +58,65 @@ export function showTerminalQr(
     process.env.TERM === 'dumb' ||
     process.env.NO_COLOR !== undefined
   )
-    return;
+    return 'off';
+  return input.isTTY && typeof input.setRawMode === 'function' ? 'interactive' : 'static';
+}
 
-  const choices = [
-    ['Viewer', links.viewerUrl],
-    ['Output', links.outputUrl],
-    ['Operator', links.operatorUrl],
-    ['Dock', links.dockUrl],
-  ] as const;
-  let selected = 0;
+/** Keep alternate addresses accessible even when no keyboard selector is available. */
+export function formatTerminalLinks(
+  links: PlayoutLinks,
+  input: ReadStream = process.stdin,
+  output: WriteStream = process.stdout,
+) {
+  const interactive = qrMode(links, input, output) === 'interactive';
+  const lines = [`Output:     ${links.outputUrl}`];
+  if (!interactive) lines.push(`  ${PREVIEW}: ${links.viewerUrl}`);
+  lines.push(`Controller: ${links.operatorUrl}`);
+  if (!interactive) lines.push(`  ${DOCK}: ${links.dockUrl}`);
+  return lines.join('\n');
+}
+
+/** The selector is the last block printed by the standalone server. */
+export function showTerminalQr(
+  links: PlayoutLinks,
+  shutdown: () => void,
+  input: ReadStream = process.stdin,
+  output: WriteStream = process.stdout,
+) {
+  const mode = qrMode(links, input, output);
+  if (mode === 'off') return;
+  const interactive = mode === 'interactive';
+  const outputPage = { url: links.outputUrl, alternate: links.viewerUrl, checked: false };
+  const controller = { url: links.operatorUrl, alternate: links.dockUrl, checked: false };
+  let selected = outputPage;
+  const selectedUrl = () => (selected.checked ? selected.alternate : selected.url);
   let printed = 0;
-  const interactive = input.isTTY && typeof input.setRawMode === 'function';
   const draw = () => {
-    const [name, url] = choices[selected]!;
+    const url = selectedUrl();
     // Reserve a cursor column so a line never auto-wraps during redraw.
     const width = (output.columns || 80) - 1;
     const height = output.rows || 24;
-    const menu = choices
-      .map(([label], i) => (i === selected ? `[${i + 1} ${label}]` : `${i + 1} ${label}`))
-      .join('  ');
-    const title = `${name} QR: ${url}`;
-    const lines = [title.length <= width ? title : `${name} QR`.slice(0, width)];
-    if (interactive && menu.length <= width) lines.unshift(menu);
+    const lines: string[] = [];
+    if (interactive) {
+      const menu = selected === outputPage ? '[Output]  Controller' : 'Output  [Controller]';
+      const dockLabel = DOCK.length + 4 <= width ? DOCK : 'Compact dock (OBS, vMix)';
+      const option = selected === outputPage ? PREVIEW : dockLabel;
+      lines.push(
+        menu.slice(0, width),
+        `[${selected.checked ? 'x' : ' '}] ${option}`.slice(0, width),
+      );
+      if (url.length <= width && height >= 24) lines.push(url);
+    } else {
+      const title = `Output QR: ${url}`;
+      lines.push(title.length <= width ? title : 'Output QR'.slice(0, width));
+    }
     const available = height - lines.length - (interactive ? 2 : 1);
     const qr = formatTerminalQr(url, width, available);
     const rows = qr.text.split('\n');
     if (qr.columns > width || rows.length > available)
       lines.push('Enlarge the terminal to scan.'.slice(0, width));
     else lines.push(...rows);
-    if (interactive) lines.push('Arrows or 1-4 | Ctrl+C to stop'.slice(0, width));
+    if (interactive) lines.push('Arrows select | Space toggles | Ctrl+C'.slice(0, width));
     const rewind = printed ? `\u001b[${printed}F\u001b[J` : '';
     output.write(rewind + lines.join('\r\n') + '\r\n');
     printed = lines.length;
@@ -98,13 +126,19 @@ export function showTerminalQr(
   if (!interactive) return;
   const onKey = (_: unknown, key: Key) => {
     if (key.ctrl && key.name === 'c') return shutdown();
-    const previous = selected;
-    if (key.name === 'left' || key.name === 'up')
-      selected = (selected + choices.length - 1) % choices.length;
-    else if (key.name === 'right' || key.name === 'down')
-      selected = (selected + 1) % choices.length;
-    else if (/^[1-4]$/.test(key.name ?? '')) selected = Number(key.name) - 1;
-    if (selected !== previous) draw();
+    const previous = selectedUrl();
+    if (['left', 'right', 'up', 'down'].includes(key.name ?? ''))
+      selected = selected === outputPage ? controller : outputPage;
+    else if (key.name === 'space') selected.checked = !selected.checked;
+    // Keep the original direct shortcuts for operators who know them.
+    else if (key.name === '1' || key.name === '2') {
+      selected = outputPage;
+      selected.checked = key.name === '1';
+    } else if (key.name === '3' || key.name === '4') {
+      selected = controller;
+      selected.checked = key.name === '4';
+    }
+    if (selectedUrl() !== previous) draw();
   };
   const wasRaw = input.isRaw;
   const flowing = input.readableFlowing;
