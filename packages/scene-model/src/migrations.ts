@@ -1,3 +1,4 @@
+import { layerGroupErrors, pruneLayerGroups } from './layerGroups';
 import {
   createFieldDefinition,
   createDefaultTransform,
@@ -662,6 +663,9 @@ export function migrateProject(project: Project | LegacyProject): Project {
     ),
     compositions: cloned.compositions.map((composition) => {
       const normalized = normalizeComposition(composition);
+      const groupErrors = layerGroupErrors(normalized);
+      if (groupErrors.length) throw new Error(groupErrors.join(' '));
+      pruneLayerGroups(normalized);
       const result = compositionWithShaderParameterFields({
         ...normalized,
         layers: normalized.layers.map((layer) => ({

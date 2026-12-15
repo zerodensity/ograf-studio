@@ -610,9 +610,34 @@ Capture over a solid `matte` in the reference's background colour, and export th
 the composition's aspect ratio, because a reference of another shape is stretched to fit. The
 comparison applies to one composition frame, not to a strip or the editor viewport.
 
+## Layer groups
+
+Read `layerGroups` in `ograf_get_project` with `include: ["layers"]`. Group IDs are stable across
+renames. A parent group can contain further groups and no direct layers. Read `parentGroupId`
+for the hierarchy. The layer's transform parent is separate.
+
+Use `group_layers` with `layerIds` and an optional `name`. Complete groups within the selection
+keep their IDs and become children. Use `update_layer_group` to change the name, color,
+collapsed state, visibility or lock. A `move_layer_items` operation can move an entire block
+without editing each layer. For example, replace both placeholder IDs with IDs from the same
+composition before sending this operation.
+
+```json
+{
+  "type": "move_layer_items",
+  "items": [{ "groupId": "<match-12-id>" }],
+  "move": "before",
+  "target": { "groupId": "<match-02-id>" }
+}
+```
+
+Use `duplicate_group` with `source.groupId` to copy the hierarchy. The copy's `groups` map
+links source IDs to the copied IDs. Use `ungroup_layers` with a `groupId` to promote its children.
+These groups are independent of the Timeline folders managed by `set_timeline_group`.
+
 ## Merged operations
 
-`ograf_apply_operations` lists 79 operation types. Forty-one earlier names are no longer listed.
+`ograf_apply_operations` lists 81 operation types. Forty-one earlier names are no longer listed.
 The server still accepts each of them, so an older skill or script keeps working, and it carries
 them out exactly as before.
 

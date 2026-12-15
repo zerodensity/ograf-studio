@@ -87,9 +87,19 @@ export function canUngroupLayers(layerIds: string[] = selected()): boolean {
   return layerIds.length > 0 && isPersistentGroupSelection(composition(), layerIds);
 }
 
+function groupCommand<T>(mutate: () => T, label: string): T | false {
+  try {
+    return runDiscreteHistoryStep(mutate, label);
+  } catch (error) {
+    if (typeof window === 'undefined' || typeof window.alert !== 'function') throw error;
+    window.alert(error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
+
 export function groupLayers(layerIds: string[] = selected()): boolean {
   if (!canGroupLayers(layerIds)) return false;
-  const grouped = runDiscreteHistoryStep(
+  const grouped = groupCommand(
     () => useProjectStore.getState().groupLayers(layerIds),
     'Group layers',
   );
@@ -106,10 +116,11 @@ export function groupLayers(layerIds: string[] = selected()): boolean {
 export function ungroupLayers(layerIds: string[] = selected()): boolean {
   if (!canUngroupLayers(layerIds)) return false;
   const primary = layerIds.at(-1) ?? null;
-  runDiscreteHistoryStep(
-    () => useProjectStore.getState().ungroupLayers(layerIds),
-    'Ungroup layers',
-  );
+  if (
+    groupCommand(() => useProjectStore.getState().ungroupLayers(layerIds), 'Ungroup layers') ===
+    false
+  )
+    return false;
   useSelectionStore.getState().select(primary);
   return true;
 }

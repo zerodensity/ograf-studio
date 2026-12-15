@@ -240,7 +240,40 @@ function checkMembers(
 function changeMembers(composition: Composition, changes: Map<string, string | null>) {
   if (!changes.size) return;
   const leaving = new Set(changes.keys());
-  const movingMembers = composition.layers.some((layer) => layer.groupId && leaving.has(layer.id));
+  const affected = new Set(
+    composition.layers.flatMap((layer) =>
+      layer.groupId && leaving.has(layer.id) ? [layer.groupId] : [],
+    ),
+  );
+  const movingMembers = affected.size > 0;
+  // Organizational parents may still contain nested groups when the last direct
+  // object leaves. Rules resolve direct objects; never silently prune such a target.
+  if (movingMembers) {
+    for (const layer of composition.layers) {
+      if (!leaving.has(layer.id) && !layer.isGuide && layer.groupId) affected.delete(layer.groupId);
+    }
+    if (affected.size) {
+      for (const owner of composition.layers) {
+        for (const rule of owner.visualRules ?? []) {
+          if (
+            (rule.hostGroupId && affected.has(rule.hostGroupId)) ||
+            rule.actions.some(
+              (action) =>
+                isVisualRuleStateAction(action) &&
+                action.targetGroupId &&
+                affected.has(action.targetGroupId),
+            )
+          ) {
+            throw new Error(
+              'Retarget the Rule “' +
+                rule.name +
+                '” before moving the last direct member of its group.',
+            );
+          }
+        }
+      }
+    }
+  }
   // Only one member stores a group Rule. Prepare a transfer on shallow copies so a
   // rejected modifier reassignment cannot change the actual Rule owner.
   const owners = movingMembers ? composition.layers.map((layer) => ({ ...layer })) : [];
@@ -391,9 +424,11 @@ export function moveLayerItems(
   )
     throw new Error('Unlock the destination group before adding layers.');
   const movedGroups = new Set(roots.flatMap((item) => ('groupId' in item ? [item.groupId] : [])));
+  const ancestors = new Set<string>();
   for (let ancestor = parent; ancestor; ancestor = requireGroup(index, ancestor).parentGroupId) {
-    if (movedGroups.has(ancestor))
+    if (movedGroups.has(ancestor) || ancestors.has(ancestor))
       throw new Error('A group cannot contain itself or one of its ancestors.');
+    ancestors.add(ancestor);
   }
   if (destination && roots.some((item) => sameItem(item, destination!))) return;
   const changes = new Map<string, string | null>();
@@ -427,8 +462,46 @@ export function moveLayerItems(
     ...remaining.slice(position),
   ].reverse();
   checkMembers(composition, ordered, changes);
+  const hiddenDestination = [...ancestors].find((id) => {
+    const g = requireGroup(index, id);
+    return (
+      g.hiddenMembers?.length &&
+      index.members.get(id)?.every((member) => !index.byId.get(member)!.isVisible)
+    );
+  });
+  if (
+    hiddenDestination &&
+    composition.runtimeCollections.some((collection) =>
+      collection.prototypeLayerIds.some((id) => selected.has(id)),
+    )
+  )
+    throw new Error('Show the destination group before moving a runtime collection into it.');
   changeMembers(composition, changes);
   composition.layers = ordered;
+  // Preserve an explicit group hide when membership changes. Only restore layers
+  // hidden by an ancestor they actually left, never a hidden subgroup being moved.
+  for (const group of index.groups.values()) {
+    if (!group.hiddenMembers || ancestors.has(group.id)) continue;
+    const members = index.members.get(group.id)!;
+    if (members.every((id) => selected.has(id)) && !changes.size) continue;
+    const retained = group.hiddenMembers.filter((id) => !selected.has(id));
+    if (retained.length === group.hiddenMembers.length) continue;
+    for (const id of group.hiddenMembers) {
+      const layer = index.byId.get(id);
+      if (layer && selected.has(id)) layer.isVisible = true;
+    }
+    index.groups.set(group.id, { ...group, hiddenMembers: retained });
+  }
+  if (hiddenDestination) {
+    const group = requireGroup(index, hiddenDestination);
+    const hidden = new Set(group.hiddenMembers);
+    for (const layer of block)
+      if (layer.isVisible) {
+        hidden.add(layer.id);
+        layer.isVisible = false;
+      }
+    index.groups.set(group.id, { ...group, hiddenMembers: [...hidden] });
+  }
   const groups = [...index.groups.values()].map((g) => {
     if (movedGroups.has(g.id)) return { ...g, parentGroupId: parent };
     if (g.id === parent && move === 'inside') return { ...g, collapsed: false };

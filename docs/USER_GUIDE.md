@@ -286,6 +286,8 @@ show its members, and the lock to protect them. The group menu also offers **Gro
 - Dropping a layer on the center of a **layer** row assigns a transform parent. Grouping
   and folding do not change transform parenting or animation. Explicitly moving layers
   in the stack can change which objects appear in front.
+- Rules and layout modifiers keep their direct group targets when you nest groups. Retarget
+  any Rule or modifier that still needs the group before removing its last direct layer.
 - Layers, Timeline and Scene Outliner show the same group names and hierarchy. Existing
   Timeline folders keep their own organization. A group spanning folders appears in each
   relevant folder, with each layer's track shown once.

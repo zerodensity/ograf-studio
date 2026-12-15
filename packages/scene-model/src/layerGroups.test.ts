@@ -139,6 +139,39 @@ describe('layer group hierarchy', () => {
       { hostGroupId: 'updated', actions: [{ targetGroupId: 'updated' }] },
     ]);
   });
+  it('keeps an existing Rule target when a nested parent would lose its last direct member', () => {
+    const { c } = setup(5);
+    const outer = createLayerGroup(c, ['l1', 'l2'], 'Outer');
+    const inner = createLayerGroup(c, ['l3', 'l4'], 'Inner');
+    c.layers[0]!.visualRules = [
+      createLayerVisualRule({
+        name: 'Flash',
+        trigger: 'click',
+        actions: [{ type: 'toggle-visibility', targetGroupId: outer }],
+      }),
+    ];
+    moveLayerItems(c, [group(inner)], 'inside', group(outer));
+    moveLayerItems(c, [layer(1)], 'inside', group(inner));
+    const before = structuredClone(c);
+    expect(() => moveLayerItems(c, [layer(2)], 'inside', group(inner))).toThrow(/Retarget.*Flash/);
+    expect(c).toEqual(before);
+  });
+  it('preserves manual visibility while moving between visible and hidden groups', () => {
+    const { c } = setup(5);
+    const parent = createLayerGroup(c, ['l1', 'l2']);
+    const child = createLayerGroup(c, ['l3', 'l4']);
+    c.layers.find((l) => l.id === 'l3')!.isVisible = false;
+    updateLayerGroup(c, parent, { visible: false });
+    moveLayerItems(c, [group(child)], 'inside', group(parent));
+    expect(layerGroupMembers(c, parent).every((l) => !l.isVisible)).toBe(true);
+    moveLayerItems(c, [group(child)], 'out');
+    expect(
+      layerGroupMembers(c, child)
+        .filter((l) => l.isVisible)
+        .map((l) => l.id),
+    ).toEqual(['l4']);
+    expect(layerGroupMembers(c, parent).every((l) => !l.isVisible)).toBe(true);
+  });
   it('rejects malformed hierarchy metadata', () => {
     const { c } = setup(2);
     const id = createLayerGroup(c, ['l1', 'l2']);
