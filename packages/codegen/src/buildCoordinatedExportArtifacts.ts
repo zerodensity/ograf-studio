@@ -19,6 +19,7 @@ import {
   resolveOutputLayer,
   type ComponentDefinition,
   type Composition,
+  type NodosTextureSlotLabels,
   type LayerVisualRule,
   type Project,
   type TransitionLogicDefinition,
@@ -66,6 +67,8 @@ import {
 
 /** Portable input. Callers resolve inherited set defaults before compiling. */
 export interface CoordinatedExportInput {
+  /** Shared by all templates and transition components. */
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
   /** Independent package layer; template layers apply only to standalone exports. */
   outputLayer?: number;
   id: string;
@@ -1872,9 +1875,12 @@ export function buildCoordinatedExportArtifactsWithRuntime(
     nodosInputContract: buildNodosInputContract(
       {
         ...createComposition(),
-        dataFields: [createFieldDefinition('object', { key: 'slots', defaultValue: {} })],
+        dataFields: [
+          createFieldDefinition('object', { key: 'slots', label: 'slots', defaultValue: {} }),
+        ],
       },
       [...packagedTemplates.values(), ...packagedShared.values()].map((item) => item.composition),
+      input.nodosTextureSlotLabels,
     ),
     transitionDescriptor,
     offlinePreviewStateSchemas: stateSchemas,

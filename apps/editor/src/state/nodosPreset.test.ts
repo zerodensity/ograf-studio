@@ -187,6 +187,7 @@ describe('Nodos preset', () => {
     main.dataFields = [
       createFieldDefinition('object', {
         key: 'table',
+        label: 'table',
         properties: [
           array(
             'grid',
@@ -217,6 +218,7 @@ describe('Nodos preset', () => {
     const point = (key: string) =>
       createFieldDefinition('object', {
         key,
+        label: key,
         nodosType: 'demo.Vec2',
         properties: [
           createFieldDefinition('number', { key: 'x', defaultValue: 1.5 }),
@@ -228,6 +230,7 @@ describe('Nodos preset', () => {
       point('position'),
       createFieldDefinition('array', {
         key: 'points',
+        label: 'points',
         items: point('item'),
         defaultValue: [{ x: 1.5, y: 99 }],
       }),
@@ -482,7 +485,7 @@ describe('Nodos preset', () => {
   it('allows Width, Height and FrameRate as ordinary exposed data fields', () => {
     const main = composition();
     main.dataFields = ['Width', 'Height', 'FrameRate'].map((key, index) =>
-      createFieldDefinition('integer', { key, defaultValue: index + 1 }),
+      createFieldDefinition('integer', { key, label: key, defaultValue: index + 1 }),
     );
     const preset = buildNodosPresetDefinition(main, {
       displayName: 'Independent data',
@@ -507,17 +510,23 @@ describe('Nodos preset', () => {
         description: 'Main line',
         defaultValue: 'Breaking',
       }),
-      createFieldDefinition('number', { key: 'scale', defaultValue: 1.5 }),
-      createFieldDefinition('integer', { key: 'count', defaultValue: 3 }),
-      createFieldDefinition('boolean', { key: 'live', defaultValue: true }),
-      createFieldDefinition('select-multiple', { key: 'tags', defaultValue: ['a', 'b'] }),
+      createFieldDefinition('number', { key: 'scale', label: 'Scale', defaultValue: 1.5 }),
+      createFieldDefinition('integer', { key: 'count', label: 'Count', defaultValue: 3 }),
+      createFieldDefinition('boolean', { key: 'live', label: 'Live', defaultValue: true }),
+      createFieldDefinition('select-multiple', {
+        key: 'tags',
+        label: 'Tags',
+        defaultValue: ['a', 'b'],
+      }),
       createFieldDefinition('object', {
         key: 'person',
+        label: 'Person',
         properties: [createFieldDefinition('text', { key: 'name' })],
         defaultValue: { name: 'Ada' },
       }),
       createFieldDefinition('array', {
         key: 'grid',
+        label: 'Grid',
         items: createFieldDefinition('array', {
           key: 'row',
           items: createFieldDefinition('number', { key: 'cell' }),
@@ -530,13 +539,13 @@ describe('Nodos preset', () => {
     ).toHaveLength(2);
     const inputs = buildNodosInputDeclarations(main);
     expect(inputs).toEqual([
-      { name: 'headline', type: 'string' },
-      { name: 'scale', type: 'double' },
-      { name: 'count', type: 'int' },
-      { name: 'live', type: 'bool' },
-      { name: 'tags', type: '[string]' },
-      { name: 'person', type: 'nos.Dict' },
-      { name: 'grid', type: '[nos.Dict]' },
+      { name: 'headline', displayName: 'Headline', type: 'string' },
+      { name: 'scale', displayName: 'Scale', type: 'double' },
+      { name: 'count', displayName: 'Count', type: 'int' },
+      { name: 'live', displayName: 'Live', type: 'bool' },
+      { name: 'tags', displayName: 'Tags', type: '[string]' },
+      { name: 'person', displayName: 'Person', type: 'nos.Dict' },
+      { name: 'grid', displayName: 'Grid', type: '[nos.Dict]' },
     ]);
     const page = buildNodosRendererPage('News', main);
     const declaration = page.match(
@@ -551,11 +560,11 @@ describe('Nodos preset', () => {
     if (!('fill' in layer.element)) throw new Error('Expected a paint');
     layer.element.fill = createMediaPaint({ source: { kind: 'live', tag: 'TextureInput1' } });
     main.layers = [layer, structuredClone(layer)];
-    const title = createFieldDefinition('text', { key: 'TitleInput1' });
+    const title = createFieldDefinition('text', { key: 'TitleInput1', label: 'Title' });
     main.dataFields = [title, createFieldDefinition('text', { key: 'headline' })];
     main.nodosInputFieldIds = [title.id];
     const expected = [
-      { name: 'TitleInput1', type: 'string' },
+      { name: 'TitleInput1', displayName: 'Title', type: 'string' },
       { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
     ];
     expect(buildNodosInputDeclarations(main)).toEqual(expected);

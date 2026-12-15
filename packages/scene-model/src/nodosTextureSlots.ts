@@ -1,3 +1,5 @@
+import type { Project } from './types';
+
 export const NODOS_TEXTURE_SLOTS: readonly string[] = Object.freeze(
   Array.from({ length: 16 }, (_, index) => `TextureInput${index + 1}`),
 );
@@ -10,6 +12,18 @@ export function isNodosTextureSlot(tag: string): boolean {
 
 /** Studio labels keyed by the exact Nodos texture slot name. */
 export type NodosTextureSlotLabels = Record<string, string>;
+
+/** Project the set's labels onto an export snapshot without storing them on the child. */
+export function projectWithNodosLabels(
+  project: Project,
+  set: Pick<Project, 'nodosTextureSlotLabels'> | null,
+): Project {
+  if (!set || project.nodosTextureSlotLabels === set.nodosTextureSlotLabels) return project;
+  const snapshot = { ...project };
+  if (set.nodosTextureSlotLabels) snapshot.nodosTextureSlotLabels = set.nodosTextureSlotLabels;
+  else delete snapshot.nodosTextureSlotLabels;
+  return snapshot;
+}
 
 export function validateNodosTextureSlotLabels(
   labels: unknown,

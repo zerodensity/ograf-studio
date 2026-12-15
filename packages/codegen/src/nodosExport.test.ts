@@ -11,20 +11,27 @@ import {
   syncShaderParameterFields,
 } from '@ograf-editor/scene-model';
 import { buildExportArtifactsWithRuntime } from './buildExportArtifacts';
+import { buildNodosInputDeclarations } from './nodosInputs';
 import { buildOfflinePreviewHtml } from './offlinePreview';
 import { NODOS_INPUT_RUNTIME } from './offlinePreviewAssets';
 
 function exportedPage() {
   const project = createProject();
+  project.nodosTextureSlotLabels = { TextureInput1: 'Studio camera' };
   const composition = project.compositions[0]!;
   const layer = createLayerOfKind('rectangle');
   if (!('fill' in layer.element)) throw new Error('Expected fill');
   layer.element.fill = createMediaPaint({ source: { kind: 'live', tag: 'TextureInput1' } });
   composition.layers = [layer, { ...structuredClone(layer), id: 'second' }];
   composition.dataFields = [
-    createFieldDefinition('text', { key: 'TitleInput1', defaultValue: 'Initial' }),
+    createFieldDefinition('text', {
+      key: 'TitleInput1',
+      label: 'Headline',
+      defaultValue: 'Initial',
+    }),
     createFieldDefinition('object', {
       key: 'Position',
+      label: 'Position',
       nodosType: 'nos.fb.vec2',
       properties: [
         createFieldDefinition('number', { key: 'x' }),
@@ -56,7 +63,7 @@ describe('Nodos inputs in ordinary exports', () => {
   it('declares only a selected title and a live texture while keeping other operator controls', () => {
     const project = createProject({ supportsNonRealTime: false });
     const composition = project.compositions[0]!;
-    const title = createFieldDefinition('text', { key: 'TitleInput1' });
+    const title = createFieldDefinition('text', { key: 'TitleInput1', label: '' });
     composition.dataFields = [title, createFieldDefinition('text', { key: 'headline' })];
     const texture = createLayerOfKind('rectangle');
     const shader = createLayerOfKind('rectangle');
@@ -110,13 +117,49 @@ describe('Nodos inputs in ordinary exports', () => {
       html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
     );
     expect(declarations).toEqual([
-      { name: 'TitleInput1', type: 'string' },
+      { name: 'TitleInput1', type: 'string', displayName: 'Headline' },
       { name: 'Position', type: 'nos.fb.vec2' },
-      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
+      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture', displayName: 'Studio camera' },
     ]);
     expect(payload.nodos.inputs).toEqual(declarations);
     expect(artifacts.manifest.schema).not.toHaveProperty('nodos');
     expect(JSON.stringify(payload.nodos)).not.toContain('Internal');
+  });
+
+  it('escapes duplicate labels and keeps all pin names distinct', () => {
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    const displayName = 'İstanbul </script> & "مرحباً"';
+    composition.dataFields = ['first', 'second'].map((key) =>
+      createFieldDefinition('number', { key, label: ' ' + displayName + ' ' }),
+    );
+    composition.nodosInputFieldIds = composition.dataFields.map((field) => field.id);
+    const artifacts = buildExportArtifactsWithRuntime(
+      project,
+      composition,
+      'class GraphicElement {}',
+    );
+    const html = buildOfflinePreviewHtml(artifacts);
+    const inputs = JSON.parse(
+      html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+    );
+    expect(inputs).toEqual(
+      ['first', 'second'].map((name) => ({ name, type: 'double', displayName })),
+    );
+  });
+
+  it('preserves pins even when a saved label exceeds the ElectroNode UTF-8 limit or contains NUL', () => {
+    const composition = createProject().compositions[0]!;
+    const limit = 'ü'.repeat(16384);
+    composition.dataFields = [limit, limit + 'a', 'bad\0name'].map((label, i) =>
+      createFieldDefinition('text', { key: 'pin' + i, label }),
+    );
+    composition.nodosInputFieldIds = composition.dataFields.map((field) => field.id);
+    expect(buildNodosInputDeclarations(composition)).toEqual([
+      { name: 'pin0', type: 'string', displayName: limit },
+      { name: 'pin1', type: 'string' },
+      { name: 'pin2', type: 'string' },
+    ]);
   });
 
   it('exports referenced texture slots and saved custom keys from a project with Studio labels', () => {
@@ -145,15 +188,15 @@ describe('Nodos inputs in ordinary exports', () => {
       html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
     );
     expect(declarations).toEqual([
-      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
-      { name: 'Camera.Legacy', type: 'nos.sys.vulkan.Texture' },
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture', displayName: 'Studio Camera' },
+      { name: 'Camera.Legacy', type: 'nos.sys.vulkan.Texture', displayName: 'Old camera' },
     ]);
   });
 
   it('keeps custom fills and cues in playback without declaring them or their labels as Nodos inputs', () => {
     const project = createProject({ supportsNonRealTime: false });
     const composition = project.compositions[0]!;
-    const title = createFieldDefinition('text', { key: 'TextureInput8' });
+    const title = createFieldDefinition('text', { key: 'TextureInput8', label: '  ' });
     composition.dataFields = [title];
     composition.nodosInputFieldIds = [title.id];
     const layer = createLayerOfKind('rectangle');
@@ -330,6 +373,8 @@ describe('Nodos inputs in ordinary exports', () => {
     expect(graphic.updateAction).toHaveBeenCalledWith({
       data: { TitleInput1: 'Before load', Position: { x: 2, y: 3 } },
     });
+    await receive({ Headline: 'Ignore', 'Studio camera': 'Ignore' });
+    expect(graphic.updateAction).toHaveBeenCalledOnce();
     await receive({ TitleInput1: 'After load' });
     expect(graphic.updateAction).toHaveBeenLastCalledWith({ data: { TitleInput1: 'After load' } });
     expect(play).toHaveBeenCalledOnce();

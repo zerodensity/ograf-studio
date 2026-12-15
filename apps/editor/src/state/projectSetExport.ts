@@ -13,7 +13,7 @@ import {
   STUDIO_RUNTIME_LICENSE_TEXT,
   type ExportProfile,
 } from '@ograf-editor/codegen';
-import type { Project } from '@ograf-editor/scene-model';
+import { projectWithNodosLabels, type Project } from '@ograf-editor/scene-model';
 import { createCertifiedProjectPackage } from './exportPackage';
 import { generateExportZip } from './exportZip';
 import type { OGrafCompatibilityResult } from './ografCompatibility';
@@ -338,7 +338,7 @@ async function prepareIndependentSetExport(
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
     signal?.throwIfAborted();
-    const resolved = resolveProjectSetTemplate(set, template.id);
+    const resolved = projectWithNodosLabels(resolveProjectSetTemplate(set, template.id), set);
     const composition = resolved.compositions.find(
       (item) => item.id === resolved.mainCompositionId,
     );

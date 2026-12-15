@@ -6,7 +6,7 @@ Set `inputType` on each live source before choosing a `tag`. This applies to fil
 and Media Cues. Determine the destination from the brief. Ask if it is unclear.
 
 - **Nodos input** — Use `{"kind":"live","inputType":"nodos","tag":"TextureInput1"}`.
-  Choose a case-sensitive slot from the list below. Keep any friendly name in the Studio label.
+  Choose a case-sensitive slot from the list below. Use **Display name** for a friendly label.
 - **Other** — Use `{"kind":"live","inputType":"other","tag":"WebcamMain","studioLabel":"Desk camera"}`.
   Use a nonempty custom name of up to 128 characters. Spaces and Unicode are supported.
   An Other source never declares a Nodos pin, even if the tag looks like a slot name.
@@ -20,7 +20,8 @@ and Media Cues. Determine the destination from the brief. Ask if it is unclear.
 
 Use the same slot only for layers sharing a feed. If no suitable slot is available, report the
 conflict. Ordinary data-field keys are independent. Both routes can preview a local webcam.
-Camera settings, frames and Studio labels stay out of exported playback.
+Camera settings and frames stay local. Studio includes a distinct Nodos slot label as `displayName`
+in the page declaration. An **Other** source's `studioLabel` never supplies a pin label.
 
 Keep saved legacy bindings intact when editing unrelated settings. To convert a custom saved
 binding, explicitly set `inputType` and its matching tag. Changing the route preserves the

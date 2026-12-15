@@ -379,7 +379,8 @@ describe('static manifest discovery', () => {
 describe('coordinated news export', () => {
   it('declares root controls and live textures in ordinary coordinated HTML exports', () => {
     const input = newsInput();
-    input.templates[0]!.project.nodosTextureSlotLabels = {
+    input.templates[0]!.project.nodosTextureSlotLabels = { TextureInput1: 'Child label' };
+    input.nodosTextureSlotLabels = {
       TextureInput1: 'Studio Camera',
       TextureInput2: 'Spare camera',
     };
@@ -391,7 +392,7 @@ describe('coordinated news export', () => {
     const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);
     expect(result.nodosInputContract).toHaveProperty('inputs', [
       { name: 'slots', type: 'nos.Dict' },
-      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
+      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture', displayName: 'Studio Camera' },
     ]);
   });
   it('filters Other sources across coordinated children by route, including a shared tag', () => {

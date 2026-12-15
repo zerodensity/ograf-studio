@@ -168,7 +168,7 @@ export function LiveInputControls({
           <small>
             {type === 'legacy'
               ? 'This saved custom binding keeps its original routing. Choose a new type to convert it.'
-              : 'Nodos uses the numbered slot. The label is for Studio only.'}
+              : 'Nodos shows the display name and connects by the numbered slot.'}
           </small>
         </>
       )}

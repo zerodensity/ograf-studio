@@ -110,6 +110,18 @@ function stateSnapshot() {
 }
 
 describe('Template Set MCP creation provenance', () => {
+  it('reports shared Nodos labels once on the set, including when projects are omitted', () => {
+    fixture();
+    const set = useProjectSetStore.getState().projectSet!;
+    const labels = { TextureInput1: 'Studio camera' };
+    useProjectSetStore.setState({ projectSet: { ...set, nodosTextureSlotLabels: labels } });
+    expect(read().templateSet).toMatchObject({ nodosTextureSlotLabels: labels });
+    const full = read(true).templateSet;
+    expect(full).toMatchObject({ nodosTextureSlotLabels: labels });
+    for (const { project } of full.templates)
+      expect(project).not.toHaveProperty('nodosTextureSlotLabels');
+  });
+
   it('keeps explicit live routes and validates new background paints and shared styles before mutation', () => {
     fixture();
     const fill = createMediaPaint({

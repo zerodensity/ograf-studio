@@ -764,13 +764,19 @@ remain fetchable for a 60-second grace period. Storage is bounded to 256 MiB tot
 package, 4,096 files per package and 128 versions, with at most eight pending updates. When full, it refuses a new update
 instead of removing protected graphics; wait for old staged versions to expire or reduce package size.
 
-Create an ElectroNode and add reusable input slots such as `TextureInput1`, `TextureInput2` and
-`DataInput1`. Give each slot that visible name in Nodos. When its URL loads, ElectroNode matches
-the design's declarations to existing slots by name and applies their declared Nodos types.
-A type change preserves the pin identity and disconnects its old wires; an already matching type
-preserves its current value and connections. Missing slots and duplicate names appear in the
-ElectroNode preview. Missing slots are not created automatically; add them in Nodos before using
-the page. URL changes retain the graph's input slots.
+Create an ElectroNode and load the page. ElectroNode matches pins by their exact, case-sensitive
+primary names, such as `TextureInput1` and `DataInput1`. A type change disconnects the old wires.
+A label change keeps the pin identity, value and connections.
+
+To show **Studio camera** on a pin called `TextureInput1`, select that slot under **Live input**
+and enter **Studio camera** in **Display name**. For data pins, edit **Data → Fields → Label**.
+Refresh the preset or load the updated HTML, then choose **Add All Detected Pins** in a compatible
+ElectroNode. This applies the supplied labels to new and existing pins. Loading the page alone
+updates matching pin types. Two pins can share a label because their primary names stay distinct.
+
+Studio includes `displayName` in the page's `nodos-inputs` declarations only for exposed inputs
+with a distinct, nonblank label. Clearing the label in Studio leaves the current Nodos label
+untouched. To remove an existing name in Nodos, reset the display name there.
 
 Use **Data → Nodos inputs** to select which operator fields become input slots. Field keys supply
 the reusable slot names. **Data → Operator controls** still controls which fields playout can edit.
@@ -1064,8 +1070,8 @@ Select a rectangle or another paintable object and open **Resources → Media**.
 | **Other**       | A custom **Input name** such as `WebcamMain` or `Camera A` | No texture pin                    |
 
 Press **Use input here** to apply the source. You can also edit it directly under **Fill → Live input**.
-Use **Studio label** for an optional display name. A Nodos slot shares its label across the set,
-while an Other source keeps its own label. Spaces and Unicode are allowed in custom names.
+**Display name** names a Nodos texture pin for operators and is shared across the template set.
+For an **Other** source, **Studio label** stays local to Studio. Custom names allow spaces and Unicode.
 
 For a camera preview, press **Start webcam** or **Use webcam here**. Both types support a local
 preview. Starting the camera leaves the selected route unchanged. Fit, crop and focal position

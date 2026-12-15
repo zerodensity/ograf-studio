@@ -7,7 +7,11 @@ import {
   getOfflinePreviewFileName,
   type ExportProfileMode,
 } from '@ograf-editor/codegen';
-import { hasElementMediaPaint, type Composition } from '@ograf-editor/scene-model';
+import {
+  hasElementMediaPaint,
+  projectWithNodosLabels,
+  type Composition,
+} from '@ograf-editor/scene-model';
 import { EditorWindowContext } from '../layout/EditorWindow';
 import {
   defaultTemplateExportProfile,
@@ -181,7 +185,11 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
       prepare={(signal, reportProgress) => {
         if (!set)
           return prepareProjectExportFiles(
-            { ...project, mainCompositionId: composition.id, thumbnailFrame: frame },
+            {
+              ...projectWithNodosLabels(project, projectSet),
+              mainCompositionId: composition.id,
+              thumbnailFrame: frame,
+            },
             composition,
             profile,
             { format, signal },

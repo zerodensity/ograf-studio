@@ -302,6 +302,29 @@ describe('Nodos template synchronization', () => {
     );
   });
 
+  it('resends active and inactive presets when only the shared texture label changes', async () => {
+    const { sync, set, first, second } = await setupSet();
+    choose(sync, 0);
+    choose(sync, 1);
+    sync.updateNodosPreferences({ enabled: true });
+    await flush();
+
+    const labels = { TextureInput1: 'Studio camera' };
+    for (const next of [{ ...set, nodosTextureSlotLabels: labels }, set]) {
+      mocks.build.mockClear();
+      mocks.send.mockClear();
+      mocks.set.setState({ projectSet: next });
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(mocks.send).toHaveBeenCalledTimes(2);
+      const snapshots = mocks.build.mock.calls.map(([project]) => project as Project);
+      expect(snapshots.map((project) => project.id).sort()).toEqual([first.id, second.id].sort());
+      for (const snapshot of snapshots)
+        expect(snapshot.nodosTextureSlotLabels).toEqual(next.nodosTextureSlotLabels);
+      expect(first.nodosTextureSlotLabels).toBeUndefined();
+      expect(set.templates.every(({ project }) => !project.nodosTextureSlotLabels)).toBe(true);
+    }
+  });
+
   it('debounces consecutive edits and publishes only the latest snapshot', async () => {
     const sync = await import('./nodosSync');
     await flush();

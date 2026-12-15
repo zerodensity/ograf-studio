@@ -264,7 +264,13 @@ export async function buildNodosPreset(
     })),
     {
       path: NODOS_RENDERER_PAGE,
-      base64: textToBase64(buildNodosRendererPage(artifacts.manifest.name, snapshotComposition)),
+      base64: textToBase64(
+        buildNodosRendererPage(
+          artifacts.manifest.name,
+          snapshotComposition,
+          artifacts.nodosInputContract,
+        ),
+      ),
     },
   ];
   return { preset: buildNodosPresetDefinition(snapshotComposition, options), files, compatibility };

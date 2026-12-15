@@ -8,6 +8,7 @@ import {
   type Composition,
   type FieldDefinition,
   type FieldValue,
+  type NodosTextureSlotLabels,
 } from '@ograf-editor/scene-model';
 import { fieldExposedToOgraf, publicFieldValueForExport } from './compileDataSchema';
 
@@ -21,9 +22,23 @@ export function nodosInputNameError(name: string): string | undefined {
     : undefined;
 }
 
+export interface NodosInputDeclaration {
+  name: string;
+  type: string;
+  displayName?: string;
+}
+
+// An invalid label would make ElectroNode reject the entire page. Keep the pin usable
+// and omit the optional metadata just as we do for an unlabeled input.
+function nodosDisplayName(name: string, label?: string): string | undefined {
+  const displayName = typeof label === 'string' ? label.trim() : '';
+  if (!displayName || displayName === name || displayName.includes('\0')) return undefined;
+  return new TextEncoder().encode(displayName).length <= 32768 ? displayName : undefined;
+}
+
 export type NodosInputContract =
   | {
-      inputs: Array<{ name: string; type: string }>;
+      inputs: NodosInputDeclaration[];
       wrapped: Record<string, WrappedArrays>;
       exposure: Record<string, PublicValueShape>;
       liveMediaElementTag: string;
@@ -155,25 +170,27 @@ function reservedFieldError(fields: readonly FieldDefinition[]): string | undefi
 export function buildNodosInputContract(
   composition: Composition,
   liveCompositions: readonly Composition[] = [composition],
+  textureLabels?: Readonly<NodosTextureSlotLabels>,
 ): NodosInputContract {
   composition = compositionWithShaderParameterFields(composition);
   const fields = nodosDataFields(composition);
   const reserved = reservedFieldError(fields);
   if (reserved) return { error: reserved };
-  const inputs = new Map<string, string>();
-  const add = (name: string, type: string): string | undefined => {
+  const inputs = new Map<string, NodosInputDeclaration>();
+  const add = (name: string, type: string, label?: string): string | undefined => {
     const nameError = nodosInputNameError(name);
     if (nameError) return nameError;
-    if (inputs.has(name) && inputs.get(name) !== type)
+    if (inputs.has(name) && inputs.get(name)?.type !== type)
       return `Nodos input "${name}" has conflicting types.`;
-    inputs.set(name, type);
+    const displayName = nodosDisplayName(name, label);
+    inputs.set(name, displayName ? { name, type, displayName } : { name, type });
     if (inputs.size > 64) return 'A Nodos page supports at most 64 input slots.';
     return undefined;
   };
   for (const field of fields) {
     const error =
       validateNodosDefault(field, publicFieldValueForExport(field, field.defaultValue)) ??
-      add(field.key, nodosTypeName(field));
+      add(field.key, nodosTypeName(field), field.label);
     if (error) return { error };
   }
   const paints = liveCompositions.flatMap((source) => [
@@ -200,11 +217,12 @@ export function buildNodosInputContract(
     // An untyped source retains the historical binding, including saved custom tags.
     if (source.inputType === 'other') continue;
     const routeError = source.inputType === undefined ? undefined : liveInputError(source);
-    const error = routeError ?? add(source.tag, 'nos.sys.vulkan.Texture');
+    const error =
+      routeError ?? add(source.tag, 'nos.sys.vulkan.Texture', textureLabels?.[source.tag]);
     if (error) return { error };
   }
   return {
-    inputs: [...inputs].map(([name, type]) => ({ name, type })),
+    inputs: [...inputs.values()],
     wrapped: Object.fromEntries(
       fields.flatMap((field) => {
         const shape = wrappedArrays(field);
@@ -224,8 +242,9 @@ export function buildNodosInputContract(
 /** Required existing slots, exposed by the page when its URL is loaded in ElectroNode. */
 export function buildNodosInputDeclarations(
   composition: Composition,
-): Array<{ name: string; type: string }> {
-  const contract = buildNodosInputContract(composition);
+  textureLabels?: Readonly<NodosTextureSlotLabels>,
+): NodosInputDeclaration[] {
+  const contract = buildNodosInputContract(composition, undefined, textureLabels);
   if ('error' in contract) throw new Error(contract.error);
   return contract.inputs;
 }

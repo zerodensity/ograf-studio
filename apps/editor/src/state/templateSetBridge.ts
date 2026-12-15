@@ -277,6 +277,7 @@ function snapshot(
           id: set.id,
           name: set.name,
           outputLayer: resolveOutputLayer(set.outputLayer),
+          nodosTextureSlotLabels: set.nodosTextureSlotLabels,
           storage: {
             defaultArchiveMode: 'compact',
             archiveSchemaVersion,

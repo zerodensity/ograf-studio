@@ -566,16 +566,19 @@ export function useAgentBridge(): void {
       socket.send(JSON.stringify(payload));
       return true;
     };
-    const componentGraphContext = () => {
+    const editorSetContext = () => {
       const { projectSet, activeTemplateId } = useProjectSetStore.getState();
       const active = projectSet?.templates.find((template) => template.id === activeTemplateId);
-      if (!projectSet || !active) return null;
-      return createComponentGraphContext(
-        active.project.id,
-        projectSet.templates.map((template) => template.id),
-        projectSet.transitionLogic,
-        componentLibraryFromTemplates(projectSet),
-      );
+      if (!projectSet || !active) return { componentGraphContext: null };
+      return {
+        componentGraphContext: createComponentGraphContext(
+          active.project.id,
+          projectSet.templates.map((template) => template.id),
+          projectSet.transitionLogic,
+          componentLibraryFromTemplates(projectSet),
+        ),
+        nodosTextureSlotLabels: projectSet.nodosTextureSlotLabels,
+      };
     };
     const unsubscribeGraph = useProjectSetStore.subscribe((state, previous) => {
       if (
@@ -583,7 +586,7 @@ export function useAgentBridge(): void {
         state.activeTemplateId === previous.activeTemplateId
       )
         return;
-      send({ type: 'editor.component-graph', componentGraphContext: componentGraphContext() });
+      send({ type: 'editor.component-graph', ...editorSetContext() });
     });
     const syncProject = () => {
       window.clearTimeout(syncTimer);
@@ -591,7 +594,7 @@ export function useAgentBridge(): void {
       send({
         type: 'editor.project',
         project: useProjectStore.getState().project,
-        componentGraphContext: componentGraphContext(),
+        ...editorSetContext(),
         reason: 'UI edit',
       });
     };
@@ -629,7 +632,7 @@ export function useAgentBridge(): void {
         send({
           type: 'editor.hello',
           project: useProjectStore.getState().project,
-          componentGraphContext: componentGraphContext(),
+          ...editorSetContext(),
           capabilities: [
             'template-sets-v1',
             TEMPLATE_TRANSFER_CAPABILITY,
@@ -795,7 +798,7 @@ export function useAgentBridge(): void {
             send({
               type: 'editor.project',
               project: useProjectStore.getState().project,
-              componentGraphContext: componentGraphContext(),
+              ...editorSetContext(),
               reason: `Rejected unsafe editor update: ${detail}`,
             });
             return;
@@ -949,7 +952,7 @@ export function useAgentBridge(): void {
                     ...(message.request.action === 'transfer-commit'
                       ? {
                           project: useProjectStore.getState().project,
-                          componentGraphContext: componentGraphContext(),
+                          ...editorSetContext(),
                         }
                       : {}),
                   });
@@ -976,7 +979,7 @@ export function useAgentBridge(): void {
                   ...(message.request.action === 'command'
                     ? {
                         project: useProjectStore.getState().project,
-                        componentGraphContext: componentGraphContext(),
+                        ...editorSetContext(),
                       }
                     : {}),
                 });

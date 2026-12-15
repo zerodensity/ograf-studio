@@ -145,9 +145,10 @@ Presets contain only `URL` and `Resolution` settings. The page's `nodos-inputs` 
 selected data fields and live textures routed to Nodos. New live sources must use
 `inputType: "nodos"` with `TextureInput1` through `TextureInput16`, or `inputType: "other"`
 for custom feeds without Nodos pins. Untyped legacy inputs keep their previous routing.
-The companion ElectroNode host matches
-these declarations to pre-existing manually created slots by name; missing slots are not created
-automatically. Choose fields in **Data → Nodos inputs** from those exposed in Operator controls.
+ElectroNode matches primary pin names exactly. Use the field `label` or the Nodos slot's **Display name**
+for a human-readable `displayName`. Labels may repeat. Never route by label. In a compatible host,
+**Add All Detected Pins** applies declared labels, preserving existing names where omitted.
+Choose fields in **Data → Nodos inputs** from those exposed in Operator controls.
 New templates start with no data inputs selected. Older templates keep their previous declarations
 until the user changes that selection.
 Omit internal top-level fields and recursively remove internal descendants from object/array
