@@ -111,9 +111,7 @@
         min-width: 0;
         resize: vertical;
       }
-      /*
-       * Dock operators can show either monitor on its own or both side by side.
-       */
+      /* The Dock shows Preview on its own or alongside Program. */
       :root[data-dock] #layout {
         display: grid;
         /* Keep the monitor columns in place and give only the selected edge a sidebar. */
@@ -134,9 +132,7 @@
         grid-column: 3;
         border-left: 1px solid #2a2f38;
       }
-      :root[data-dock]
-        #layout:where([data-preview], [data-dock-workflow='single'][data-dock-monitor='preview'])
-        #preview-stage {
+      :root[data-dock] #layout:where([data-preview], [data-dock-workflow='single']) #preview-stage {
         position: relative;
         display: grid;
         place-content: center;
@@ -192,16 +188,18 @@
       #dock-transport > [data-deck='preview'] {
         grid-column: 1;
       }
-      #dock-transport > [data-deck='program'] {
+      #dock-transport > .deck-row[data-deck='program'] {
         grid-column: -2 / -1;
       }
-      #layout[data-dock-workflow='single'][data-dock-monitor='program']
+      #layout[data-dock-workflow='single']
         #dock-transport
-        > [data-deck='preview'],
-      #layout[data-dock-workflow='single'][data-dock-monitor='preview']
-        #dock-transport
-        > [data-deck='program'] {
+        > .deck-row[data-deck='program']:not(.dock-program-lane),
+      #layout[data-dock-workflow='single'] .dock-program-lane > :not(.dock-lane-take) {
         display: none;
+      }
+      #layout[data-dock-workflow='single'] #dock-transport > .dock-program-lane {
+        grid-row: 2;
+        grid-template-columns: minmax(0, 1fr);
       }
       #dock-transport :is(.dock-transport-update, #dock-program-take) {
         grid-column: 1 / -1;
@@ -280,9 +278,6 @@
       #dock-workflow {
         width: 152px;
       }
-      #dock-monitor {
-        width: 88px;
-      }
       #dock-templates-position {
         width: 68px;
       }
@@ -293,25 +288,11 @@
         outline: 2px solid var(--accent);
         outline-offset: 1px;
       }
-      :root[data-dock]
-        #layout[data-dock-workflow='single']
-        :is(#stage, #program-caption, #preview-stage, #preview-caption) {
+      :root[data-dock] #layout[data-dock-workflow='single'] :is(#preview-stage, #preview-caption) {
         grid-column: 2 / 4;
-        border-left: 0;
       }
       :root[data-dock]
-        #layout[data-dock-workflow='single'][data-dock-monitor='program']
-        :is(
-          #preview-stage,
-          #preview-caption,
-          .dock-native-deck[data-deck='preview']:not([data-next-template='true'])
-        ),
-      :root[data-dock]
-        #layout[data-dock-workflow='single'][data-dock-monitor='program']
-        #operator-fields
-        [data-deck='preview']:not(.dock-native-deck),
-      :root[data-dock]
-        #layout[data-dock-workflow='single'][data-dock-monitor='preview']
+        #layout[data-dock-workflow='single']
         :is(#stage, #program-caption, #shared-pointer, #operator-fields [data-deck='program']) {
         display: none !important;
       }
@@ -461,7 +442,8 @@
       .dock-native-action-fields {
         display: contents;
       }
-      #dock-program-take {
+      #dock-program-take,
+      #layout[data-dock-workflow='single'] .dock-lane-take {
         width: 100%;
         border-color: #bc6767;
         background: #603139;
@@ -538,13 +520,6 @@
         <select id="dock-workflow">
           <option value="dual">Preview + Program</option>
           <option value="single">Single monitor</option>
-        </select>
-      </label>
-      <label id="dock-monitor-control" hidden>
-        <span>Monitor</span>
-        <select id="dock-monitor">
-          <option value="program">Program</option>
-          <option value="preview">Preview</option>
         </select>
       </label>
       <label id="dock-templates-position-control">
