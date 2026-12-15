@@ -1,7 +1,7 @@
 import { PassThrough } from 'node:stream';
 import type { ReadStream, WriteStream } from 'node:tty';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { formatTerminalQr, showTerminalQr } from './terminalQr';
+import { formatTerminalLinks, formatTerminalQr, showTerminalQr } from './terminalQr';
 
 describe('terminal QR', () => {
   it('fits the longest IPv4 viewer URL in 80 columns with a quiet zone', () => {
@@ -43,14 +43,10 @@ function terminal() {
   const frames: string[] = [];
   output.on('data', (chunk: Buffer) => frames.push(chunk.toString()));
   const shutdown = vi.fn();
-  const start = (urls = links) =>
-    showTerminalQr(
-      urls,
-      shutdown,
-      input as unknown as ReadStream,
-      output as unknown as WriteStream,
-    );
-  return { input, output, frames, start, shutdown };
+  const streams = [input as unknown as ReadStream, output as unknown as WriteStream] as const;
+  const start = (urls = links) => showTerminalQr(urls, shutdown, ...streams);
+  const summary = (urls = links) => formatTerminalLinks(urls, ...streams);
+  return { input, output, frames, start, shutdown, summary };
 }
 
 describe('terminal QR selector', () => {
@@ -60,40 +56,54 @@ describe('terminal QR selector', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('cycles the actual playout URLs in place, handles shortcuts and restores stdin', () => {
-    const { input, output, frames, start, shutdown } = terminal();
+  it('switches destinations in place, remembers each option and restores stdin', () => {
+    const { input, output, frames, start, shutdown, summary } = terminal();
+    expect(summary().split('\n')).toEqual([
+      `Output:     ${links.outputUrl}`,
+      `Controller: ${links.operatorUrl}`,
+    ]);
     const close = start();
     try {
       expect(input.setRawMode).toHaveBeenCalledWith(true);
-      expect(frames[0]).toContain('[1 Viewer]  2 Output  3 Operator  4 Dock');
-      expect(frames[0]).toContain('Arrows or 1-4');
-      expect(frames[0]).toContain(links.viewerUrl);
-      expect(frames[0]!.split('\n').length).toBeLessThanOrEqual(24);
-      input.write('\x1b[D'); // Left wraps to Dock
-      input.write('\x1b[C'); // Right wraps to Viewer
-      input.write('\x1b[B'); // Down
-      input.write('\x1b[A'); // Up
-      input.write('3241');
-      const paths = [
-        'dock',
-        'preview',
-        'output',
-        'preview',
-        'control',
-        'output',
-        'dock',
-        'preview',
+      expect(frames[0]).toContain('[Output]  Controller');
+      expect(frames[0]).toContain('[ ] Interactive preview');
+      expect(frames[0]).toContain('Arrows select | Space toggles');
+      expect(frames[0]).toContain(links.outputUrl);
+      input.write(' ');
+      expect(frames.at(-1)).toContain('[x] Interactive preview');
+      input.write('\x1b[D');
+      expect(frames.at(-1)).toContain('Output  [Controller]');
+      expect(frames.at(-1)).toContain('[ ] Compact dock layout (for OBS, vMix, etc.)');
+      input.write(' ');
+      expect(frames.at(-1)).toContain('[x] Compact dock layout');
+      input.write('\x1b[C');
+      input.write('\x1b[B');
+      input.write('\x1b[A');
+      input.write(' ');
+      input.write('\x1b[C');
+      const { outputUrl, viewerUrl, operatorUrl, dockUrl } = links;
+      const urls = [
+        outputUrl,
+        viewerUrl,
+        operatorUrl,
+        dockUrl,
+        viewerUrl,
+        dockUrl,
+        viewerUrl,
+        outputUrl,
+        dockUrl,
       ];
-      expect(frames).toHaveLength(paths.length + 1);
-      paths.forEach((path, i) => {
-        const url = `http://192.168.1.9:4320/${path}/`;
-        const frame = frames[i + 1]!;
-        expect(frame.startsWith(`\x1b[${frames[i]!.split('\n').length - 1}F\x1b[J`)).toBe(true);
+      expect(frames).toHaveLength(urls.length);
+      urls.forEach((url, i) => {
+        const frame = frames[i]!;
+        if (i)
+          expect(frame.startsWith(`\x1b[${frames[i - 1]!.split('\n').length - 1}F\x1b[J`)).toBe(
+            true,
+          );
+        expect(frame.split('\n').length).toBeLessThanOrEqual(24);
         expect(frame).toContain(url);
-        expect(frame).toContain(formatTerminalQr(url, 79, 20).text.replaceAll('\n', '\r\n'));
+        expect(frame).toContain(formatTerminalQr(url, 79, 19).text.replaceAll('\n', '\r\n'));
       });
-      input.write('11x5');
-      expect(frames).toHaveLength(paths.length + 1);
       input.write('\x03');
       expect(shutdown).toHaveBeenCalledOnce();
     } finally {
@@ -104,6 +114,21 @@ describe('terminal QR selector', () => {
     expect(output.listenerCount('resize')).toBe(0);
   });
 
+  it('keeps the four original direct shortcuts without changing the two primary choices', () => {
+    const { input, frames, start } = terminal();
+    const close = start();
+    try {
+      input.write('1234');
+      input.write('44x5');
+      expect(frames).toHaveLength(5);
+      [links.viewerUrl, links.outputUrl, links.operatorUrl, links.dockUrl].forEach((url, i) => {
+        expect(frames[i + 1]).toContain(url);
+      });
+    } finally {
+      close?.();
+    }
+  });
+
   it('keeps the selected target when resizing from too small to full height', () => {
     const { input, output, frames, start } = terminal();
     output.columns = 28;
@@ -111,10 +136,16 @@ describe('terminal QR selector', () => {
     try {
       input.write('3');
       expect(frames.at(-1)).toContain('Enlarge the terminal');
+      output.columns = 40;
+      output.emit('resize');
+      expect(frames.at(-1)).toContain('[ ] Compact dock (OBS, vMix)');
+      expect(frames.at(-1)).toContain(
+        formatTerminalQr(links.operatorUrl, 39, 19).text.replaceAll('\n', '\r\n'),
+      );
       output.columns = 80;
       output.rows = 48;
       output.emit('resize');
-      expect(frames.at(-1)).toContain('[3 Operator]');
+      expect(frames.at(-1)).toContain('Output  [Controller]');
       expect(frames.at(-1)).toContain(
         formatTerminalQr(links.operatorUrl).text.replaceAll('\n', '\r\n'),
       );
@@ -123,11 +154,13 @@ describe('terminal QR selector', () => {
     }
   });
 
-  it('preserves the static Viewer code when stdin is redirected', () => {
-    const { input, frames, start } = terminal();
+  it('keeps a static Output code and lists alternate addresses when stdin is redirected', () => {
+    const { input, frames, start, summary } = terminal();
     input.isTTY = false;
     expect(start()).toBeUndefined();
-    expect(frames[0]).toContain(links.viewerUrl);
+    expect(summary()).toContain(links.viewerUrl);
+    expect(summary()).toContain(links.dockUrl);
+    expect(frames[0]).toContain(links.outputUrl);
     expect(frames[0]).not.toContain('Arrows');
     expect(input.setRawMode).not.toHaveBeenCalled();
   });
@@ -135,7 +168,7 @@ describe('terminal QR selector', () => {
   it('skips loopback, redirected output and terminals without colour', () => {
     const { input, output, frames, start } = terminal();
     for (const host of ['127.0.0.1', '[::1]'])
-      start({ ...links, viewerUrl: `http://${host}:4320/preview/` });
+      start({ ...links, outputUrl: `http://${host}:4320/output/` });
     output.isTTY = false;
     start();
     output.isTTY = true;

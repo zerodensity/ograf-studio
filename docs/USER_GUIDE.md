@@ -620,36 +620,33 @@ use your browser's Downloads list to locate the file. Keep Studio's tab in front
 
 ### Show the Live session in OBS
 
-To open the session on a phone or tablet on the same network, go to **Preview & Export → Export**.
-Select the circle beside a link to show its QR code. Only one code is visible at a time.
-**Dock** is selected first and opens the controls. Choose **Output** for the transparent graphic.
-If the Dock asks to pair, choose **Create pairing code** in Studio and enter the code on the device.
+Go to **Preview & Export → Export**. Choose one of two links and set its option before you
+open it, copy it or scan its QR code. Changing an option changes the link in Studio. It leaves
+the live graphic and already open pages alone.
 
-In the standalone server terminal, use the **arrow keys** to cycle through QR codes or press
-**1** for Viewer, **2** for Output, **3** for Operator or **4** for Dock. This changes only the
-code on screen. **Ctrl+C** stops the server. If the code doesn't fit, enlarge the terminal.
+| Link           | Default                                                  | Optional mode                                                                              |
+| -------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| **Output**     | A transparent graphic that follows Program               | **Interactive preview** opens a monitor with a black background. Right-click for controls. |
+| **Controller** | Full playout page. Right-click the graphic for controls. | **Compact dock layout** keeps controls visible in a panel for OBS, vMix and other mixers.  |
 
-QR codes require a network address. If the links point to this computer only, restart Studio with
-`--playout-host <LAN IPv4>` using this computer's address on the network.
+For an OBS Browser Source, leave **Interactive preview** off and choose **Copy** beside **Output**.
+Paste the URL into the source and set its width and height to the template's output size.
+The graphic appears above the other sources. Take it in or out from Studio or Controller.
+Publishing another document updates the graphic at the same URL. Keep Studio running while on air.
 
-The **Export** section in **Preview & Export** lists an **Output link** beside the viewer and operator
-links. Choose **Copy** beside **Output link**, add a **Browser** source in OBS, paste the link as its URL and
-set the source's width and height to the template's output size. The page shows the graphic alone
-on a transparent background, so the layers below it in OBS stay visible.
+For an OBS custom browser dock, check **Compact dock layout** and choose **Copy** beside
+**Controller**. Open **Docks → Custom Browser Docks…** in OBS, name the dock and paste the URL.
+The compact dock opens directly on the Studio computer unless you start Studio with
+`--require-dock-pairing`. The full Controller and remote docks require pairing.
 
-Take graphics in and out, and update their data, from the **Live** screen or the operator link. The
-output follows them and has no controls of its own. Publishing another document in Studio updates
-the graphic at the same link. Keep the Studio server running while the source is on air. Any browser
-source that accepts a URL works the same way, such as one in a vision mixer.
+On the same network, select the circle beside a link to show its QR code. Only one code appears
+at a time. If the links work only on this computer, restart Studio with
+`--playout-host <LAN IPv4>` using this computer's network address.
 
-To control the session from inside OBS, choose **Copy** beside **Dock link**, open **Docks → Custom Browser
-Docks…** in OBS, give the dock a name and paste the link as its URL. The dock and operator links
-use the fixed paths **`/dock/`** and **`/control/`** on the shared playout address and stay the same
-after Studio restarts.
-
-The Dock opens directly on the Studio computer. Pairing is required for the Operator link and for
-a Dock running on a different computer. To require pairing on the Studio computer as well, start
-Studio with `--require-dock-pairing`.
+In the standalone terminal, use the **arrow keys** to switch between **Output** and **Controller**.
+Press **Space** to toggle the selected option. Each keeps its own setting. Direct shortcuts still
+work with **1** for interactive preview, **2** for clean output, **3** for the full controller
+and **4** for the compact dock. Enlarge the terminal if the code doesn't fit. **Ctrl+C** stops Studio.
 
 When a page asks to pair, choose **Create pairing code** beside Studio's playout links and enter the
 eight-digit code there. It expires after five minutes, works once, and creating another code replaces
@@ -664,8 +661,8 @@ The dock shows two small monitors, **Preview** and **Program**. Playback buttons
 below the monitors, followed by data fields and custom actions. The controls are grouped into two
 sets:
 
-- **Program** buttons act on the Live session, so the Output link and every viewer follow, as do
-  the controls in Studio.
+- **Program** buttons act on the Live session. Clean output always follows Program. Interactive
+  previews follow when **Sync viewers** is checked.
 - **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
   them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
 

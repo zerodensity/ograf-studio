@@ -120,8 +120,13 @@ while the default remains suitable for a console or background process. Run
 
 ### View Studio's Live preview on the LAN
 
-Start Studio normally. The console prints a fixed viewer URL and shows its QR in a color
-terminal when a private LAN address is available. Open the viewer URL in a browser or scan the QR.
+Studio groups the fixed links under **Output** and **Controller**. The default URLs are
+`/output/` and `/control/`. **Interactive preview** selects the viewer at `/preview/`.
+**Compact dock layout** selects `/dock/` for OBS, vMix and other mixers. These options only
+select addresses. They leave the shared session, access rules and previously saved links intact.
+
+With a LAN address and an interactive color terminal, use the arrows to select a destination
+and Space to toggle its mode. The terminal shows one QR code for the selected URL.
 The viewer waits until Studio opens a template with playout content. Starting an empty template
 keeps any existing shared session on air until the new template has content to publish.
 
@@ -132,8 +137,8 @@ The designer can keep editing the source document separately. Opening another te
 the viewer at the same URL.
 
 Use the viewer on a trusted LAN. Anyone who can reach its URL can watch and retrieve the browser's
-playback files, including packaged assets and authored data defaults. Studio and the separate
-**Operator link** control the shared session. Right-click the output to open remote controls.
+playback files, including packaged assets and authored data defaults. Run the shared session from
+Studio or **Controller**. Right-click the graphic in the full controller to open the controls.
 With **Sync viewers** checked, viewers follow the shared session and their playout controls are
 read-only. Uncheck it to give each viewer their own controls and data, then check it again to restore
 the operator's current output on every viewer. Independent controls act only in that browser.
@@ -149,14 +154,13 @@ Studio Data Connections run from the editor tab and send their latest exposed va
 from playout commands. Each browser renders at its own cadence. If a browser cannot start
 playback, **Retry preview** reloads the current session in that browser.
 
-The console also prints an **Output** URL, and the **Live** screen lists it as **Output link**.
-It serves the same session as the graphic alone on a transparent page, for a browser source in OBS
-or a vision mixer: it has no controls, status text or operator pointer, and it is view-only. The
+The default **Output** link serves the shared graphic on a transparent page for a browser source
+in OBS or a vision mixer. It has no controls, status text or operator pointer. The
 output follows Studio and the operator even while **Sync viewers** is unchecked. It reports a
 graphic that fails to load in the browser console; reload the source to try again.
 
-The **Dock link** is the operator page laid out as a panel for a custom browser dock in OBS: its
-controls stay open below two monitors. **Program** is the shared session. **Preview** is a second
+The **Compact dock layout** keeps controls visible in an OBS custom browser dock or a vMix panel.
+**Program** is the shared session. **Preview** is a second
 copy of the graphic that the page loads for itself, off air; the **Preview** set of buttons runs
 its commands on that copy only and sends nothing to the server, so no other page sees them. The
 dock therefore runs two copies of the graphic.
@@ -165,7 +169,7 @@ The fixed operator and dock entry points are `/control/` and `/dock/` on the sha
 listener. A Dock browser connecting directly from the Studio computer opens without a code.
 Launch Studio with `--require-dock-pairing` to require pairing there too. The server compares the
 connection's TCP endpoints with the bound interface to recognize same-computer traffic, so a
-reverse proxy on the Studio computer should use `--require-dock-pairing`. The Operator link and
+reverse proxy on the Studio computer should use `--require-dock-pairing`. The full controller and
 connections from other computers require pairing.
 
 `POST /api/shared-playout/pairing-code` is a same-origin Studio request without a body and returns

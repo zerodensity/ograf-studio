@@ -27,63 +27,108 @@ function PlayoutQr({ label, url }: { label: string; url: string }) {
 function PlayoutDestinations({
   links,
   onCopy,
+  onSelect,
 }: {
   links: PlayoutLinks;
   onCopy: (label: string, url: string) => void;
+  onSelect: () => void;
 }) {
   const group = useId();
-  const [selected, setSelected] = useState('Dock');
+  const [selected, setSelected] = useState<'Output' | 'Controller'>('Output');
+  const [interactive, setInteractive] = useState(false);
+  const [compact, setCompact] = useState(false);
   const { origin, hostname } = new URL(links.outputUrl);
   const local = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.');
-  const destinations = [
-    { label: 'Viewer', url: links.viewerUrl, path: '/preview/' },
-    { label: 'Output', url: links.outputUrl, path: '/output/' },
-    { label: 'Operator', url: links.operatorUrl, path: '/control/' },
-    { label: 'Dock', url: links.dockUrl, path: '/dock/' },
-  ];
+  const output = {
+    label: 'Output',
+    option: 'Interactive preview',
+    checked: interactive,
+    setChecked: setInteractive,
+    url: interactive ? links.viewerUrl : links.outputUrl,
+    path: interactive ? '/preview/' : '/output/',
+    hint: interactive
+      ? 'Right-click the preview for controls. Turn off Sync viewers to rehearse independently.'
+      : 'Use Output as a transparent browser source. It always follows Program.',
+  } as const;
+  const controller = {
+    label: 'Controller',
+    option: 'Compact dock layout',
+    checked: compact,
+    setChecked: setCompact,
+    url: compact ? links.dockUrl : links.operatorUrl,
+    path: compact ? '/dock/' : '/control/',
+    hint: compact
+      ? 'Add Controller as a custom browser dock to keep the controls visible.'
+      : 'Right-click the graphic in Controller to open the playout controls.',
+  } as const;
+  const active = selected === 'Output' ? output : controller;
+  const select = (label: typeof selected) => {
+    setSelected(label);
+    onSelect();
+  };
   // Never encode a legacy bookmark containing an operator key.
-  const scannable = destinations.filter(({ url, path }) => !local && url === origin + path);
-  const active = scannable.find(({ label }) => label === selected) ?? scannable[0];
+  const canScan = !local && active.url === origin + active.path;
   return (
-    <div className="preview-playout-links">
-      <div className="preview-playout-destinations" role="group" aria-label="Playout links">
-        {destinations.map((destination) => {
-          const { label, url } = destination;
-          return (
-            <div className="preview-controls-row" key={label}>
-              {active && (
+    <>
+      <div className="preview-playout-links">
+        <div className="preview-playout-destinations" role="group" aria-label="Playout links">
+          {[output, controller].map(({ label, option, checked, setChecked, url, path }) => (
+            <div className="preview-playout-destination" key={label}>
+              <div className="preview-controls-row">
+                {!local && (
+                  <input
+                    type="radio"
+                    name={group}
+                    aria-label={`Show ${label} QR code`}
+                    title={`Show ${label} QR code`}
+                    disabled={url !== origin + path}
+                    checked={selected === label}
+                    onChange={() => select(label)}
+                  />
+                )}
+                <a href={url} target="_blank" rel="noreferrer" onClick={() => select(label)}>
+                  {label}
+                </a>
+                <button
+                  type="button"
+                  aria-label={`Copy ${label.toLowerCase()} link`}
+                  onClick={() => {
+                    select(label);
+                    onCopy(checked ? option : label, url);
+                  }}
+                >
+                  Copy
+                </button>
+              </div>
+              <label className="preview-playout-option">
                 <input
-                  type="radio"
-                  name={group}
-                  aria-label={`Show ${label} QR code`}
-                  title={`Show ${label} QR code`}
-                  disabled={!scannable.includes(destination)}
-                  checked={active === destination}
-                  onChange={() => setSelected(label)}
+                  type="checkbox"
+                  checked={checked}
+                  onChange={(event) => {
+                    setChecked(event.currentTarget.checked);
+                    select(label);
+                  }}
                 />
-              )}
-              <a href={url} target="_blank" rel="noreferrer">
-                {label} link
-              </a>
-              <button
-                type="button"
-                aria-label={`Copy ${label.toLowerCase()} link`}
-                onClick={() => onCopy(label, url)}
-              >
-                Copy
-              </button>
+                <span>
+                  {option}
+                  {label === 'Controller' && <small> (for OBS, vMix, etc.)</small>}
+                </span>
+              </label>
             </div>
-          );
-        })}
+          ))}
+        </div>
+        {canScan && (
+          <PlayoutQr label={active.checked ? active.option : active.label} url={active.url} />
+        )}
       </div>
-      {active && <PlayoutQr label={active.label} url={active.url} />}
+      <p className="preview-export-status">{active.hint}</p>
       {local && (
         <p className="preview-export-status">
-          These links work only on this computer. To show QR codes for other devices, start Studio
-          with <code>--playout-host &lt;LAN IPv4&gt;</code>.
+          These links work only on this computer. To scan from another device, start Studio with{' '}
+          <code>--playout-host &lt;LAN IPv4&gt;</code>.
         </p>
       )}
-    </div>
+    </>
   );
 }
 
@@ -170,20 +215,10 @@ export function SharedPlayoutLinks() {
             {preparingName
               ? `Preparing “${preparingName}” for the shared Live session…`
               : publicationName
-                ? `The viewer link shows the shared Live session for “${publicationName}”.`
+                ? `Sharing “${publicationName}” in the Live session.`
                 : 'Open a template to start the shared Live session.'}
           </p>
-          <PlayoutDestinations links={links} onCopy={copyLink} />
-          <p className="preview-export-status">
-            Add the output link as a browser source in OBS or a vision mixer. It shows the graphic
-            alone on a transparent page and follows this Live session.
-          </p>
-          <p className="preview-export-status">
-            Add the dock link as a custom browser dock in OBS to control this session from there.
-            {links.dockPairingRequired === false &&
-              ' The Dock opens directly on the Studio computer.'}{' '}
-            The fixed dock and operator links stay the same after Studio restarts.
-          </p>
+          <PlayoutDestinations links={links} onCopy={copyLink} onSelect={() => setCopyStatus('')} />
           <div className="preview-controls-row">
             <button type="button" disabled={pairingBusy} onClick={() => void createPairingCode()}>
               {pairingBusy
@@ -200,9 +235,10 @@ export function SharedPlayoutLinks() {
             )}
           </div>
           <p className="preview-export-status">
-            When the Operator link or Dock asks to pair, enter the code in that browser. Each code
-            works once and expires after five minutes. Creating a new code replaces the previous
-            one. OBS and Chrome pair separately, and each remembers pairing on reload.
+            If Controller asks to pair, enter the code in that browser. Each code works once for
+            five minutes. A new code replaces the previous one.
+            {links.dockPairingRequired === false &&
+              ' The compact dock opens directly on the Studio computer.'}
           </p>
           {pairingStatus && (
             <p className="preview-export-status" role="status">

@@ -416,18 +416,51 @@ async function checkPreview(chrome, origin) {
       return true;
     }, playoutLinks),
   );
-  const pairing = await waitFor('the pairing code and fixed links in Studio', () =>
-    evaluate((selector) => {
-      const section = document.querySelector(selector);
-      const code = section?.querySelector('[aria-label="Browser pairing code"]')?.textContent;
-      if (!code) return null;
-      const links = Array.from(section.querySelectorAll('a'));
-      const dockUrl = links.find((link) => link.textContent.trim() === 'Dock link')?.href;
-      const operatorUrl = links.find((link) => link.textContent.trim() === 'Operator link')?.href;
-      return dockUrl && operatorUrl ? { code, dockUrl, operatorUrl } : null;
-    }, playoutLinks),
+  const { code, operatorUrl, outputUrl } = await waitFor(
+    'the pairing code and default links in Studio',
+    () =>
+      evaluate((selector) => {
+        const section = document.querySelector(selector);
+        const code = section?.querySelector('[aria-label="Browser pairing code"]')?.textContent;
+        if (!code) return null;
+        const links = Array.from(section.querySelectorAll('a'));
+        const outputUrl = links.find((link) => link.textContent.trim() === 'Output')?.href;
+        const operatorUrl = links.find((link) => link.textContent.trim() === 'Controller')?.href;
+        return links.length === 2 && outputUrl && operatorUrl
+          ? { code, outputUrl, operatorUrl }
+          : null;
+      }, playoutLinks),
   );
-  await checkBrowserPairing(chrome, pairing);
+  assert.equal(new URL(outputUrl).pathname, '/output/');
+  assert.equal(new URL(operatorUrl).pathname, '/control/');
+  const selectMode = async (option, path) => {
+    await evaluate(
+      (selector, text) => {
+        const labels = Array.from(document.querySelectorAll(`${selector} label`));
+        labels
+          .find((label) => label.textContent.includes(text))
+          .querySelector('input')
+          .click();
+      },
+      playoutLinks,
+      option,
+    );
+    return waitFor(path, () =>
+      evaluate(
+        (selector, pathname) => {
+          const links = Array.from(document.querySelectorAll(`${selector} a`));
+          return links.find((link) => link.pathname === pathname)?.href;
+        },
+        playoutLinks,
+        path,
+      ),
+    );
+  };
+  await selectMode('Interactive preview', '/preview/');
+  const dockUrl = await selectMode('Compact dock layout', '/dock/');
+  assert.equal(await selectMode('Interactive preview', '/output/'), outputUrl);
+  assert.equal(await selectMode('Compact dock layout', '/control/'), operatorUrl);
+  await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl });
 }
 
 const executable = process.argv[2];
