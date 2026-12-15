@@ -262,6 +262,21 @@ It checks generated MCP contract drift, formatting, lint, every workspace typech
 OGraf runtime bundle, and the editor production build. `npm test` also prebuilds the ignored runtime
 bundle so tests work in a fresh clone.
 
+### Ticker pacing
+
+After changing how a native ticker moves, play one in headless Chrome and check every frame:
+
+```powershell
+npm run ticker:pacing
+```
+
+It runs a steady crawl in both directions, headline updates under both update policies and speed
+changes under both. In every frame the track must have moved by its speed times the frame time;
+this holds on any machine. It also counts the frames in which Chrome drew nothing new. Any machine
+loses a frame now and then, so a case that lost frames runs a second time and fails when it loses
+frames again. That verdict needs a GPU; without one, as in CI, add `-- --positions-only`. Set
+`CHROME_PATH` when Chrome is not in its usual place.
+
 ## Authoring skill bundle freshness
 
 Build commands regenerate `skills/ograf-authoring/ograf-authoring.zip` from the canonical skill,

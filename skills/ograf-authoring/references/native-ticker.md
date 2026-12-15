@@ -134,12 +134,15 @@ samples. Explicit timeline sampling and non-realtime OGraf seeking use the same 
 position, independent of earlier seeks.
 
 Ordinary forward samples retain the same compositor animation even after a delayed callback.
+Every compositor animation starts at a set time on the page's clock, so laying the track out
+again, a content update or a speed change continues the same motion without a step. Both update
+policies use this one forward travel; neither loops an animation.
 Explicit paused/backward seeks still resample the requested pose. Prepared cell positions derive
 from fixed pass geometry so floating-point cancellation cannot rewrite their CSS position every
 frame. A busy shader/effect stack can still stall presentation: use native shader fills for
 generative decoration and profile the complete graphic, not only an isolated ticker.
 
-Upcoming items and both repeat seam windows are prepared before they become visible. Fonts,
+Upcoming items are prepared before they become visible. Fonts,
 images, Lottie and shader resources follow the normal readiness gate. Prepared instances are
 bounded at 2048, including repeated copies; excessively dense feeds fail with an actionable error
 instead of silently omitting items. Increase item widths or the gap for an extreme tiny-item feed.
@@ -160,9 +163,16 @@ Use non-inherited content opacity to suppress presentation during preparation; i
 The shader/effect mask capture must ignore that temporary presentation opacity. Verify actual
 rendered text, not just the ticker's bounds, movement or readiness status.
 
-Realtime speed edits retain the live pose where possible. Next appearance preserves admitted
+A speed edit takes effect 100 ms after it arrives, in realtime and in scheduled replay: the
+crawl keeps its pace until then and changes pace without a jump or a repeated frame. A second
+edit inside that time replaces the first. Next appearance preserves admitted
 item geometry across content, width, insertion and removal edits; deterministic seeks must still
 reproduce the requested timestamp and its feed-event history.
+
+If a layer's live content fails during realtime playback, that layer stops updating until the
+next data update and every other layer keeps playing. The graphic reports the reason at once on
+the console and as an `ograf-content-error` event (`detail.message`, `detail.layerId`); Preview &
+Export shows it. Later actions, Take out included, still run.
 
 Compositor travel reduces main-thread sensitivity, but heavy shaders, effects, decoder work and
 display/output cadence can still cause dropped or repeated frames. Do not promise zero stutter

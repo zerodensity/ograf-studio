@@ -1529,7 +1529,8 @@ animate that box using the normal layer controls. In Properties, add and reorder
 Lottie animations, image sequences, shapes or shaders. Each item has an explicit width and an
 optional height. Set widths to fit representative content so live updates retain a stable layout.
 
-**Speed px/s** uses pixels per second at every output FPS, including fractional rates.
+**Speed px/s** uses pixels per second at every output FPS, including fractional rates. A speed
+change during playback takes effect a tenth of a second later, without a jump.
 **Scroll** defaults to right-to-left travel; **Text direction** separately controls automatic, LTR or
 RTL shaping for Arabic, Hebrew and mixed languages. **Entry fade px** and **Exit fade px** make
 content dissolve transparently over the graphics underneath. Their sides follow scrolling
@@ -1545,6 +1546,9 @@ Properties and preview/playout controls show a **pending** count while changes w
 exit or resource preparation. Hover its detail for changed, added and removed counts or a
 preparation error. If scrolling is stopped, changes may remain pending until it resumes.
 Changing a feed does not restart scrolling, delay its Rules or alter authored transitions.
+
+If a ticker's content fails while it is on air, the ticker stops updating until the next data
+update and the rest of the graphic keeps playing. Preview & Export shows the reason at once.
 
 Text supports normal fonts, paint and Text FX. Images retain transparency, fit and source crop.
 Lottie, image sequences and shaders use the same content clock as scrolling. Optional item

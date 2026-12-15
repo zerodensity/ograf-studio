@@ -105,6 +105,8 @@ at the replacement time. Scheduled replay uses that same boundary, including aft
 In-place coordinated updates prepare the complete changed-image batch before applying it; shader
 effect layers animate their visible output while retaining the capture input.
 
+A layer whose live content throws during realtime playback stops updating until the next data update or load. The other layers keep playing and later actions still run. The graphic logs the reason and dispatches a bubbling, composed `ograf-content-error` event with `detail.message` and `detail.layerId`. An exact seek still rejects with the error.
+
 Editable `.ogs` documents retain their animation representation. Rebuilding an exported package embeds the frame player in its self-contained runtime bundle.
 
 ## Prepared instances and GPU completion

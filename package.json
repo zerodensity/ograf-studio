@@ -30,6 +30,7 @@
     "pretest": "npm run build --workspace @ograf-editor/ograf-runtime",
     "test": "vitest run",
     "test:watch": "vitest",
+    "ticker:pacing": "npm run build --workspace @ograf-editor/ograf-runtime && tsx scripts/checkTickerPacing.ts",
     "mcp:start": "npm run build --workspace @ograf-editor/ograf-runtime && npm run start --workspace @ograf-editor/mcp-server",
     "contracts:generate": "tsx scripts/generateMcpContracts.ts",
     "contracts:check": "tsx scripts/generateMcpContracts.ts --check",

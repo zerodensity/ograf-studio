@@ -860,7 +860,11 @@ export function SingleTemplatePreviewExportPanel() {
       if (message) setFullscreenError(message);
     };
     container.addEventListener('ograf-function-error', failed);
-    return () => container.removeEventListener('ograf-function-error', failed);
+    container.addEventListener('ograf-content-error', failed);
+    return () => {
+      container.removeEventListener('ograf-function-error', failed);
+      container.removeEventListener('ograf-content-error', failed);
+    };
   }, [ownerDocument, sharedLiveEnabled]);
 
   useLayoutEffect(() => {

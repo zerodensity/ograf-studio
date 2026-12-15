@@ -64,6 +64,10 @@ const mock = vi.hoisted(() => {
     emit(type: string, event: { pointerType?: string; detail?: number } = {}) {
       for (const listener of this.listeners.get(type) ?? []) listener(event);
     }
+    dispatchEvent(event: Event) {
+      this.emit(event.type, event as unknown as { detail?: number });
+      return true;
+    }
   }
   vi.stubGlobal('HTMLElement', Host);
   vi.stubGlobal('document', { createElement: () => new Host() });
@@ -962,6 +966,73 @@ describe('realtime Media paint playback', () => {
       await graphic.dispose();
     } finally {
       counts.mockRestore();
+    }
+  });
+  it('rests a failing layer, reports it at once and keeps the other layers playing', async () => {
+    const source = mediaDescriptor();
+    const crawl = { ...source.layers[0]!, name: 'Crawl' };
+    const second = { ...source.layers[0]!, id: 'second', name: 'Second' };
+    class Graphic extends GraphicElement {
+      static descriptor = { ...source, layers: [crawl, second] };
+    }
+    const graphic = new Graphic();
+    graphic.connectedCallback();
+    await graphic.load({ renderType: 'realtime', renderCharacteristics: {}, data: {} });
+    const hosts = (graphic.shadowRoot as unknown as InstanceType<typeof mock.Host>).children.filter(
+      (child) => child.style.position === 'absolute',
+    );
+    const reported: Array<{ message: string; layerId?: string }> = [];
+    (graphic as unknown as InstanceType<typeof mock.Host>).addEventListener(
+      'ograf-content-error',
+      (event) => reported.push((event as unknown as CustomEvent).detail),
+    );
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const frame = () => {
+      const count = mock.content.mock.calls.length;
+      const scheduled = mock.frames.findIndex((entry) => entry.name === 'invoke');
+      mock.frames.splice(scheduled, 1)[0]!(performance.now());
+      return mock.content.mock.calls.slice(count).map(([host]) => hosts.indexOf(host));
+    };
+    mock.content.mockImplementation((host: HTMLElement) => {
+      if ((host as unknown) === hosts[0]) throw new Error('Ticker needs more than 2048 items.');
+    });
+    try {
+      expect(frame()).toEqual([0, 1]);
+      expect(reported).toEqual([
+        {
+          message:
+            'Layer "Crawl" stopped updating until the next data update: Ticker needs more than 2048 items.',
+          layerId: crawl.id,
+        },
+      ]);
+      expect(logged).toHaveBeenCalledTimes(1);
+      // The failed layer rests, the other one keeps its frames, and nothing is reported twice.
+      expect(frame()).toEqual([1]);
+      expect(frame()).toEqual([1]);
+      expect(reported).toHaveLength(1);
+      // The graphic still takes an update, whose data lets the layer try again. The same reason
+      // is not reported again.
+      expect(await graphic.updateAction({ data: { headline: 'Next' } })).toMatchObject({
+        statusCode: 200,
+      });
+      expect(frame()).toEqual([0, 1]);
+      expect(frame()).toEqual([1]);
+      expect(reported).toHaveLength(1);
+      // Data that repairs the layer brings it back, and a later failure is reported again.
+      const failing = mock.content.getMockImplementation()!;
+      mock.content.mockImplementation(() => {});
+      await graphic.updateAction({ data: { headline: 'Repaired' } });
+      expect(frame()).toEqual([0, 1]);
+      expect(frame()).toEqual([0, 1]);
+      mock.content.mockImplementation(failing);
+      expect(frame()).toEqual([0, 1]);
+      expect(reported).toHaveLength(2);
+      expect(frame()).toEqual([1]);
+      expect(await graphic.stopAction({ skipAnimation: true })).toMatchObject({ statusCode: 200 });
+      await graphic.dispose();
+    } finally {
+      mock.content.mockReset();
+      logged.mockRestore();
     }
   });
   it('keeps rendering Media frames after load', async () => {
