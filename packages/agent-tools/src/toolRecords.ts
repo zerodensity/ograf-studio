@@ -78,6 +78,7 @@ import {
   getLayerPropertyWithLighting,
   patternLightLoopFrame,
   getLayerAnimatableProperties,
+  getLayerGroups,
   getEbuR95SafeAreas,
   getStylePack,
   getLayerTransformAtFrame,
@@ -763,9 +764,29 @@ async function atomicWrite(
   }
 }
 
+/** Direct membership is separate from transform parenting. Follow parentGroupId for ancestors. */
+function inspectLayerGroups(composition: Composition) {
+  const members = new Map<string, string[]>();
+  for (const layer of composition.layers) {
+    if (!layer.groupId) continue;
+    const ids = members.get(layer.groupId) ?? [];
+    ids.push(layer.id);
+    members.set(layer.groupId, ids);
+  }
+  return getLayerGroups(composition).map(({ id, name, color, collapsed, parentGroupId }) => ({
+    id,
+    name,
+    color,
+    collapsed,
+    parentGroupId,
+    layerIds: members.get(id) ?? [],
+  }));
+}
+
 function inspectComposition(composition: Composition) {
   return {
     id: composition.id,
+    layerGroups: inspectLayerGroups(composition),
     name: composition.name,
     width: composition.width,
     height: composition.height,
@@ -998,6 +1019,8 @@ function projectSnapshotProjection(
         backgroundColor: composition.backgroundColor,
         frameRate: composition.frameRate,
       };
+      if (sections.has('layers'))
+        projectedComposition.layerGroups = inspectLayerGroups(composition);
       if (sections.has('patterns')) projectedComposition.patterns = composition.patterns;
       if (sections.has('plugins')) {
         projectedComposition.rendererPlugins = (composition.rendererPlugins ?? []).map(
@@ -3530,7 +3553,21 @@ export function createOGrafToolRecords(
             exported: false,
           },
           lifecycle: ['add_lifecycle_step', 'set_lifecycle_keyframe', 'remove_lifecycle_step'],
-          canvasGroups: ['group_layers', 'ungroup_layers'],
+          canvasGroups: [
+            'group_layers',
+            'update_layer_group',
+            'move_layer_items',
+            'ungroup_layers',
+            'duplicate_group',
+          ],
+          layerHierarchy: {
+            read: 'Inspect composition.layerGroups or use ograf_get_project include:["layers"] for id, name, color, collapsed, parentGroupId and direct layerIds. Transform parentId is independent.',
+            create:
+              'group_layers layerIds and optional name. Complete selected groups nest. Use the returned id in subsequent calls.',
+            edit: 'update_layer_group groupId and patch with name, hex color, collapsed, visible or locked. Group visibility and lock act on descendants.',
+            move: 'move_layer_items items:[{layerId}|{groupId}] with move before/after and target item, inside with target:{groupId}, or root/up/down/out without target. Display order is front to back.',
+            copy: 'duplicate_group source:{groupId} preserves nested groups and returns copies[].groups mapping old group IDs to new ones. ungroup_layers groupId promotes child groups.',
+          },
           reusableComponents: [
             'save_component',
             'instantiate_component',

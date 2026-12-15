@@ -116,3 +116,24 @@ span. `durationFrames + offsetFrames` must fit the window. For a left-to-right c
 layers with a 3-frame stagger, use 6, 3 and 0 from left to right. Use
 `ograf_get_capabilities sections:["easing"]` for the current catalog and
 `ograf_get_project` `view: "timeline"` and `ograf_capture` `mode: "strip"` to review the baked keys and motion.
+
+## Layer groups
+
+Use `group_layers` with at least two `layerIds` and an optional `name`. A selection that covers
+existing groups nests those groups while preserving their IDs. Grouping alone keeps the layers'
+paint order, authored transforms and transform parents. Read `layerGroups` from
+`ograf_get_project` with `include: ["layers"]`. Follow `parentGroupId` for ancestry. Direct
+`layerIds` can be empty when the group contains only other groups. Address groups by ID, not by
+display name.
+
+- `update_layer_group` takes `groupId` and a `patch` with `name`, `color` (six-digit hex),
+  `collapsed`, `visible` or `locked`. The visibility and lock controls affect descendants.
+- `move_layer_items` takes an `items` array of `{layerId}` or `{groupId}`. Set `move` to
+  `before` or `after` with a layer or group `target`, or `inside` with a group target.
+  Use `up`, `down`, `out` (one level) or `root` (bottom of the top level) without a target.
+  These commands use the Layers panel's top-to-bottom order. A move can change paint order.
+  Keep runtime collection prototypes together.
+- `duplicate_group` with `source.groupId` copies the subtree. Use the returned `copies[].groups`
+  mapping to find copied subgroup IDs. Verify masks and Rule references on the copy.
+- `ungroup_layers` with `groupId` promotes the group's children by one level. Timeline-only
+  folders are managed separately with `set_timeline_group`.

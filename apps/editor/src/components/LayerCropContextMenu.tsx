@@ -1,4 +1,4 @@
-import { ContextMenu } from './ContextMenu';
+import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { useActiveComposition } from '../state/projectStore';
 import { resetLayerCrops, useLayerCropStore } from '../state/layerCropStore';
 
@@ -11,9 +11,13 @@ export interface LayerCropMenuPosition {
 export function LayerCropContextMenu({
   menu,
   onClose,
+  actions = [],
+  trigger,
 }: {
   menu: LayerCropMenuPosition;
   onClose: () => void;
+  actions?: ContextMenuItem[];
+  trigger?: HTMLButtonElement;
 }) {
   const composition = useActiveComposition();
   const layers = composition.layers.filter((layer) => menu.layerIds.includes(layer.id));
@@ -23,12 +27,15 @@ export function LayerCropContextMenu({
     <ContextMenu
       x={menu.x}
       y={menu.y}
-      ariaLabel="Crop selected layers"
+      ariaLabel={actions.length ? 'Layer actions' : 'Crop selected layers'}
+      {...(trigger && { trigger })}
       onClose={onClose}
       items={[
+        ...actions,
         {
           id: 'crop',
           label: 'Crop',
+          separatorBefore: actions.length > 0,
           disabled,
           onSelect: () => useLayerCropStore.getState().open(menu.layerIds),
         },

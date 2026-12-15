@@ -176,7 +176,9 @@ function modifierGeometryOptions(composition: Composition, excludeLayerId?: stri
       .filter(([, members]) => !members.some((layer) => layer.id === excludeLayerId))
       .map(([groupId, members]) => ({
         value: `group:${groupId}`,
-        label: members.map((layer) => layer.name).join(' + '),
+        label:
+          composition.layout.layerGroups?.find((group) => group.id === groupId)?.name ??
+          members.map((layer) => layer.name).join(' + '),
         detail: `Group · ${members.length} objects`,
       })),
   ];

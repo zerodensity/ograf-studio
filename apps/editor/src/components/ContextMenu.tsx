@@ -10,6 +10,7 @@ export interface ContextMenuItem {
   icon?: ReactElement;
   onSelect: () => void;
   colorValue?: string;
+  colorAlpha?: boolean;
   onColorChange?: (value: string) => void;
   disabled?: boolean;
   separatorBefore?: boolean;
@@ -128,6 +129,7 @@ export function ContextMenu({ x, y, ariaLabel, items, onClose, trigger }: Contex
             <ColorInput
               label={item.label}
               value={item.colorValue}
+              alpha={item.colorAlpha}
               disabled={item.disabled}
               onChange={(value) => item.onColorChange?.(value)}
             />

@@ -347,6 +347,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   const scaleLayerPropertyTrack = useProjectStore((s) => s.scaleLayerPropertyTrack);
   const reverseLayerPropertyTrack = useProjectStore((s) => s.reverseLayerPropertyTrack);
   const distributeLayerPropertyTrack = useProjectStore((s) => s.distributeLayerPropertyTrack);
+  const updateLayerGroup = useProjectStore((s) => s.updateLayerGroup);
   const createTimelineFolder = useProjectStore((s) => s.createTimelineFolder);
   const renameTimelineFolder = useProjectStore((s) => s.renameTimelineFolder);
   const setTimelineFolderColor = useProjectStore((s) => s.setTimelineFolderColor);
@@ -487,8 +488,6 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     (_, index) => index * rulerLabelInterval,
   );
 
-  // Displayed top-to-bottom, matching the Layers panel's z-order convention (topmost first).
-  const layers = [...composition.layers].reverse();
   const soundEvents = (composition.mediaCues ?? []).filter(isSoundEventCue);
   const frameCues = Array.isArray(composition.frameCues) ? composition.frameCues : [];
   const cueEndFrame = keyframeFrames.at(-1)?.frame ?? 0;
@@ -506,13 +505,13 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     selectSoundEvent(null);
     setFrameCueSelection({ context: cueContext, id });
   };
-  const timelineEntries = buildTimelineEntries(
-    layers,
-    composition.layout.timelineFolders,
-    collapsedFolderIds,
+  const layersById = useMemo(
+    () => new Map(composition.layers.map((layer) => [layer.id, layer])),
+    [composition.layers],
   );
-  const folderLayerIds = new Set(
-    composition.layout.timelineFolders.flatMap((folder) => folder.layerIds),
+  const timelineEntries = useMemo(
+    () => buildTimelineEntries(composition, collapsedFolderIds),
+    [composition, collapsedFolderIds],
   );
 
   const propertyTrackKey = (layerId: string, property: AnimatableLayerProperty) =>
@@ -1633,10 +1632,55 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
         >
           <div className="timeline-gutter" ref={gutterRef} style={{ width: gutterWidth }}>
             <div className="timeline-gutter-spacer" />
-            {layers.length === 0 ? (
+            {composition.layers.length === 0 ? (
               <div className="timeline-gutter-empty">No layers</div>
             ) : (
               timelineEntries.flatMap((entry) => {
+                if (entry.kind === 'group') {
+                  const { group, layerIds, depth, folderId } = entry;
+                  const selected = layerIds.every((id) => selectedLayerIds.includes(id));
+                  const locked = layerIds.every((id) => layersById.get(id)?.isLocked);
+                  const hidden = !layerIds.some((id) => layersById.get(id)?.isVisible);
+                  return [
+                    <div
+                      key={`group:${folderId ?? ''}:${group.id}`}
+                      className={`timeline-folder-row timeline-layer-group${selected ? ' selected' : ''}${hidden ? ' is-hidden' : ''}`}
+                      style={
+                        { '--folder-color': group.color, paddingLeft: depth * 10 } as CSSProperties
+                      }
+                    >
+                      <button
+                        type="button"
+                        className="timeline-folder-toggle"
+                        aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} layer group ${group.name}`}
+                        aria-expanded={!group.collapsed}
+                        onClick={() =>
+                          runDiscreteHistoryStep(
+                            () => updateLayerGroup(group.id, { collapsed: !group.collapsed }),
+                            group.collapsed ? 'Expand layer group' : 'Collapse layer group',
+                          )
+                        }
+                      >
+                        {group.collapsed ? '▸' : '▾'}
+                      </button>
+                      <button
+                        type="button"
+                        className="timeline-folder-select"
+                        title={`Layer group · ${group.name}${hidden ? ' · Hidden' : ''}${locked ? ' · Locked' : ''}`}
+                        aria-label={`Select layer group ${group.name}`}
+                        aria-pressed={selected}
+                        onClick={(event) => {
+                          if (event.ctrlKey || event.metaKey) toggleManyLayerSelection(layerIds);
+                          else selectManyLayers(layerIds);
+                        }}
+                      >
+                        <span className="timeline-folder-name">{group.name}</span>
+                        {locked && <span aria-label="Locked group">🔒</span>}
+                        <span className="timeline-folder-count">{layerIds.length}</span>
+                      </button>
+                    </div>,
+                  ];
+                }
                 if (entry.kind === 'folder') {
                   const { folder } = entry;
                   const collapsed = collapsedFolderIds.has(folder.id);
@@ -1720,10 +1764,11 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                 );
                 const style = {
                   '--layer-color': TIMELINE_LAYER_TRACK_COLOR,
+                  paddingLeft: entry.depth * 10,
                 } as LayerColorStyle;
                 return [
                   <div
-                    className={`timeline-gutter-row${selectedLayerIds.includes(layer.id) ? ' selected' : ''}${folderLayerIds.has(layer.id) ? ' in-folder' : ''}`}
+                    className={`timeline-gutter-row${selectedLayerIds.includes(layer.id) ? ' selected' : ''}`}
                     key={layer.id}
                     style={style}
                     onContextMenu={(event) => handleLayerContextMenu(event, layer.id)}
@@ -1805,6 +1850,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                           style={
                             {
                               '--layer-color': timelineTrackColorForProperty(property),
+                              paddingLeft: 28 + entry.depth * 10,
                             } as LayerColorStyle
                           }
                           onClick={() => {
@@ -2083,12 +2129,17 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                 </div>
               ) : (
                 timelineEntries.flatMap((entry) => {
-                  if (entry.kind === 'folder') {
+                  if (entry.kind !== 'layer') {
+                    const folder = entry.kind === 'folder' ? entry.folder : entry.group;
                     return [
                       <div
                         className="timeline-folder-track"
-                        key={`folder-track:${entry.folder.id}`}
-                        style={{ '--folder-color': entry.folder.color } as CSSProperties}
+                        key={
+                          entry.kind === 'folder'
+                            ? `folder-track:${folder.id}`
+                            : `group-track:${entry.folderId ?? ''}:${folder.id}`
+                        }
+                        style={{ '--folder-color': folder.color } as CSSProperties}
                         aria-hidden="true"
                       />,
                     ];

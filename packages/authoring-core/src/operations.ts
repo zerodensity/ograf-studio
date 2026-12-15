@@ -74,6 +74,19 @@ import {
   assertModifierSourcesRemovable,
   assertModifierGroupCopySafe,
   applyModifierSafeGroupChanges,
+  copyLayerGroups,
+  completeLinkedInstanceKeys,
+  linkedInstanceKey,
+  remapCopiedComponentLink,
+  rememberCopiedSchemaIds,
+  createLayerGroup,
+  dissolveLayerGroup,
+  exactLayerGroup,
+  getLayerGroups,
+  pruneLayerGroups,
+  layerGroupMembers,
+  moveLayerItems,
+  updateLayerGroup,
   layerModifierFieldIds,
   layerMaskErrors,
   TRANSFORM_ANIMATION_PROPERTIES,
@@ -282,7 +295,7 @@ function assertUnlocked(layer: Layer): void {
 }
 
 function persistentGroupLayers(composition: Composition, groupId: string): Layer[] {
-  const layers = composition.layers.filter((layer) => layer.groupId === groupId);
+  const layers = layerGroupMembers(composition, groupId);
   if (layers.length < 2) throw new Error(`Persistent canvas group not found: ${groupId}`);
   for (const layer of layers) assertUnlocked(layer);
   return layers;
@@ -966,7 +979,7 @@ function duplicateSourceLayers(
   source: Extract<AuthoringOperation, { type: 'duplicate_group' }>['source'],
 ): Layer[] {
   if ('groupId' in source) {
-    return composition.layers.filter((layer) => layer.groupId === source.groupId);
+    return layerGroupMembers(composition, source.groupId!);
   }
   if ('parentId' in source) {
     return composition.layers.filter((layer) => layer.parentId === source.parentId);
@@ -990,12 +1003,45 @@ function duplicateGroup(
 ): void {
   const sources = duplicateSourceLayers(composition, operation.source);
   if (sources.length === 0) throw new Error('duplicate_group source matched no layers.');
-  assertModifierGroupCopySafe(composition, sources, true);
+  // Preserve a complete subtree without widening Rules or modifiers to its siblings.
+  // Arbitrary selections retain the legacy flat-copy contract.
+  const sourceGroupId =
+    operation.source.groupId ??
+    exactLayerGroup(
+      composition,
+      sources.map((layer) => layer.id),
+    );
+  const sourceGroups = getLayerGroups(composition);
+  const groupIdsToCopy = new Set<string>();
+  if (sourceGroupId) {
+    groupIdsToCopy.add(sourceGroupId);
+    const parents = new Map(sourceGroups.map((group) => [group.id, group.parentGroupId]));
+    for (const layer of sources) {
+      let id = layer.groupId;
+      while (id && !groupIdsToCopy.has(id)) {
+        groupIdsToCopy.add(id);
+        id = parents.get(id) ?? null;
+      }
+    }
+  }
+  assertModifierGroupCopySafe(composition, sources, !sourceGroupId);
   for (const layer of sources) assertUnlocked(layer);
 
   const totalFrames = getTotalFrames(composition);
   const sourceIds = new Set(sources.map((layer) => layer.id));
   const bindings = operation.bindings ?? 'clone';
+  const linkedInstances =
+    bindings === 'clear' ? new Set<string>() : completeLinkedInstanceKeys(composition, sources);
+  const linkedFieldIds = new Set<string>();
+  if (bindings === 'clone' && linkedInstances.size) {
+    const fields = new Set(composition.dataFields.map((field) => field.id));
+    for (const layer of sources) {
+      const key = linkedInstanceKey(layer);
+      if (!key || !linkedInstances.has(key)) continue;
+      for (const id of Object.values(layer.componentLink?.fieldIds ?? {}))
+        if (fields.has(id)) linkedFieldIds.add(id);
+    }
+  }
   const offsetX = operation.transformOffset?.x ?? 0;
   const offsetY = operation.transformOffset?.y ?? 0;
   const frameOffset = operation.frameOffset ?? 0;
@@ -1012,18 +1058,30 @@ function duplicateGroup(
     const layerIds: Record<string, string> = {};
     const fieldIds: Record<string, string> = {};
     const groupId = createId('group');
-
+    const groupIds = sourceGroupId
+      ? new Map(
+          [...groupIdsToCopy].map((id) => [id, id === sourceGroupId ? groupId : createId('group')]),
+        )
+      : new Map(
+          sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
+        );
     for (const source of sources) layerIds[source.id] = createId('layer');
+    const layerMap = new Map(Object.entries(layerIds));
+    const instanceIds = new Map(
+      [...linkedInstances].map((key) => [key, createId('component-instance')]),
+    );
+    const fieldMap = new Map<string, string>();
 
     if (bindings === 'clone') {
       const boundFieldIds = [
-        ...new Set(
-          sources.flatMap((layer) => [
+        ...new Set([
+          ...sources.flatMap((layer) => [
             ...layer.bindings.map((binding) => binding.fieldId),
             ...(layer.visualRules ?? []).flatMap(visualRuleFieldIds),
             ...layerModifierFieldIds(layer),
           ]),
-        ),
+          ...linkedFieldIds,
+        ]),
       ];
       for (const sourceFieldId of boundFieldIds) {
         const sourceField = composition.dataFields.find((field) => field.id === sourceFieldId);
@@ -1041,6 +1099,7 @@ function duplicateGroup(
         }
         composition.dataFields.push(field);
         fieldIds[sourceField.id] = field.id;
+        rememberCopiedSchemaIds(sourceField, field, fieldMap);
         summary.generatedIds.push({ operationIndex, kind: 'field', id: field.id });
       }
     }
@@ -1049,6 +1108,11 @@ function duplicateGroup(
       const layer = clone(source);
       delete layer.exportKey;
       layer.id = layerIds[source.id]!;
+      if (layer.componentLink) {
+        const instanceId = instanceIds.get(linkedInstanceKey(source)!);
+        if (instanceId) layer.componentLink.instanceId = instanceId;
+        else layer.componentLink = null;
+      }
       const rewrittenName = literalRewrite(source.name, operation.labelRewrite, n);
       if (operation.namePattern !== undefined) {
         const pattern = operation.namePattern.replaceAll('{n}', String(n));
@@ -1058,7 +1122,7 @@ function duplicateGroup(
             ? `${pattern}${rewrittenName.slice(firstToken.length)}`
             : `${pattern}${rewrittenName}`;
       } else layer.name = rewrittenName;
-      layer.groupId = groupId;
+      layer.groupId = source.groupId ? (groupIds.get(source.groupId) ?? groupId) : groupId;
       if (layer.childTransformReference) {
         layer.childTransformReference.x += xShift;
         layer.childTransformReference.y += yShift;
@@ -1083,9 +1147,7 @@ function duplicateGroup(
       if (source.modifiers)
         layer.modifiers = remapLayerModifierReferences(source.modifiers, {
           layers: layerIds,
-          groups: new Map(
-            sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
-          ),
+          groups: groupIds,
           ...(bindings === 'clone' ? { fields: fieldIds } : {}),
         })!;
       const shiftedAggregateKeys = new Map<number, (typeof layer.keyframes)[number]>();
@@ -1175,7 +1237,7 @@ function duplicateGroup(
       if (layer.element.type === 'text') {
         layer.element.content = literalRewrite(layer.element.content, operation.labelRewrite, n);
       }
-      remapClockTimerLayerActions(layer, new Map(Object.entries(layerIds)));
+      remapClockTimerLayerActions(layer, layerMap);
       if (bindings === 'clear') layer.bindings = [];
       else if (bindings === 'clone') {
         layer.bindings = layer.bindings.map((binding) => ({
@@ -1186,11 +1248,9 @@ function duplicateGroup(
       // Rules that drive siblings inside the group drive the copied siblings.
       layer.visualRules = (layer.visualRules ?? []).map((rule) =>
         remapVisualRule(rule, {
-          layerIds: new Map(Object.entries(layerIds)),
-          groupIds: new Map(
-            sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
-          ),
-          ...(bindings === 'clone' ? { fieldIds: new Map(Object.entries(fieldIds)) } : {}),
+          layerIds: layerMap,
+          groupIds,
+          ...(bindings === 'clone' ? { fieldIds: fieldMap } : {}),
         }),
       );
       summary.generatedIds.push({ operationIndex, kind: 'layer', id: layer.id });
@@ -1198,6 +1258,7 @@ function duplicateGroup(
       return layer;
     });
     composition.layers.push(...clones);
+    if (sourceGroupId) copyLayerGroups(composition, groupIds, layerMap);
     for (const layer of clones) {
       syncShaderParameterFields(composition, layer);
       for (const binding of layer.bindings) {
@@ -1211,11 +1272,28 @@ function duplicateGroup(
         if (original) fieldIds[original.fieldId] = field.id;
       }
     }
-    if (bindings === 'clone')
-      for (const layer of clones)
-        if (layer.modifiers)
-          layer.modifiers = remapLayerModifierReferences(layer.modifiers, { fields: fieldIds })!;
-    copies.push({ n, groupId, layers: layerIds, fields: fieldIds });
+    for (const [id, value] of Object.entries(fieldIds)) fieldMap.set(id, value);
+    for (const [index, layer] of clones.entries()) {
+      if (bindings === 'clone' && layer.modifiers)
+        layer.modifiers = remapLayerModifierReferences(layer.modifiers, { fields: fieldMap })!;
+      if (layer.componentLink)
+        remapCopiedComponentLink(
+          sources[index]!,
+          layer,
+          composition,
+          layerMap,
+          fieldMap,
+          { x: xShift, y: yShift },
+          groupIds,
+        );
+    }
+    copies.push({
+      n,
+      groupId,
+      groups: Object.fromEntries(groupIds),
+      layers: layerIds,
+      fields: fieldIds,
+    });
   }
   summary.duplicateGroups.push({ operationIndex, copies });
 }
@@ -1867,16 +1945,26 @@ export function applyAuthoringOperations(
             );
           }
         }
-        const id = operation.id ?? createId('group');
-        if (composition.layers.some((layer) => layer.groupId === id)) {
-          throw new Error(`Canvas group id already exists: ${id}`);
-        }
-        applyModifierSafeGroupChanges(
-          composition.layers,
-          new Map(members.map((layerId) => [layerId, id])),
-        );
+        const id = createLayerGroup(composition, members, operation.name, operation.id);
         summary.generatedIds.push({ operationIndex, kind: 'canvas-group', id });
         summary.affectedLayerIds.push(...members);
+        break;
+      }
+      case 'update_layer_group': {
+        updateLayerGroup(composition, operation.groupId, operation.patch);
+        summary.affectedLayerIds.push(
+          ...layerGroupMembers(composition, operation.groupId).map((layer) => layer.id),
+        );
+        break;
+      }
+      case 'move_layer_items': {
+        const moved = operation.items.flatMap((item) =>
+          'groupId' in item
+            ? layerGroupMembers(composition, item.groupId).map((layer) => layer.id)
+            : [item.layerId],
+        );
+        moveLayerItems(composition, operation.items, operation.move, operation.target);
+        summary.affectedLayerIds.push(...moved);
         break;
       }
       case 'ungroup_layers': {
@@ -1900,14 +1988,12 @@ export function applyAuthoringOperations(
         ) {
           throw new Error('Remove the runtime collection before ungrouping its prototype.');
         }
-        const ungrouped = composition.layers.filter(
-          (layer) => layer.groupId && groupIds.has(layer.groupId),
-        );
-        applyModifierSafeGroupChanges(
-          composition.layers,
-          new Map(ungrouped.map((layer) => [layer.id, null])),
-        );
-        summary.affectedLayerIds.push(...ungrouped.map((layer) => layer.id));
+        for (const groupId of groupIds) {
+          summary.affectedLayerIds.push(
+            ...layerGroupMembers(composition, groupId).map((layer) => layer.id),
+          );
+          dissolveLayerGroup(composition, groupId);
+        }
         break;
       }
       case 'save_component': {
@@ -2547,6 +2633,7 @@ export function applyAuthoringOperations(
         assertUnlocked(layerFor(composition, operation.layerId));
         rehomeVisualRuleGroupOwners(composition.layers, new Set([operation.layerId]));
         composition.layers = composition.layers.filter((layer) => layer.id !== operation.layerId);
+        pruneLayerGroups(composition);
         for (const layer of composition.layers) {
           if (layer.parentId === operation.layerId) layer.parentId = null;
         }

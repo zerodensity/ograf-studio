@@ -278,6 +278,10 @@ export const propertySchema = z
   )
   .transform((value) => value as AnimatableLayerProperty);
 
+const layerTreeItem = z.union([
+  z.object({ layerId: z.string().min(1) }).strict(),
+  z.object({ groupId: z.string().min(1) }).strict(),
+]);
 const compositionId = z.string().optional();
 const layerId = z.string().optional();
 const layerName = z.string().optional();
@@ -1024,6 +1028,32 @@ const engineOperationVariants = [
     type: z.literal('group_layers'),
     compositionId,
     layerIds: z.array(z.string()).min(2),
+    name: z.string().trim().min(1).optional(),
+  }),
+  z.object({
+    type: z.literal('update_layer_group'),
+    compositionId,
+    groupId: z.string().min(1),
+    patch: z
+      .object({
+        name: z.string().trim().min(1).optional(),
+        color: z
+          .string()
+          .regex(/^#[0-9a-fA-F]{6}$/)
+          .optional(),
+        collapsed: z.boolean().optional(),
+        visible: z.boolean().optional(),
+        locked: z.boolean().optional(),
+      })
+      .strict()
+      .refine((patch) => Object.keys(patch).length > 0, 'Supply at least one group property.'),
+  }),
+  z.object({
+    type: z.literal('move_layer_items'),
+    compositionId,
+    items: z.array(layerTreeItem).min(1),
+    move: z.enum(['before', 'after', 'inside', 'root', 'up', 'down', 'out']),
+    target: layerTreeItem.optional(),
   }),
   z.object({
     type: z.literal('ungroup_layers'),

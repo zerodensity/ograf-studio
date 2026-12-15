@@ -17,6 +17,65 @@ function equivalent(schema: Record<string, unknown>, values: unknown[]) {
 }
 
 describe('provider reference and strict-union costs', () => {
+  it('shortens required lists only when every closed-record property is mandatory', () => {
+    const pair = {
+      type: 'object',
+      properties: { left: { type: 'string' }, right: { type: 'string' } },
+      additionalProperties: false,
+      required: ['left', 'right'],
+    };
+    const variant = (kind: string, field: string) => ({
+      type: 'object',
+      properties: { kind: { const: kind }, [field]: { type: 'string' } },
+      additionalProperties: false,
+      required: ['kind', field],
+    });
+    const schema = {
+      type: 'object',
+      properties: {
+        both: pair,
+        one: { ...pair, required: ['left'] },
+        open: { ...pair, additionalProperties: true },
+        pattern: { ...pair, patternProperties: { '^extra': { type: 'string' } } },
+        stronger: { ...pair, minProperties: 3 },
+        unrelated: { ...pair, required: ['left', 'other'] },
+        choice: { oneOf: [variant('a', 'firstLabel'), variant('b', 'secondLabel')] },
+        direct: {
+          oneOf: [
+            { ...variant('a', 'firstLabel'), required: ['firstLabel'] },
+            { ...variant('b', 'secondLabel'), required: ['secondLabel'] },
+          ],
+          required: ['kind'],
+        },
+        pointer: { $ref: '#/properties/direct/oneOf/0' },
+      },
+    };
+    const values = [
+      {},
+      null,
+      [],
+      { left: 'a' },
+      { left: 'a', extra: 'b' },
+      { left: 'a', right: 'b' },
+      { left: 'a', right: 'b', other: 'c' },
+      { kind: 'a' },
+      { firstLabel: 'a' },
+      { kind: 'a', firstLabel: 'a' },
+      { kind: 'a', secondLabel: 'b' },
+      { kind: 'b', secondLabel: 'b' },
+      { kind: 'b', firstLabel: 'a', secondLabel: 'b' },
+    ];
+    const compact = equivalent(
+      schema,
+      Object.keys(schema.properties).flatMap((key) => values.map((value) => ({ [key]: value }))),
+    );
+    expect(compact.properties).toMatchObject({
+      both: { minProperties: 2 },
+      one: { required: ['left'] },
+      choice: { required: ['kind'], oneOf: [{ minProperties: 2 }, { minProperties: 2 }] },
+    });
+  });
+
   it('shortens nullable objects and repeated references without loosening object or union checks', () => {
     const shape = {
       type: 'object',

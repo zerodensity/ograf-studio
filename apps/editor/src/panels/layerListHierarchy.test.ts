@@ -1,9 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  createProject,
+  createLayerOfKind,
+  layerGroupRows,
+  moveLayerItems,
+} from '@ograf-editor/scene-model';
+import {
   canAssignLayerParent,
+  hierarchyDropIntent,
   layerDropIntent,
   layerIndentDepth,
-  reorderLayerDisplayOrder,
+  layerScrollVelocity,
   type LayerRelationship,
 } from './layerListHierarchy';
 
@@ -16,9 +23,10 @@ const hierarchy: LayerRelationship[] = [
 
 describe('Layers hierarchy presentation', () => {
   it('derives indentation from the complete parent chain', () => {
-    expect(layerIndentDepth(hierarchy, 'root')).toBe(0);
-    expect(layerIndentDepth(hierarchy, 'child')).toBe(1);
-    expect(layerIndentDepth(hierarchy, 'grandchild')).toBe(2);
+    const byId = new Map(hierarchy.map((layer) => [layer.id, layer]));
+    expect(layerIndentDepth(byId, 'root')).toBe(0);
+    expect(layerIndentDepth(byId, 'child')).toBe(1);
+    expect(layerIndentDepth(byId, 'grandchild')).toBe(2);
   });
 
   it('classifies row edges as reorder zones and its centre as parenting', () => {
@@ -27,18 +35,41 @@ describe('Layers hierarchy presentation', () => {
     expect(layerDropIntent(139, 100, 40)).toBe('after');
   });
 
-  it('reorders explicitly before or after without changing other rows', () => {
-    const order = ['front', 'middle', 'back'];
-    expect(reorderLayerDisplayOrder(order, 'back', 'front', 'before')).toEqual([
-      'back',
-      'front',
-      'middle',
-    ]);
-    expect(reorderLayerDisplayOrder(order, 'front', 'back', 'after')).toEqual([
-      'middle',
-      'back',
-      'front',
-    ]);
+  it('maps the panel order back to paint order for before and after drops', () => {
+    const composition = createProject().compositions[0]!;
+    const back = createLayerOfKind('rectangle'),
+      middle = createLayerOfKind('ellipse'),
+      front = createLayerOfKind('path');
+    composition.layers = [back, middle, front];
+    const order = () =>
+      layerGroupRows(composition).map((row) =>
+        row.kind === 'layer' ? row.layer.id : row.group.id,
+      );
+    moveLayerItems(composition, [{ layerId: back.id }], 'before', { layerId: front.id });
+    expect(order()).toEqual([back.id, front.id, middle.id]);
+    moveLayerItems(composition, [{ layerId: back.id }], 'after', { layerId: middle.id });
+    expect(order()).toEqual([front.id, middle.id, back.id]);
+  });
+
+  it('nests on group centers and never transform-parents whole groups or multi-selections', () => {
+    for (const single of [true, false]) {
+      expect(hierarchyDropIntent(101, 100, 40, 'group', single)).toBe('before');
+      expect(hierarchyDropIntent(120, 100, 40, 'group', single)).toBe('inside');
+      expect(hierarchyDropIntent(139, 100, 40, 'group', single)).toBe('after');
+    }
+    expect(hierarchyDropIntent(120, 100, 40, 'layer', true)).toBe('parent');
+    expect(hierarchyDropIntent(115, 100, 40, 'layer', false)).toBe('before');
+    expect(hierarchyDropIntent(125, 100, 40, 'layer', false)).toBe('after');
+  });
+
+  it('scrolls faster near either panel edge and stops outside or in the middle', () => {
+    expect(layerScrollVelocity(100, 100, 240)).toBeLessThan(layerScrollVelocity(125, 100, 240));
+    expect(layerScrollVelocity(125, 100, 240)).toBeLessThan(0);
+    expect(layerScrollVelocity(315, 100, 240)).toBeGreaterThan(0);
+    expect(layerScrollVelocity(340, 100, 240)).toBe(-layerScrollVelocity(100, 100, 240));
+    for (const y of [99, 144, 220, 300, 341]) expect(layerScrollVelocity(y, 100, 240)).toBe(0);
+    expect(layerScrollVelocity(12, 0, 40)).toBe(0);
+    expect(layerScrollVelocity(0, 0, 0)).toBe(0);
   });
 
   it('rejects self-parenting, descendant cycles, and already-cyclic targets', () => {

@@ -24,7 +24,7 @@
 .layer-list li {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   padding: 4px 6px;
   border-radius: var(--radius-control);
   cursor: pointer;
@@ -51,7 +51,8 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
-.layer-list li.drop-parent {
+.layer-list li.drop-parent,
+.layer-list li.drop-inside {
   background: color-mix(in srgb, var(--accent) 24%, var(--bg-panel-raised));
   outline: 1px solid var(--accent);
 }
@@ -69,7 +70,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-left: calc(var(--layer-depth, 0) * 16px);
+  padding-left: calc(var(--layer-depth, 0) * 12px);
   transition: padding-left 100ms ease;
 }
 
@@ -133,14 +134,86 @@
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
-.layer-list-group-header button {
-  width: 100%;
-  padding: 4px 8px;
+.layer-list li.layer-list-group-header {
+  padding: 2px 6px 2px 3px;
+  border-left: 3px solid var(--group-color);
+  cursor: grab;
+}
+
+.layer-list-group-header:not(:hover, .active, .drop-inside) {
+  background: color-mix(in srgb, var(--group-color) 8%, var(--bg-header));
+}
+
+.layer-list-group-name,
+.layer-list-rename {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  margin-left: calc(var(--group-depth, 0) * 12px);
+}
+
+.layer-list-group-name {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--text-heading);
+  cursor: grab;
+  padding: 0;
+}
+
+.layer-list-group-name svg {
+  flex: none;
+  color: var(--group-color);
+}
+
+.layer-list-group-name span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-list-count {
+  flex: none;
   color: var(--text-dim);
-  background: var(--bg-header);
-  border: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.layer-list-group-create,
+.layer-list-rename {
+  background: var(--bg-panel);
+  color: var(--text-heading);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  padding: 1px 5px;
+}
+
+.layer-list-group-create {
   cursor: pointer;
+}
+
+.layer-list-group-create:hover {
+  background: var(--bg-hover);
+}
+
+.layer-list :focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.layer-list li.layer-list-root-drop {
+  margin: 3px;
+  justify-content: center;
+  min-height: 30px;
+  color: var(--text-dim);
+  border: 1px dashed var(--border-strong);
+}
+
+.layer-list li.layer-list-root-drop.drop-inside {
+  color: var(--text-heading);
+  outline-offset: -1px;
 }
 .layer-list-shader-paused {
   color: #ffd29b;

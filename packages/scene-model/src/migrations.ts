@@ -624,6 +624,7 @@ function normalizeComposition(composition: LegacyComposition): Composition {
       boundsMode: composition.layout?.boundsMode ?? 'allow',
       overflowPreview: composition.layout?.overflowPreview ?? 'visible',
       guides: composition.layout?.guides ?? [],
+      ...(composition.layout?.layerGroups ? { layerGroups: composition.layout.layerGroups } : {}),
       timelineFolders: (composition.layout?.timelineFolders ?? []).map((folder) => ({
         ...folder,
         layerIds: [...new Set(folder.layerIds)].filter((layerId) =>

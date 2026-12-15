@@ -1,4 +1,9 @@
-import type { Composition, Layer } from '@ograf-editor/scene-model';
+import {
+  getLayerGroups,
+  groupIdsForLayers,
+  type Composition,
+  type Layer,
+} from '@ograf-editor/scene-model';
 import { isPersistentGroupSelection } from '../canvas/groupSelection';
 import { runDiscreteHistoryStep } from './historyStore';
 import { useLayerClipboardStore } from './layerClipboardStore';
@@ -28,7 +33,14 @@ function snapshot(layerIds: string[]): Layer[] {
 
 export function copyLayers(layerIds: string[] = selected()): number {
   const layers = snapshot(layerIds);
-  if (layers.length > 0) useLayerClipboardStore.getState().copy(layers);
+  if (layers.length > 0) {
+    const source = composition();
+    const whole = new Set(groupIdsForLayers(source, layerIds));
+    useLayerClipboardStore.getState().copy(
+      layers,
+      getLayerGroups(source).filter((g) => whole.has(g.id)),
+    );
+  }
   return layers.length;
 }
 
@@ -57,10 +69,10 @@ export function canPasteLayers(): boolean {
 }
 
 export function pasteLayers(): string[] {
-  const layers = useLayerClipboardStore.getState().layers;
+  const { layers, groups } = useLayerClipboardStore.getState();
   if (layers.length === 0) return [];
   const pasted = runDiscreteHistoryStep(
-    () => useProjectStore.getState().pasteLayers(layers),
+    () => useProjectStore.getState().pasteLayers(layers, 20, groups),
     'Paste layers',
   );
   if (pasted.length > 0) useSelectionStore.getState().selectMany(pasted);
@@ -81,7 +93,13 @@ export function groupLayers(layerIds: string[] = selected()): boolean {
     () => useProjectStore.getState().groupLayers(layerIds),
     'Group layers',
   );
-  if (grouped) useSelectionStore.getState().selectMany(layerIds);
+  if (grouped) {
+    useSelectionStore.getState().selectMany(layerIds);
+    if (typeof window !== 'undefined')
+      window.dispatchEvent(
+        new CustomEvent('ograf:rename-layer-group', { detail: { groupId: grouped } }),
+      );
+  }
   return Boolean(grouped);
 }
 

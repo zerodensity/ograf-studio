@@ -13,6 +13,9 @@ import type {
   FieldOption,
   FieldSchemaInput,
   LayerBinding,
+  LayerGroupPatch,
+  LayerMove,
+  LayerTreeItem,
   LayerEffects,
   LayerConstraints,
   LayerSemantics,
@@ -287,6 +290,20 @@ export type AuthoringOperation =
       compositionId?: string;
       id?: string;
       layerIds: string[];
+      name?: string;
+    }
+  | {
+      type: 'update_layer_group';
+      compositionId?: string;
+      groupId: string;
+      patch: LayerGroupPatch;
+    }
+  | {
+      type: 'move_layer_items';
+      compositionId?: string;
+      items: LayerTreeItem[];
+      move: LayerMove;
+      target?: LayerTreeItem;
     }
   | {
       type: 'ungroup_layers';
@@ -895,6 +912,7 @@ export interface AuthoringChangeSummary {
     copies: Array<{
       n: number;
       groupId: string;
+      groups: Record<string, string>;
       layers: Record<string, string>;
       fields: Record<string, string>;
     }>;

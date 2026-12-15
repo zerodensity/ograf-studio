@@ -234,11 +234,22 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
     !isRecord(schema) ||
     (![...RESOURCE_KEYS].some((key) => Object.hasOwn(schema, key)) &&
       schemaChildren(schema).every((child) => movable(child.schema)));
-  const normalize = (node: Record<string, unknown>, path = '') => {
+  const normalize = (node: Record<string, unknown>, path = '', unionRequired?: unknown[]) => {
     if (path && [...RESOURCE_KEYS].some((key) => Object.hasOwn(node, key))) return;
     for (const child of schemaChildren(node)) {
       const childPath = path + child.path;
-      normalize(child.schema, childPath);
+      const branch = /^\/(anyOf|oneOf)\/\d+$/.test(child.path);
+      normalize(
+        child.schema,
+        childPath,
+        branch
+          ? Array.isArray(node.required) &&
+            !protectedPaths.has(childPath) &&
+            node.$ref === undefined
+            ? node.required
+            : []
+          : undefined,
+      );
       const allOf = child.schema.allOf;
       if (
         !protectedPaths.has(childPath) &&
@@ -252,6 +263,31 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
       }
     }
     if (typeof node.$ref === 'string') return;
+    // In a closed record with no optional keys, the key count already implies every
+    // required name. A strict union may have lifted its discriminator to the parent.
+    // Preserve direct references to a branch and let unions lift common keys first.
+    if (
+      path &&
+      node.additionalProperties === false &&
+      !Object.hasOwn(node, 'patternProperties') &&
+      !Object.hasOwn(node, 'minProperties') &&
+      isRecord(node.properties) &&
+      Array.isArray(node.required) &&
+      !protectedPaths.has(path + '/required') &&
+      unionRequired?.length !== 0
+    ) {
+      const names = Object.keys(node.properties);
+      const required = new Set([...node.required, ...(unionRequired ?? [])]);
+      if (
+        names.length >= 2 &&
+        names.length === required.size &&
+        names.every((name) => required.has(name)) &&
+        wireBytes({ minProperties: names.length }) < wireBytes({ required: node.required })
+      ) {
+        node.minProperties = names.length;
+        delete node.required;
+      }
+    }
     if (
       compactOpenSchemas &&
       isRecord(node.additionalProperties) &&

@@ -1951,6 +1951,18 @@ export interface CanvasGuide {
 }
 
 /** Editor-only timeline organization. Members remain independent layers in paint and runtime order. */
+/** Organizational metadata. Layer.groupId remains the direct binding for Rules and modifiers. */
+export interface LayerGroup {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  parentGroupId: string | null;
+  /** Only restore the members that the corresponding bulk command actually changed. */
+  hiddenMembers?: string[];
+  lockedMembers?: string[];
+}
+
 export interface TimelineFolder {
   id: string;
   name: string;
@@ -2008,6 +2020,8 @@ export interface CompositionLayout {
   overflowPreview: 'visible' | 'clip';
   guides: CanvasGuide[];
   timelineFolders: TimelineFolder[];
+  /** Legacy files may have direct layer group IDs without any saved metadata. */
+  layerGroups?: LayerGroup[];
 }
 
 /** Designer-only rows, keyed by field ID. Never compiled into OGraf data or schemas. */

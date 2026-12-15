@@ -268,6 +268,30 @@ Double-click a thumbnail or its caption to rename that template. Press **Enter**
 save the name; **Escape** cancels. Names must be unique within the set, ignoring case and surrounding
 spaces.
 
+### Organize layers into groups
+
+Select two or more layers and choose **Edit → Group** (Ctrl+G, or Cmd+G on macOS).
+Enter a name in Layers and press Enter. Double-click a group name or right-click and choose
+**Rename** to change it later. Use the arrow to fold or expand a group, the eye to hide or
+show its members, and the lock to protect them. The group menu also offers **Group color**,
+**Duplicate group**, and **Ungroup**. Names, colors and collapsed states are saved with the project.
+
+- Drag a group header to the upper or lower edge of another row to move it above or below
+  that row. For example, move **Match 12** above **Match 02** by dragging its header to the
+  top edge of **Match 02**. Its child layers keep their relative order.
+- Drop on the center of a group header to nest a layer, selection or another group.
+  Choose **Move out of group** to move up one level. During a drag, **Move to top level**
+  places the selection at the bottom of the top level. Hold the pointer near the top or
+  bottom of a long list to scroll. The menu also offers **Move Up** and **Move Down**.
+- Dropping a layer on the center of a **layer** row assigns a transform parent. Grouping
+  and folding do not change transform parenting or animation. Explicitly moving layers
+  in the stack can change which objects appear in front.
+- Layers, Timeline and Scene Outliner show the same group names and hierarchy. Existing
+  Timeline folders keep their own organization. A group spanning folders appears in each
+  relevant folder, with each layer's track shown once.
+
+### Scene Outliner
+
 **Scene Outliner** is a separate dockable explorer pane. Use **Window → Scene Outliner** to show it, drag
 its tab to dock or float it, or use the pane's window button to open it in a separate window.
 Search filters the hierarchy while preserving parent nodes; arrow keys navigate and expand branches.

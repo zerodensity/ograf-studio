@@ -1,12 +1,25 @@
-import type { Composition } from '@ograf-editor/scene-model';
+import {
+  exactLayerGroup,
+  getLayerGroups,
+  layerGroupMembers,
+  type Composition,
+} from '@ograf-editor/scene-model';
 
 /** Expands one layer to its complete persistent group; ungrouped layers stay singular. */
 export function selectionIdsForLayer(composition: Composition, layerId: string): string[] {
   const layer = composition.layers.find((candidate) => candidate.id === layerId);
   if (!layer?.groupId) return layer ? [layer.id] : [];
-  return composition.layers
-    .filter((candidate) => candidate.groupId === layer.groupId)
-    .map((candidate) => candidate.id);
+  let groupId = layer.groupId;
+  if (composition.layout.layerGroups?.length) {
+    const parents = new Map(getLayerGroups(composition).map((g) => [g.id, g.parentGroupId]));
+    const seen = new Set<string>();
+    while (parents.get(groupId) && !seen.has(groupId)) {
+      seen.add(groupId);
+      groupId = parents.get(groupId)!;
+    }
+    return layerGroupMembers(composition, groupId).map((item) => item.id);
+  }
+  return composition.layers.filter((item) => item.groupId === groupId).map((item) => item.id);
 }
 
 /** Resolve a canvas hit without changing how shader drops target complete groups. */
@@ -24,10 +37,5 @@ export function selectionForPointer(
 /** True only when the selection is exactly one complete persistent group. */
 export function isPersistentGroupSelection(composition: Composition, layerIds: string[]): boolean {
   if (layerIds.length < 2) return false;
-  const wanted = new Set(layerIds);
-  const selected = composition.layers.filter((layer) => wanted.has(layer.id));
-  const groupId = selected[0]?.groupId;
-  if (!groupId || selected.some((layer) => layer.groupId !== groupId)) return false;
-  const members = composition.layers.filter((layer) => layer.groupId === groupId);
-  return members.length === selected.length && members.every((layer) => wanted.has(layer.id));
+  return !!exactLayerGroup(composition, layerIds);
 }

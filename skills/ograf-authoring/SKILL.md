@@ -410,6 +410,7 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
   per axis and title/graphics safe is inset 5% per axis, with pixel margins rounded to the nearest
   integer. At 1920x1080 this is 67/38 px and 96/54 px; at 3840x2160 it is 134/76 px and 192/108 px.
   Use the bounds returned by scene inspection rather than reviving legacy 5%/10% assumptions.
+- For [nested layer groups](./references/layer-motion.md#layer-groups) use `group_layers` with a name.
 - Use `set_timeline_group` to organize two or more related timeline rows after their stable layer
   IDs are known. This is recommended for multi-part lower thirds, repeated forecast/day cells, and
   other compositions with many independently animated layers. Rename and color groups for legible

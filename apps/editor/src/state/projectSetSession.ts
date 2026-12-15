@@ -9,7 +9,7 @@ import {
 import { useProjectStore } from './projectStore';
 import { useSelectionStore } from './selectionStore';
 import { useTestDataStore } from './testDataStore';
-import { migrateProject } from '@ograf-editor/scene-model';
+import { migrateProject, layerGroupMembers } from '@ograf-editor/scene-model';
 import { validateProject } from '@ograf-editor/validation';
 
 export function syncProjectSetPreviewControls(
@@ -126,6 +126,16 @@ export function activateSceneTreeNode(node: ProjectSetSceneNode) {
     projects.setActiveComposition(node.compositionId);
     useSelectionStore.getState().select(null);
   }
+  if (node.kind === 'layer-group' && node.groupId) {
+    const { project, activeCompositionId } = useProjectStore.getState();
+    const owner = project.compositions.find(
+      (item) => item.id === node.compositionId && item.id === activeCompositionId,
+    );
+    if (!owner) throw new Error('The group’s composition is unavailable.');
+    const members = layerGroupMembers(owner, node.groupId);
+    if (!members.length) throw new Error('The selected layer group no longer exists.');
+    useSelectionStore.getState().selectMany(members.map((layer) => layer.id));
+  }
   if ((node.targetKind === 'layer' || node.targetKind === 'font-use') && node.targetId)
     useSelectionStore.getState().select(node.targetId);
 }
@@ -134,6 +144,7 @@ export function activateSceneTreeNode(node: ProjectSetSceneNode) {
 export function toggleSceneTreeNodeVisibility(node: ProjectSetSceneNode): void {
   if (
     node.kind !== 'layer' &&
+    node.kind !== 'layer-group' &&
     node.kind !== 'component-source-layer' &&
     node.kind !== 'component-instance'
   )
@@ -147,6 +158,11 @@ export function toggleSceneTreeNodeVisibility(node: ProjectSetSceneNode): void {
       const source = component?.layers.find((item) => item.id === node.sourceLayerId);
       if (!component || !source) throw new Error('The component source no longer exists.');
       return { kind: 'source' as const, component, source, composition };
+    }
+    if (node.kind === 'layer-group' && node.groupId) {
+      const layers = layerGroupMembers(composition, node.groupId);
+      if (!layers.length) throw new Error('The layer group no longer exists.');
+      return { kind: 'group' as const, composition, layers, groupId: node.groupId };
     }
     const layers =
       node.kind === 'component-instance'
@@ -204,6 +220,10 @@ export function toggleSceneTreeNodeVisibility(node: ProjectSetSceneNode): void {
         useProjectStore
           .getState()
           .updateComponentLayer(target.component.id, target.source.id, { isVisible: visible });
+        return;
+      }
+      if (target.kind === 'group') {
+        useProjectStore.getState().updateLayerGroup(target.groupId, { visible });
         return;
       }
       for (const layer of target.layers) {

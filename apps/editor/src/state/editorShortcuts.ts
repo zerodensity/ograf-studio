@@ -139,10 +139,14 @@ export function installEditorShortcuts(owner: Window) {
       else undo();
       return;
     }
-    if (interactiveTarget) return;
-    // Layer clipboard and grouping. Text fields returned above, so they keep native copy/paste,
-    // and nothing is prevented when there is nothing to act on.
-    if (modifier && !e.altKey && !e.repeat && !insideModal) {
+    // Group headers opt in. Text fields still keep their native clipboard and keyboard behavior.
+    if (
+      modifier &&
+      !e.altKey &&
+      !e.repeat &&
+      !insideModal &&
+      (!interactiveTarget || toolbarButtonAllowsShortcut)
+    ) {
       if (key === 'c' && !e.shiftKey && copyLayers() > 0) return e.preventDefault();
       if (key === 'x' && !e.shiftKey && cutLayers() > 0) return e.preventDefault();
       if (key === 'v' && !e.shiftKey && pasteLayers().length > 0) return e.preventDefault();
@@ -153,6 +157,7 @@ export function installEditorShortcuts(owner: Window) {
         return;
       }
     }
+    if (interactiveTarget) return;
     if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
       const { controller, isPlaying } = useTimelineStore.getState();
       if (!controller) return;

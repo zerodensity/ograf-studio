@@ -14,6 +14,8 @@ import {
   buildOutlinerTree,
   filterSceneTree,
   findSceneTreePath,
+  sceneGroupDisclosures,
+  reconcileSceneGroupDisclosures,
   visibleSceneTreeNodes,
   type VisibleSceneTreeNode,
 } from '../state/sceneTreeModel';
@@ -25,6 +27,7 @@ import {
   type LayerCropMenuPosition,
 } from '../components/LayerCropContextMenu';
 import { useProjectStore } from '../state/projectStore';
+import { runDiscreteHistoryStep } from '../state/historyStore';
 import { useSelectionStore } from '../state/selectionStore';
 import { selectionIdsForLayer } from '../canvas/groupSelection';
 import { openComponentEditor } from './ComponentEditorDialog';
@@ -45,7 +48,7 @@ function SceneVisibilityIcon({ visible = true }: { visible?: boolean }) {
   );
 }
 
-function SceneIcon({ kind }: { kind: ProjectSetSceneNode['kind'] }) {
+function SceneIcon({ kind, color }: { kind: ProjectSetSceneNode['kind']; color?: string }) {
   const file =
     kind === 'template' ||
     kind === 'field' ||
@@ -63,7 +66,12 @@ function SceneIcon({ kind }: { kind: ProjectSetSceneNode['kind'] }) {
             ? 'M3 1h7l3 3v11H3zM10 1v4h3M5 8h6M5 11h6'
             : 'M1 4V2h5l2 2h7v10H1z';
   return (
-    <svg className={`scene-tree-icon icon-${kind}`} viewBox="0 0 16 16" aria-hidden="true">
+    <svg
+      className={`scene-tree-icon icon-${kind}`}
+      style={color ? { color } : undefined}
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+    >
       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   );
@@ -101,6 +109,8 @@ export function SceneTreeExplorer({
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState(root.id);
+  const selectedLayerIds = useSelectionStore((state) => state.selectedLayerIds);
+  const lastGroups = useRef(new Map<string, boolean>());
   const [followSelection, setFollowSelection] = useState(true);
   const [sharedOpen, setSharedOpen] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -145,6 +155,7 @@ export function SceneTreeExplorer({
   // Tree nodes are rebuilt on every edit. Reset the open branches only on navigation.
   const openActiveBranch = useEffectEvent(() => {
     const branch = activeSceneTreeBranch(root, activeTemplateId);
+    lastGroups.current = new Map();
     setExpanded(branch.expanded);
     setSelectedId(branch.selectedId);
     setCropMenu(null);
@@ -153,15 +164,36 @@ export function SceneTreeExplorer({
     openActiveBranch();
   }, [set.id, activeTemplateId, templateOnly]);
 
+  useLayoutEffect(() => {
+    const previous = lastGroups.current;
+    const saved = sceneGroupDisclosures(root);
+    lastGroups.current = saved;
+    if (previous.size || saved.size)
+      setExpanded((current) => reconcileSceneGroupDisclosures(current, previous, saved));
+  }, [root]);
+
   const syncSelection = useEffectEvent(() => {
-    const path = findSceneTreePath(
-      root,
-      (node) =>
-        node.templateId === activeTemplateId &&
-        (selectedLayerId
-          ? node.kind === 'layer' && node.targetId === selectedLayerId
-          : node.kind === 'template'),
-    );
+    const ids = new Set(selectedLayerIds);
+    const group =
+      ids.size > 1
+        ? findSceneTreePath(
+            root,
+            (node) =>
+              node.templateId === activeTemplateId &&
+              node.layerGroup?.layerIds.length === ids.size &&
+              node.layerGroup.layerIds.every((id) => ids.has(id)),
+          )
+        : null;
+    const path =
+      group ??
+      findSceneTreePath(
+        root,
+        (node) =>
+          node.templateId === activeTemplateId &&
+          (selectedLayerId
+            ? node.kind === 'layer' && node.targetId === selectedLayerId
+            : node.kind === 'template'),
+      );
     if (!path) return;
     setSelectedId(path.at(-1)!.id);
     setExpanded((current) => {
@@ -173,7 +205,7 @@ export function SceneTreeExplorer({
   });
   useLayoutEffect(() => {
     if (followSelection) syncSelection();
-  }, [followSelection, set.id, activeTemplateId, templateOnly, selectedLayerId]);
+  }, [followSelection, set.id, activeTemplateId, templateOnly, selectedLayerId, selectedLayerIds]);
 
   const filtered = useMemo(() => filterSceneTree(root, query), [root, query]);
   const searching = !!query.trim();
@@ -191,13 +223,30 @@ export function SceneTreeExplorer({
     row?.scrollIntoView({ block: 'nearest' });
   }, [selectedId]);
 
-  const toggle = (id: string) =>
+  const toggle = (node: ProjectSetSceneNode) => {
+    const state = useProjectStore.getState();
+    // Inspecting another template's tree must never change the current document by ID.
+    if (
+      node.kind === 'layer-group' &&
+      node.groupId &&
+      node.templateId === activeTemplateId &&
+      state.project.id === activeProject.id &&
+      state.activeCompositionId === node.compositionId
+    ) {
+      const id = node.groupId;
+      const collapsed = expanded.has(node.id);
+      runDiscreteHistoryStep(
+        () => state.updateLayerGroup(id, { collapsed }),
+        collapsed ? 'Collapse layer group' : 'Expand layer group',
+      );
+    }
     setExpanded((current) => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(node.id)) next.delete(node.id);
+      else next.add(node.id);
       return next;
     });
+  };
   const focus = (id: string) => {
     setSelectedId(id);
     treeRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
@@ -259,10 +308,10 @@ export function SceneTreeExplorer({
     else if (event.key === 'Home') focus(visible[0]!.node.id);
     else if (event.key === 'End') focus(visible.at(-1)!.node.id);
     else if (event.key === 'ArrowRight') {
-      if (node.children.length && !expanded.has(node.id) && !searching) toggle(node.id);
+      if (node.children.length && !expanded.has(node.id) && !searching) toggle(node);
       else if (node.children.length) focus(node.children[0]!.id);
     } else if (event.key === 'ArrowLeft') {
-      if (node.children.length && expanded.has(node.id) && !searching) toggle(node.id);
+      if (node.children.length && expanded.has(node.id) && !searching) toggle(node);
       else if (parentId) focus(parentId);
     } else if (event.key === 'F2' && node.kind === 'set') beginSetRename();
     else if (event.key === 'Enter' || event.key === ' ') activate(node);
@@ -392,7 +441,7 @@ export function SceneTreeExplorer({
                 }}
                 onDoubleClick={() => {
                   if (node.kind === 'set') beginSetRename();
-                  else if (hasChildren && !searching) toggle(node.id);
+                  else if (hasChildren && !searching) toggle(node);
                 }}
                 onKeyDown={(event) => navigate(event, item, index)}
               >
@@ -446,12 +495,21 @@ export function SceneTreeExplorer({
                     aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${node.label}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      toggle(node.id);
+                      toggle(node);
                     }}
                   >
                     {hasChildren ? (isExpanded ? '▾' : '▸') : ''}
                   </button>
-                  <SceneIcon kind={node.kind} />
+                  <SceneIcon kind={node.kind} color={node.layerGroup?.color} />
+                  {node.layerGroup?.locked && (
+                    <span
+                      className="scene-tree-badge"
+                      aria-label="Locked group"
+                      title="Locked group"
+                    >
+                      🔒
+                    </span>
+                  )}
                   {node.kind === 'set' && editingSetName ? (
                     <input
                       ref={setNameInputRef}
@@ -481,6 +539,9 @@ export function SceneTreeExplorer({
                     />
                   ) : (
                     <span className="scene-tree-name">{node.label}</span>
+                  )}
+                  {node.layerGroup && (
+                    <span className="scene-tree-badge">{node.layerGroup.layerIds.length}</span>
                   )}
                   {node.kind === 'set' || (node.kind === 'template' && !scoped) ? (
                     <span className="scene-tree-badge">
