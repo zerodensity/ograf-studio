@@ -7,6 +7,10 @@ description: Author, animate, validate, and export editable EBU OGraf broadcast 
 
 Use OGraf Studio's canonical editable model. Require final OGraf certification.
 
+**Live inputs — choose `inputType` first.** Use `nodos` only with `TextureInput1` through
+`TextureInput16` (exact case). Use `other` for custom tags without Nodos pins.
+Webcam preview works with either.
+
 If the MCP dependency is unavailable, use
 [references/setup.md](./references/setup.md) to start or recover the local editor and server. Do not
 replace the tools with raw file editing.

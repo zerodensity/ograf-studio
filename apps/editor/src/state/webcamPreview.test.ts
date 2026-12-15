@@ -184,6 +184,31 @@ describe('local webcam preview adapter', () => {
     expect(getUserMedia).toHaveBeenLastCalledWith({ video: true, audio: false });
   });
 
+  it('keeps the webcam on the selected input type even when two routes share a name', async () => {
+    getUserMedia.mockResolvedValue(camera());
+    await startWebcamPreview('TextureInput1', '', undefined, 'other');
+    const Adapter = registered.get('zd-ograf-media')!;
+    const target = new Adapter() as HTMLElement & { getFrame(): HTMLVideoElement | null };
+    target.dataset.sourceTag = 'TextureInput1';
+    expect(target.getFrame()).toBeNull();
+    target.dataset.inputType = 'nodos';
+    expect(target.getFrame()).toBeNull();
+    target.dataset.inputType = 'other';
+    expect(target.getFrame()).toBe(player);
+    await startWebcamPresentation();
+    expect(target.getFrame()).toBe(player);
+    await startWebcamPreview('TextureInput1', '', undefined, 'nodos');
+    expect(target.getFrame()).toBeNull();
+    target.dataset.inputType = 'nodos';
+    expect(target.getFrame()).toBe(player);
+    delete target.dataset.inputType;
+    expect(target.getFrame()).toBe(player);
+    expect(getUserMedia).toHaveBeenCalledOnce();
+    stopLiveWebcamPreview();
+    expect(target.getFrame()).toBeNull();
+    expect(getWebcamPresentationStream()).not.toBeNull();
+  });
+
   it('shares one camera with the presentation background and stops each use independently', async () => {
     const captured = camera();
     getUserMedia.mockResolvedValue(captured);

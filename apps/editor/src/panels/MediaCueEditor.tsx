@@ -6,10 +6,9 @@ import {
   type MediaCue,
 } from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore } from '../state/projectStore';
-import { liveMediaInputNames } from '../state/liveMediaInputs';
+import { liveMediaInputNames, replaceLiveBinding } from '../state/liveMediaInputs';
 import { DEFAULT_NODOS_TEXTURE_SLOT } from '../state/nodosTextureSlots';
-import { NodosTextureSlotPicker } from '../components/NodosTextureSlotPicker';
-import { WebcamPreviewControls } from '../components/WebcamPreviewControls';
+import { LiveInputControls } from '../components/LiveInputControls';
 import { SourceCropEditor } from './SourceCropEditor';
 import { lifecycleLabel } from './lifecycleLabels';
 import { FrameDurationControl } from './FrameDurationControl';
@@ -40,7 +39,13 @@ export function MediaCueEditor({ cue }: { cue: MediaCue }) {
       update({
         sources: [
           ...cue.sources,
-          { id: sourceId, name: 'Live input', kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
+          {
+            id: sourceId,
+            name: 'Live input',
+            kind: 'live',
+            inputType: 'nodos',
+            tag: DEFAULT_NODOS_TEXTURE_SLOT,
+          },
         ],
         activeSourceId: sourceId,
       });
@@ -99,22 +104,23 @@ export function MediaCueEditor({ cue }: { cue: MediaCue }) {
           </select>
         </label>
         {activeSource?.kind === 'live' ? (
-          <>
-            <NodosTextureSlotPicker
-              slot={activeSource.tag}
-              inputNames={liveMediaInputNames(composition)}
-              onSelect={(tag) =>
-                update({
-                  sources: cue.sources.map((source) =>
-                    source.id === activeSource.id && source.kind === 'live'
-                      ? { ...source, tag }
-                      : source,
-                  ),
-                })
-              }
-            />
-            <WebcamPreviewControls tag={activeSource.tag} />
-          </>
+          <LiveInputControls
+            key={activeSource.id}
+            mode="cue"
+            inputNames={liveMediaInputNames(composition, 'other')}
+            current={activeSource}
+            destination={cue.name}
+            onUse={(input) => {
+              update({
+                sources: cue.sources.map((source) =>
+                  source.id === activeSource.id && source.kind === 'live'
+                    ? replaceLiveBinding(source, input)
+                    : source,
+                ),
+              });
+              return true;
+            }}
+          />
         ) : null}
       </div>
 

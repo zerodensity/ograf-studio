@@ -193,6 +193,21 @@ describe('Media paint masks on repeated frames', () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each(['nodos', 'other'] as const)(
+    'keeps the %s route when mounting a texture with the same tag',
+    async (inputType) => {
+      const element = createRectangleElement({
+        fill: createMediaPaint({ source: { kind: 'live', inputType, tag: 'TextureInput1' } }),
+      });
+      const mounted = fixture('live', [shapeMask()], { width: 2, height: 2 }, element);
+      await waitForMediaPaintContentReady(mounted.host);
+      expect(
+        mounted.document.created.find((item) => item.dataset.ografMediaLive === 'true')?.dataset,
+      ).toMatchObject({ sourceTag: 'TextureInput1', inputType });
+      disposeMediaPaintContent(mounted.host);
+    },
+  );
+
   it('holds image sequence alpha while the media paint samples the clip clock', async () => {
     const fill = createMediaPaint({ source: { kind: 'clip', src: 'synthetic-clip.mp4' } });
     const element = createImageSequenceElement({ frames: ['frame-1.png', 'frame-2.png'], fill });

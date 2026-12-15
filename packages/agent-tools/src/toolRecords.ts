@@ -48,6 +48,7 @@ import {
   STROKE_WIDTH_TRACKS,
   CELL_SHAPES,
   CELL_EASINGS,
+  NODOS_TEXTURE_SLOTS,
   DEFAULT_REVEAL_THRESHOLD,
   createCellReveal,
   LAYER_MOTION_STYLES,
@@ -291,22 +292,35 @@ const WEBCAM_PREVIEW_CAPABILITIES = {
     'Presentation mode and still-image preferences persist locally in IndexedDB, outside projects, .ogs, exports and workspace presets. Camera selection, capture settings and footage remain session-only; restoring Webcam mode never starts capture. Exported live tags still require the target renderer source hook.',
 };
 
+const LIVE_INPUT_ROUTING = {
+  inputTypes: ['nodos', 'other'],
+  nodosSlots: NODOS_TEXTURE_SLOTS,
+  routing:
+    'Choose inputType before naming a live source. nodos requires an exact listed slot in tag. other accepts a custom tag (1–128 printable characters) and optional studioLabel. Only Nodos inputs declare texture pins, even when an Other tag matches a slot. Webcam preview does not change the route.',
+  compatibility:
+    'Keep existing legacy tags unchanged. Older clients omitting inputType on new sources get nodos for exact slot keys and other for custom names.',
+  fallback:
+    'A new route keeps the previous fallback when omitted. Set fallback to an empty string to clear it.',
+};
+
 const MEDIA_PAINT_CAPABILITIES = {
   type: 'media',
   authoring:
-    'Use set_media_cue and cue.visual.targetLayerId for cue-driven media. A chart with mark-paint-v1 may also use an ordinary element.fill MediaPaint.',
+    'Use element.fill, set_composition.backgroundPaint (null clears, separate from backgroundColor), or set_media_cue with cue.visual.targetLayerId for cue-driven media. A chart with mark-paint-v1 may also use an ordinary element.fill MediaPaint.',
   semantics:
     'A video/live source is clipped by the target geometry. Chart fills use provider-supplied mark coverage, preserving axes, text, outlines and labels. Audio stays on the nonvisual cue track; paint stays muted.',
   shape:
-    '{type:"media",source:{kind:"clip",src}|{kind:"live",tag,fallback?},fit:"cover"|"contain"|"fill",positionX:0..1,positionY:0..1,loop:boolean,speed:0.1..16,offsetMs:nonnegative,trimEndMs:null|greater-than-offset,timelineStartMs:nonnegative,muted:true}',
+    '{type:"media",source:{kind:"clip",src}|{kind:"live",inputType:"nodos"|"other",tag,studioLabel?,fallback?},fit:"cover"|"contain"|"fill",positionX:0..1,positionY:0..1,loop:boolean,speed:0.1..16,offsetMs:nonnegative,trimEndMs:null|greater-than-offset,timelineStartMs:nonnegative,muted:true}',
   assetImport:
     'Import MP4/WebM or MP3/WAV/OGG through Resources > Media or ograf_import_asset. Paint clip sources must reference video media; audio stays on cues. Use asset:<id> for imported clips or fallback images.',
   timing:
     'Media Cue owns cue-driven trigger/retrigger/source transition and audio. Direct paint uses its existing trim/loop/speed/timeline fields. Media paint remains real-time-only; live source readiness and ZeroDensityHTML requirements are unchanged.',
   liveTag: {
+    ...LIVE_INPUT_ROUTING,
     element: 'zd-ograf-media',
     version: 1,
     sourceAttribute: 'data-source-tag',
+    inputTypeAttribute: 'data-input-type',
     manifestEngineRequirement: 'ZeroDensityHTML >= 1.0',
     webcamPreview: WEBCAM_PREVIEW_CAPABILITIES,
   },
@@ -804,6 +818,9 @@ function inspectComposition(composition: Composition) {
       })),
     })),
     mediaCues: structuredClone(composition.mediaCues ?? []),
+    ...(composition.backgroundPaint !== undefined
+      ? { backgroundPaint: composition.backgroundPaint }
+      : {}),
     functions: structuredClone(composition.functions ?? []),
     layers: composition.layers.map((layer, index) => ({
       index,
@@ -1022,6 +1039,11 @@ function projectSnapshotProjection(
       if (sections.has('layers'))
         projectedComposition.layerGroups = inspectLayerGroups(composition);
       if (sections.has('patterns')) projectedComposition.patterns = composition.patterns;
+      if (sections.has('elements')) {
+        if (composition.backgroundPaint !== undefined)
+          projectedComposition.backgroundPaint = composition.backgroundPaint;
+        if (composition.mediaCues.length) projectedComposition.mediaCues = composition.mediaCues;
+      }
       if (sections.has('plugins')) {
         projectedComposition.rendererPlugins = (composition.rendererPlugins ?? []).map(
           (snapshot) => ({
@@ -1170,6 +1192,8 @@ function projectSnapshotProjection(
     projectedProject.version = project.version;
     projectedProject.outputLayer = resolveOutputLayer(project.outputLayer);
     projectedProject.author = project.author;
+    if (project.nodosTextureSlotLabels)
+      projectedProject.nodosTextureSlotLabels = project.nodosTextureSlotLabels;
   }
 
   return {
@@ -3421,6 +3445,7 @@ export function createOGrafToolRecords(
             informationalOnly: true,
           },
           nodosPresetExport: {
+            liveInputs: LIVE_INPUT_ROUTING,
             entryPoint: 'File → Preferences → OGraf Studio → Nodos',
             scope: 'selected-templates-of-open-document',
             format: 'Nodos node preset set through the Nodos Editor API',
@@ -3428,9 +3453,9 @@ export function createOGrafToolRecords(
             directHtmlPlayback:
               'Ordinary single/coordinated exported preview HTML also declares nodos-inputs and connects exposed native data and live textures when loaded directly in a compatible ElectroNode. No preset registration is required. In Nodos it loads and plays transparently without browser preview controls; ordinary browser playback retains those controls. Requires a Real-time or Dual export and existing case-sensitive matching input slots.',
             liveInputRouting:
-              'Select one unlocked visual object, then Resources > Media > Use input here beside the webcam controls, or Fill > Live input. Routing writes the object fill with Undo and does not create a playback cue. Start webcam is an explicit local permission action; selecting or routing an input does not start capture.',
+              'Select an unlocked visual object, then Resources > Media or Fill > Live input. Choose Nodos input or Other first. Use input here writes the object fill with Undo. Start webcam is an explicit local permission action.',
             contract:
-              'Studio UI keeps ticked templates set as ElectroNode presets in Nodos and updates them as edits pause; the Studio server serves each exact certified OGraf package with nodos.html. Presets contain only URL and Resolution settings. The page declares fields selected in Data → Nodos inputs and live-media texture tags. Older templates retain their public field inputs until the selection is edited. The host matches pre-existing slots by name. Uses effective cropped output dimensions, real-time playback and public defaults. Object/array defaults and incoming values omit internal descendants while internal descriptor values, bindings and Rules remain inside the graphic. URL, Resolution, ShowPreview, Output and Audio are reserved names. No dedicated MCP Nodos export tool or coordinated Nodos controller.',
+              'Studio UI keeps ticked templates set as ElectroNode presets in Nodos and updates them as edits pause; the Studio server serves each exact certified OGraf package with nodos.html. Presets contain only URL and Resolution settings. The page declares fields selected in Data → Nodos inputs and Nodos texture tags. Other inputs stay outside the pin list. Older templates retain their public field inputs until the selection is edited. The host matches pre-existing slots by name. Uses effective cropped output dimensions, real-time playback and public defaults. Object/array defaults and incoming values omit internal descendants while internal descriptor values, bindings and Rules remain inside the graphic. URL, Resolution, ShowPreview, Output and Audio are reserved names. No dedicated MCP Nodos export tool or coordinated Nodos controller.',
             targetRequirements:
               'Nodos must run on the same machine as the Studio server, which serves the files while it runs. Protocol and serialization use Nodos Editor SDK 5.1; Studio retains bounded request/cancellation handling. Requires a companion ElectroNode host that reads nodos-inputs declarations, matches names/types to existing slots, forwards native typed values through window.nodos.onData and supplies texture canvases through nodos-input. Process SDK 21.5 supports the typed-data bridge but an SDK version alone does not establish this complete host contract. OGraf certification does not verify Nodos engine, live data or texture changes; test installed targets separately.',
             fieldTypes:
@@ -3877,6 +3902,7 @@ export function createOGrafToolRecords(
         },
         mediaCues: {
           operations: ['set_media_cue', 'remove_media_cue'],
+          liveInputs: LIVE_INPUT_ROUTING,
           sources: ['audio clip', 'video clip', 'renderer live input'],
           triggers: ['timeline frame', 'lifecycle state', 'customAction', 'manual preview'],
           retrigger: ['restart', 'resume', 'ignore'],

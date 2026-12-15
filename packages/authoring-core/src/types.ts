@@ -37,6 +37,7 @@ import type {
   PatternLightingLink,
   TilingPatternPatch,
   MediaCue,
+  Paint,
   RendererPluginReference,
   FieldDefinition,
   DataConnectionPatch,
@@ -183,6 +184,7 @@ export type AuthoringOperation =
       updateTransitionFrames?: number;
       updateInterruption?: 'queue' | 'replace';
       backgroundColor?: string;
+      backgroundPaint?: Paint | null;
       crop?: CropRect | null;
     }
   | {

@@ -4,6 +4,10 @@ export const NODOS_TEXTURE_SLOTS: readonly string[] = Object.freeze(
 
 export const DEFAULT_NODOS_TEXTURE_SLOT = NODOS_TEXTURE_SLOTS[0]!;
 
+export function isNodosTextureSlot(tag: string): boolean {
+  return NODOS_TEXTURE_SLOTS.includes(tag);
+}
+
 /** Studio labels keyed by the exact Nodos texture slot name. */
 export type NodosTextureSlotLabels = Record<string, string>;
 

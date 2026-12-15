@@ -31,6 +31,7 @@ import {
   type CoordinatedExportInput,
 } from './buildCoordinatedExportArtifacts';
 import { EXPORTED_RESOURCE_URLS_KEY, validatePackageLayout } from './buildExportArtifacts';
+import { buildOfflinePreviewHtml } from './offlinePreview';
 import { BUILT_IN_EXPORT_PROFILES, NLE_EXPORT_PROFILE } from './exportProfiles';
 import { buildPackageDiscoveryCatalog, discoveryModuleErrors } from './discovery';
 import {
@@ -393,6 +394,58 @@ describe('coordinated news export', () => {
       { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
     ]);
   });
+  it('filters Other sources across coordinated children by route, including a shared tag', () => {
+    const input = newsInput();
+    const native = firstComposition(input);
+    const sibling = input.templates[1]!.project;
+    const other = sibling.compositions.find((c) => c.id === sibling.mainCompositionId)!;
+    native.backgroundPaint = createMediaPaint({
+      source: { kind: 'live', inputType: 'nodos', tag: 'TextureInput16' },
+    });
+    other.backgroundPaint = createMediaPaint({
+      source: {
+        kind: 'live',
+        inputType: 'other',
+        tag: 'TextureInput16',
+        studioLabel: 'Private slot alias',
+      },
+    });
+    const custom = createLayerOfKind('rectangle');
+    custom.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
+    if (custom.element.type !== 'rectangle') throw new Error('Expected rectangle');
+    custom.element.fill = createMediaPaint({
+      source: {
+        kind: 'live',
+        inputType: 'other',
+        tag: 'Webcam desktop',
+        studioLabel: 'Private camera alias',
+      },
+    });
+    other.layers.push(custom);
+    const result = buildCoordinatedExportArtifactsWithRuntime(
+      input,
+      runtimeStub,
+      BUILT_IN_EXPORT_PROFILES.find((profile) => profile.id === 'realtime')!,
+    );
+    expect(result.valid, result.errors.join('\n')).toBe(true);
+    const expected = [
+      { name: 'slots', type: 'nos.Dict' },
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
+    ];
+    expect(result.nodosInputContract).toHaveProperty('inputs', expected);
+    const html = buildOfflinePreviewHtml(result);
+    expect(
+      JSON.parse(
+        html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+      ),
+    ).toEqual(expected);
+    expect(result.mainJs).toContain('Webcam desktop');
+    expect(result.mainJs).toContain('"inputType":"other"');
+    expect(result.mainJs).toContain('"inputType":"nodos"');
+    expect(html).not.toContain('Private camera alias');
+    expect(html).not.toContain('Private slot alias');
+  });
+
   it('includes one unmodified Studio runtime license for the entire multi-template package', () => {
     const result = buildCoordinatedExportArtifactsWithRuntime(newsInput(), runtimeStub);
     expect(result.valid, result.errors.join('\n')).toBe(true);

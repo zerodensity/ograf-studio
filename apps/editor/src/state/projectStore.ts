@@ -2246,7 +2246,13 @@ export const useProjectStore = create<ProjectStore>()(
           const cue = createMediaCue({
             name: 'Live Media',
             sources: [
-              { id: sourceId, name: 'Live input', kind: 'live', tag: DEFAULT_NODOS_TEXTURE_SLOT },
+              {
+                id: sourceId,
+                name: 'Live input',
+                kind: 'live',
+                inputType: 'nodos',
+                tag: DEFAULT_NODOS_TEXTURE_SLOT,
+              },
             ],
             activeSourceId: sourceId,
             trigger: { type: 'lifecycle', keyframeId: state.activeKeyframeId },

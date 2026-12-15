@@ -11,7 +11,8 @@ vi.mock('react', async (importOriginal) => ({
 vi.mock('../layout/EditorWindow', () => ({
   useEditorWindow: () => ({ window: {} }),
 }));
-vi.mock('../state/webcamPreview', () => ({
+vi.mock('../state/webcamPreview', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../state/webcamPreview')>()),
   getWebcamPreviewState: vi.fn(),
   subscribeWebcamPreview: vi.fn(),
   startWebcamPreview: vi.fn(),
@@ -55,6 +56,14 @@ describe('webcam capture controls during a pending native settings apply', () =>
     expect(markup).toContain('<button type="button">Stop live webcam</button>');
     expect(markup).toMatch(/<select[^>]*aria-label="Preview camera"[^>]*disabled=""/);
     expect(markup).toContain('<button type="button" disabled="">Camera Settings</button>');
+  });
+
+  it('shows Stop only for the route being previewed when two tags match', () => {
+    const tag = 'TextureInput2';
+    vi.mocked(getWebcamPreviewState).mockReturnValue({ ...active, tag, inputType: 'other' });
+    expect(render({ tag, inputType: 'other' })).toContain('Stop live webcam');
+    expect(render({ tag, inputType: 'nodos' })).toContain('Use webcam here');
+    expect(render({ tag })).toContain('Use webcam here');
   });
 
   it('keeps Stop background webcam available for the active presentation consumer', () => {

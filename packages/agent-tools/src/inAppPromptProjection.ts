@@ -12,6 +12,7 @@ export const STRIPPED_IN_APP_GUIDANCE = [
   '## Template sets and cropping',
   'Template-set operations require the connected editor.',
   './references/template-sets-and-crops.md',
+  './references/setup.md',
   'editor.connected',
   'editor.responsive',
   'certificationReady',

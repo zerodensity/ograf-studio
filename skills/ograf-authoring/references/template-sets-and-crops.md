@@ -773,14 +773,15 @@ child ZIP. Preserve separate third-party and asset notices; this notice does not
 
 Real-time and Dual exports can load their ordinary preview HTML directly in a compatible ElectroNode,
 without registering a preset or selecting `nodos.html`. The page declares exposed native data inputs
-and named live texture inputs through `nodos-inputs`; matching case-sensitive slots must already exist
+and Nodos-routed texture inputs through `nodos-inputs`. Matching case-sensitive slots must already exist
 in the host. Nodos playback loads and plays on a transparent output with browser controls hidden;
 ordinary browser playback retains its controls. Certification does not verify the companion Nodos
 host, typed pins or live textures: test those installed targets separately.
 
 In Studio, select one unlocked visual object, then use **Resources → Media → Use input here** beside
 the webcam controls, or **Fill → Live input**. This writes that object's own fill with Undo instead of
-creating a playback cue. Input names must satisfy both Media source-tag and Nodos pin validation.
+creating a playback cue. Choose **Live input type** first. Use **Nodos input** for a numbered
+slot from `TextureInput1` through `TextureInput16`. Choose **Other** for a custom name without a Nodos pin.
 Routing never starts camera capture; **Start webcam** remains an explicit local action.
 
 ## Authoring prompt history

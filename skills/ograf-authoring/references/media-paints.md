@@ -1,5 +1,32 @@
 # Media Cues
 
+## Live input types
+
+Set `inputType` on each live source before choosing a `tag`. This applies to fills, backgrounds
+and Media Cues. Determine the destination from the brief. Ask if it is unclear.
+
+- **Nodos input** — Use `{"kind":"live","inputType":"nodos","tag":"TextureInput1"}`.
+  Choose a case-sensitive slot from the list below. Keep any friendly name in the Studio label.
+- **Other** — Use `{"kind":"live","inputType":"other","tag":"WebcamMain","studioLabel":"Desk camera"}`.
+  Use a nonempty custom name of up to 128 characters. Spaces and Unicode are supported.
+  An Other source never declares a Nodos pin, even if the tag looks like a slot name.
+
+### Allowed Nodos texture input keys
+
+- `TextureInput1`, `TextureInput2`, `TextureInput3`, `TextureInput4`
+- `TextureInput5`, `TextureInput6`, `TextureInput7`, `TextureInput8`
+- `TextureInput9`, `TextureInput10`, `TextureInput11`, `TextureInput12`
+- `TextureInput13`, `TextureInput14`, `TextureInput15`, `TextureInput16`
+
+Use the same slot only for layers sharing a feed. If no suitable slot is available, report the
+conflict. Ordinary data-field keys are independent. Both routes can preview a local webcam.
+Camera settings, frames and Studio labels stay out of exported playback.
+
+Keep saved legacy bindings intact when editing unrelated settings. To convert a custom saved
+binding, explicitly set `inputType` and its matching tag. Changing the route preserves the
+previous fallback image when omitted. Set `fallback: ""` to clear it. Verify that `nodos-inputs` includes
+only the intended texture pins, including when exporting a coordinated set.
+
 ## Sound Events
 
 Audio authoring uses simple composition-level Sound Events. Import MP3/WAV/OGG under Resources →
@@ -38,7 +65,8 @@ Create a cue with `set_media_cue`, edit it by passing its `cueId` with the chang
       "id": "program",
       "name": "Program Live",
       "kind": "live",
-      "tag": "camera.program",
+      "inputType": "nodos",
+      "tag": "TextureInput1",
       "fallback": "asset:poster-id"
     }
   ],

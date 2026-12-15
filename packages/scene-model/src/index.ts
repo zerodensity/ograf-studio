@@ -42,6 +42,7 @@ export * from './layerRuleProperties';
 export * from './transformBindings';
 export * from './paint';
 export * from './mediaPaint';
+export * from './authoredLiveInput';
 export * from './mediaCue';
 export * from './frameCue';
 export * from './cornerRadii';

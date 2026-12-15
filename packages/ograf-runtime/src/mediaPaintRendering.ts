@@ -509,6 +509,7 @@ export function mountMediaPaintContent(
     const live = container.ownerDocument.createElement(LIVE_MEDIA_ELEMENT_TAG) as LiveMediaElement;
     live.dataset.ografMediaLive = 'true';
     live.dataset.sourceTag = paint.source.tag;
+    if (paint.source.inputType) live.dataset.inputType = paint.source.inputType;
     live.dataset.version = '1';
     Object.assign(live.style, {
       position: 'absolute',

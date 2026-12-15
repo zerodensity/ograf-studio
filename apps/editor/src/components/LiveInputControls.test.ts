@@ -14,16 +14,23 @@ vi.mock('../state/nodosTextureSlots', async (importOriginal) => ({
 vi.mock('./WebcamPreviewControls', () => ({
   WebcamPreviewControls: ({
     tag,
+    inputType,
     disabled,
     onBeforeStart,
   }: {
     tag: string;
+    inputType?: string;
     disabled: boolean;
     onBeforeStart: () => boolean;
   }) =>
     createElement(
       'button',
-      { disabled, 'data-direct-route': !!onBeforeStart, 'data-webcam-tag': tag },
+      {
+        disabled,
+        'data-direct-route': !!onBeforeStart,
+        'data-webcam-tag': tag,
+        'data-input-type': inputType,
+      },
       'Start webcam',
     ),
 }));
@@ -48,7 +55,10 @@ describe('live input and webcam source controls', () => {
     expect(html).not.toContain('Video target');
   });
   it('identifies an input already routed to the selected object', () => {
-    const html = render({ destination: 'Rectangle', currentName: 'TextureInput1' });
+    const html = render({
+      destination: 'Rectangle',
+      current: { kind: 'live', tag: 'TextureInput1' },
+    });
     expect(html).toContain('disabled="">Using input here</button>');
     expect(html).toContain('TextureInput1 → Rectangle');
   });
@@ -61,11 +71,20 @@ describe('live input and webcam source controls', () => {
   it('offers only the numbered slots for a new binding, in numeric order', () => {
     const html = render({ destination: 'Rectangle' });
     const values = [...html.matchAll(/<option value="([^"]+)"/g)].map((match) => match[1]);
-    expect(values).toEqual(Array.from({ length: 16 }, (_, index) => `TextureInput${index + 1}`));
-    expect(html).not.toContain('Other input');
+    expect(values).toEqual([
+      'nodos',
+      'other',
+      ...Array.from({ length: 16 }, (_, index) => `TextureInput${index + 1}`),
+    ]);
+    expect(html.indexOf('Live input type')).toBeLessThan(html.indexOf('Texture input'));
+    expect(html).toContain('data-input-type="nodos"');
+    expect(html).not.toContain('Existing binding');
   });
   it('shows the editable Studio label without changing the selected value or webcam route', () => {
-    const html = render({ destination: 'Rectangle', currentName: 'TextureInput12' });
+    const html = render({
+      destination: 'Rectangle',
+      current: { kind: 'live', inputType: 'nodos', tag: 'TextureInput12' },
+    });
     expect(html).toContain(
       '<option value="TextureInput12" selected="">Main Camera (TextureInput12)',
     );
@@ -73,14 +92,39 @@ describe('live input and webcam source controls', () => {
     expect(html).toContain('data-webcam-tag="TextureInput12"');
     expect(html).toContain('TextureInput12 → Rectangle');
   });
-  it('keeps a case-sensitive custom binding selected alongside canonical slots', () => {
-    const html = render({ destination: 'Rectangle', currentName: 'textureinput3' });
-    expect(html).toContain('<option value="TextureInput3">TextureInput3</option>');
-    expect(html).toContain('<optgroup label="Existing custom inputs">');
-    expect(html).toContain(
-      '<option value="textureinput3" selected="">Saved Camera (textureinput3)',
-    );
+  it('leaves a legacy input usable without offering it for new Nodos bindings', () => {
+    const html = render({
+      destination: 'Rectangle',
+      current: { kind: 'live', tag: 'textureinput3' },
+    });
+    expect(html).toContain('<option value="legacy" selected="">Existing binding</option>');
+    expect(html).toContain('Saved input name');
+    expect(html).toContain('value="Saved Camera"');
+    expect(html).not.toContain('<option value="textureinput3"');
+    expect(html).not.toContain('data-input-type="nodos"');
     expect(html).toContain('data-webcam-tag="textureinput3"');
     expect(html).toContain('textureinput3 → Rectangle');
   });
+  it.each(['paint', 'cue', 'resources'] as const)(
+    'uses a custom name and separate label for an Other %s even when the name matches a slot',
+    (mode) => {
+      const html = render({
+        mode,
+        destination: 'Rectangle',
+        current: {
+          kind: 'live',
+          inputType: 'other',
+          tag: 'TextureInput12',
+          studioLabel: 'Local Camera',
+        },
+      });
+      expect(html).toContain('<option value="other" selected="">Other</option>');
+      expect(html).toContain('Input name');
+      expect(html).toContain('value="Local Camera"');
+      expect(html).not.toContain('Main Camera');
+      expect(html).not.toContain('>Texture input<');
+      expect(html).toContain('data-webcam-tag="TextureInput12"');
+      expect(html).toContain('data-input-type="other"');
+    },
+  );
 });

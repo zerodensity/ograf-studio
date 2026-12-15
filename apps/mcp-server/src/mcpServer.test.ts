@@ -15,6 +15,8 @@ import {
   createLayerKeyframe,
   createDefaultTransform,
   createLayerPropertyKeyframe,
+  createMediaCue,
+  NODOS_TEXTURE_SLOTS,
   createProject,
   createShaderResource,
   createDefaultGradient,
@@ -178,6 +180,113 @@ describe('OGraf MCP authoring host', () => {
     expect(selected.isError, JSON.stringify(selected.content)).not.toBe(true);
     expect(buildNodosInputContract(session.snapshot().project.compositions[0]!)).toMatchObject({
       inputs: [{ name: 'headline', type: 'string' }],
+    });
+  });
+
+  it('routes MCP live paints, backgrounds and media cues by input type, independently of the name', async () => {
+    const sessionId = 'live-input-routing';
+    const session = createPromptedFixture(sessionId);
+    const apply = (operations: unknown[], mode = 'apply') =>
+      client.callTool({
+        name: 'ograf_apply_operations',
+        arguments: { sessionId, expectedRevision: session.revision, operations, mode },
+      });
+    const source = (inputType: string, tag: string) => ({ kind: 'live', inputType, tag });
+    const fill = (inputType: string, tag: string) => ({
+      type: 'media',
+      source: source(inputType, tag),
+    });
+    const cue = createMediaCue({
+      id: 'studio',
+      name: 'Program',
+      activeSourceId: 'camera',
+      sources: [
+        {
+          id: 'camera',
+          name: 'Camera',
+          kind: 'live',
+          inputType: 'other',
+          tag: 'İstanbul kamera',
+          studioLabel: 'Host',
+          fallback: 'poster.png',
+        },
+      ],
+    });
+    const operations = [
+      { type: 'set_composition', backgroundPaint: fill('other', 'TextureInput1') },
+      {
+        type: 'add_layer',
+        kind: 'rectangle',
+        name: 'Plate',
+        element: { fill: fill('nodos', 'TextureInput16') },
+      },
+      { type: 'set_media_cue', cue },
+    ];
+    const preview = await apply(operations, 'dry-run');
+    expect(preview.isError, JSON.stringify(preview.content)).not.toBe(true);
+    expect(session.revision).toBe(0);
+    const result = await apply(operations);
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    const read = await client.callTool({
+      name: 'ograf_get_project',
+      arguments: { sessionId, include: ['elements'] },
+    });
+    expect(read.structuredContent).toMatchObject({
+      project: {
+        compositions: [
+          {
+            backgroundPaint: fill('other', 'TextureInput1'),
+            layers: [{ element: { fill: fill('nodos', 'TextureInput16') } }],
+            mediaCues: [{ sources: cue.sources }],
+          },
+        ],
+      },
+    });
+    const pins = () => buildNodosInputContract(session.snapshot().project.compositions[0]!);
+    expect(pins()).toMatchObject({
+      inputs: [{ name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' }],
+    });
+    const cueWith = (inputType: string, tag: string, fallback?: string) => ({
+      type: 'set_media_cue',
+      cueId: cue.id,
+      cue: { sources: [{ id: 'camera', name: 'Camera', ...source(inputType, tag), fallback }] },
+    });
+    const update = (inputType: string, tag: string) => ({
+      type: 'update_element',
+      layerName: 'Plate',
+      patch: { fill: fill(inputType, tag) },
+    });
+    for (const bad of [
+      update('nodos', 'TextureInput01'),
+      update('bad', 'TextureInput1'),
+      cueWith('nodos', 'Camera'),
+      { type: 'set_composition', backgroundPaint: fill('nodos', 'TextureInput17') },
+    ]) {
+      const invalid = await apply([update('other', 'Studio'), bad]);
+      expect(invalid.isError).toBe(true);
+      expect(session.revision).toBe(1);
+    }
+    const rerouted = await apply([
+      update('other', 'TextureInput16'),
+      cueWith('nodos', 'TextureInput1'),
+    ]);
+    expect(rerouted.isError, JSON.stringify(rerouted.content)).not.toBe(true);
+    const liveSource = () => session.snapshot().project.compositions[0]!.mediaCues[0]!.sources[0]!;
+    expect(liveSource()).toMatchObject({ fallback: 'poster.png', inputType: 'nodos' });
+    const clear = await apply([cueWith('nodos', 'TextureInput1', '')]);
+    expect(clear.isError, JSON.stringify(clear.content)).not.toBe(true);
+    expect(liveSource()).not.toHaveProperty('fallback');
+    expect(pins()).toMatchObject({
+      inputs: [{ name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' }],
+    });
+    const caps = await client.callTool({
+      name: 'ograf_get_capabilities',
+      arguments: { sections: ['elements'] },
+    });
+    expect(caps.structuredContent).toMatchObject({
+      paintSchemas: {
+        media: { liveTag: { inputTypes: ['nodos', 'other'], nodosSlots: NODOS_TEXTURE_SLOTS } },
+      },
     });
   });
 

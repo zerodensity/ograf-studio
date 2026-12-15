@@ -1,8 +1,46 @@
-import type { Element, MediaPaint, MediaPaintSource, Paint } from './types';
+import type { Element, LiveInputSource, MediaPaint, MediaPaintSource, Paint } from './types';
+import { isNodosTextureSlot } from './nodosTextureSlots';
 import { getElementFill } from './shader';
 import { sourceCropErrors, normalizeSourceCrop } from './crop';
 
 export const LIVE_MEDIA_ELEMENT_TAG = 'zd-ograf-media';
+
+/** Preserve the two legacy tag grammars only for documents saved before explicit routing. */
+export function liveInputError(
+  source: LiveInputSource,
+  context: 'paint' | 'cue' = 'paint',
+): string | undefined {
+  const { tag, inputType, studioLabel } = source;
+  if (studioLabel !== undefined && typeof studioLabel !== 'string')
+    return 'Live input labels must be text.';
+  if (inputType === 'nodos')
+    return isNodosTextureSlot(tag)
+      ? undefined
+      : 'Choose a Nodos texture slot from TextureInput1 through TextureInput16.';
+  if (inputType === 'other') {
+    if (typeof tag !== 'string' || !tag.trim() || tag.length > 128 || /\p{Cc}/u.test(tag))
+      return 'Enter a live source name of up to 128 characters without control characters.';
+    return undefined;
+  }
+  if (inputType !== undefined) return 'Choose Nodos input or Other.';
+  if (context === 'cue')
+    return typeof tag === 'string' && /^[A-Za-z0-9._:-]+$/.test(tag)
+      ? undefined
+      : 'invalid renderer tag';
+  return typeof tag === 'string' && /^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(tag)
+    ? undefined
+    : 'live media tag must be a simple renderer source identifier';
+}
+
+/** Project a live source for playback without leaking editor labels or cue metadata. */
+export function liveInputForPlayback(source: LiveInputSource): LiveInputSource {
+  return {
+    kind: 'live',
+    tag: source.tag,
+    ...(source.inputType !== undefined ? { inputType: source.inputType } : {}),
+    ...(source.fallback ? { fallback: source.fallback } : {}),
+  };
+}
 
 export function isMediaPaint(value: unknown): value is MediaPaint {
   return !!value && typeof value === 'object' && 'type' in value && value.type === 'media';
@@ -14,7 +52,18 @@ export function normalizeMediaPaint(paint: Partial<MediaPaint> = {}): MediaPaint
     source.kind === 'live'
       ? {
           kind: 'live',
-          tag: source.tag?.trim() ?? '',
+          tag:
+            typeof source.tag === 'string'
+              ? source.inputType === 'nodos'
+                ? source.tag
+                : source.tag.trim()
+              : '',
+          ...(source.inputType !== undefined ? { inputType: source.inputType } : {}),
+          ...(source.inputType === 'other' &&
+          typeof source.studioLabel === 'string' &&
+          source.studioLabel.trim()
+            ? { studioLabel: source.studioLabel.trim() }
+            : {}),
           ...(source.fallback?.trim() ? { fallback: source.fallback.trim() } : {}),
         }
       : { kind: 'clip', src: source.src?.trim() ?? '' };
@@ -67,8 +116,8 @@ export function validateMediaPaint(paint: MediaPaint): string[] {
   if (paint.source.kind === 'clip') {
     if (!paint.source.src.trim()) errors.push('media clip source is required');
   } else if (paint.source.kind === 'live') {
-    if (!/^[a-z0-9][a-z0-9._:/-]{0,127}$/i.test(paint.source.tag))
-      errors.push('live media tag must be a simple renderer source identifier');
+    const problem = liveInputError(paint.source);
+    if (problem) errors.push(problem);
   } else errors.push('media source kind is invalid');
   return errors;
 }

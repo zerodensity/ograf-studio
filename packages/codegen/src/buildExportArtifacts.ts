@@ -7,6 +7,7 @@ import type {
 import {
   compositionWithShaderParameterFields,
   isMediaPaint,
+  liveInputForPlayback,
   getElementShaderPaints,
   isShaderPaint,
   mapElementContents,
@@ -402,7 +403,7 @@ export function packageDescriptorResources(
       : {
           ...paint,
           source: {
-            ...paint.source,
+            ...liveInputForPlayback(paint.source),
             ...(paint.source.fallback ? { fallback: packageUri(paint.source.fallback) } : {}),
           },
         };

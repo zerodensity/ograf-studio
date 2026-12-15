@@ -4,6 +4,7 @@ import {
   createFieldDefinition,
   createLayerKeyframe,
   createLayerOfKind,
+  createMediaCue,
   createMediaPaint,
   createProject,
   createShaderPaint,
@@ -147,6 +148,82 @@ describe('Nodos inputs in ordinary exports', () => {
       { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
       { name: 'Camera.Legacy', type: 'nos.sys.vulkan.Texture' },
     ]);
+  });
+
+  it('keeps custom fills and cues in playback without declaring them or their labels as Nodos inputs', () => {
+    const project = createProject({ supportsNonRealTime: false });
+    const composition = project.compositions[0]!;
+    const title = createFieldDefinition('text', { key: 'TextureInput8' });
+    composition.dataFields = [title];
+    composition.nodosInputFieldIds = [title.id];
+    const layer = createLayerOfKind('rectangle');
+    layer.keyframes = [createLayerKeyframe(0, createDefaultTransform())];
+    composition.layers = [layer];
+    composition.backgroundPaint = createMediaPaint({
+      source: {
+        kind: 'live',
+        inputType: 'other',
+        tag: 'TextureInput8',
+        studioLabel: 'Private background label',
+      },
+    });
+    composition.mediaCues = [
+      createMediaCue({
+        sources: [
+          {
+            id: 'remote',
+            name: 'External feed',
+            kind: 'live',
+            inputType: 'other',
+            tag: 'Kamera İstanbul',
+            studioLabel: 'Private cue label',
+          },
+          {
+            id: 'native',
+            name: 'Live camera',
+            kind: 'live',
+            inputType: 'nodos',
+            tag: 'TextureInput16',
+          },
+        ],
+        activeSourceId: 'remote',
+        visual: { targetLayerId: layer.id, fit: 'cover', positionX: 0.5, positionY: 0.5 },
+      }),
+    ];
+    const artifacts = buildExportArtifactsWithRuntime(
+      project,
+      composition,
+      'class GraphicElement {}',
+    );
+    expect(artifacts.errors).toEqual([]);
+    const html = buildOfflinePreviewHtml(artifacts);
+    const expected = [
+      { name: 'TextureInput8', type: 'string' },
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
+    ];
+    expect(artifacts.nodosInputContract).toMatchObject({ inputs: expected });
+    expect(
+      JSON.parse(
+        html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+      ),
+    ).toEqual(expected);
+    expect(
+      artifacts.descriptor?.layers.find((item) => item.id === layer.id)?.element,
+    ).toMatchObject({
+      fill: { source: { kind: 'live', inputType: 'other', tag: 'Kamera İstanbul' } },
+    });
+    expect(artifacts.descriptor?.mediaCues?.[0]?.sources).toMatchObject([
+      { id: 'remote', inputType: 'other', tag: 'Kamera İstanbul' },
+      { id: 'native', inputType: 'nodos', tag: 'TextureInput16' },
+    ]);
+    expect(artifacts.mainJs).toContain('Kamera İstanbul');
+    expect(html).not.toContain('Private cue label');
+    expect(html).not.toContain('Private background label');
+    expect(composition.backgroundPaint.source).toHaveProperty(
+      'studioLabel',
+      'Private background label',
+    );
+    expect(composition.mediaCues[0]!.sources[0]).toHaveProperty('studioLabel', 'Private cue label');
   });
 
   it('does not redeclare a deleted shader pin when a new parameter reuses the same field ID', () => {

@@ -712,15 +712,15 @@ without browser preview controls; opening the same HTML in a browser keeps its n
 
 Add input pins to the ElectroNode and give them the exact expected names, including letter case.
 Public data-field keys declare those names, and their chosen Nodos types declare the expected pin
-types. Select `TextureInput1` through `TextureInput16` in the live input dropdown. The selected slot
-declares a `nos.sys.vulkan.Texture` input. For example, `TextureInput1` matches a pin named
-`TextureInput1` in Nodos. Existing projects can still select their saved custom bindings.
+types. For textures, set **Live input type** to **Nodos input** and choose a slot from
+`TextureInput1` through `TextureInput16`. Each used slot declares a `nos.sys.vulkan.Texture`
+input. A source set to **Other** declares no texture pin, even when its name matches a slot.
 
-Use **Label** to give a slot a name such as **Studio Camera**. Studio saves the label in the project
-and shares it across templates in the same set. Nodos uses the selected slot key for the connection.
+Use **Studio label** to give a slot a name such as **Studio Camera**. Studio saves the label in the
+project and shares it across templates in the same set. Nodos uses the exact numbered slot key.
 
 Several objects can use the same texture input. Coordinated exports declare their root `slots`
-control as `nos.Dict` and include live textures from their templates and shared scene.
+control as `nos.Dict` and include Nodos textures from their templates and shared scene.
 
 ElectroNode matches existing pins and reports missing names, duplicates and unavailable types.
 An expected type change can disconnect incompatible existing wires. Re-export and reload the page
@@ -785,10 +785,9 @@ graphic through `updateAction` and its configured data transition.
 MCP clients can set `exposeToNodos` on `set_data_field` to select or
 deselect a public field. The field's `nodosType` controls its native value type separately.
 
-A live-media source's tag supplies a texture slot name, such as `TextureInput1`. The Nodos page
-connects matching GPU textures to the graphic's live-media renderer. Several objects can consume
-the same tag. The generated page lists its requirements in a `nodos-inputs` JSON element; preset
-definitions contain URL and Resolution settings.
+The Nodos page connects GPU textures to sources routed to Nodos. Several objects can consume
+the same slot. The generated page lists its requirements in a `nodos-inputs` JSON element.
+Preset definitions contain URL and Resolution settings.
 
 | Data field                                           | Nodos pin type                   |
 | ---------------------------------------------------- | -------------------------------- |
@@ -1059,16 +1058,26 @@ button for each Custom Action so the audio can be tested directly.
 
 ### Live inputs on objects
 
-Select a rectangle or another paintable object, open **Resources → Media**, choose an **Input**,
-and press **Use input here**. The status shows the input and destination object. Use **Other input…**
-to enter a different name, matching the Nodos pin's letter case. The object owns this source directly;
-there is no separate cue or video-target assignment. The same controls are available from the
-object's **Fill → Live input** setting.
+Select a rectangle or another paintable object and open **Resources → Media**. Choose
+**Live input type** before naming the source.
 
-To preview a camera on that object, press **Start webcam** or **Use webcam here** in the same card.
-This applies the selected input to the object before starting or redirecting the camera. The webcam
-is a local preview of that input; the exported page receives the named texture input from Nodos.
-Fit, crop and focal-position controls stay with the object's fill.
+| Live input type | What to choose                                             | What Nodos receives               |
+| --------------- | ---------------------------------------------------------- | --------------------------------- |
+| **Nodos input** | A slot from `TextureInput1` through `TextureInput16`       | A texture pin with that exact key |
+| **Other**       | A custom **Input name** such as `WebcamMain` or `Camera A` | No texture pin                    |
+
+Press **Use input here** to apply the source. You can also edit it directly under **Fill → Live input**.
+Use **Studio label** for an optional display name. A Nodos slot shares its label across the set,
+while an Other source keeps its own label. Spaces and Unicode are allowed in custom names.
+
+For a camera preview, press **Start webcam** or **Use webcam here**. Both types support a local
+preview. Starting the camera leaves the selected route unchanged. Fit, crop and focal position
+stay with the fill. An exported **Other** source needs a renderer that supplies its named feed.
+
+Older projects retain their original routing. A previously saved custom pin appears as
+**Existing binding**. Leave it unchanged to keep that pin, or choose **Other** to stop exposing it
+to Nodos. To move it to a numbered slot, choose **Nodos input** and select the slot. Re-export
+to update existing HTML or ZIP files.
 
 ### Media Cues
 
@@ -1087,13 +1096,14 @@ Triggers can start at a Timeline frame, an OGraf
 lifecycle state, a Custom Action, or manually during authoring. Custom Action payloads may select a
 named source before triggering the cue.
 
-Use **+ Live playback cue** for scheduled renderer-owned sources such as `TextureInput1`. Source changes support Cut or
+Use **+ Live playback cue** for scheduled sources. Choose **Nodos input** or **Other** for
+each live source, just as you would for a fill. Source changes support Cut or
 Crossfade, an audio transition policy, and Keep current, Use fallback, or Transparency/silence when
 the incoming source fails. Clip-to-clip, clip-to-live and live-to-clip changes prepare an incoming
 slot while the outgoing source remains active.
 
-For local testing, choose a texture slot on the selected object and press **Start webcam** in the same
-card. Live Media Cues offer the same texture slot dropdown and webcam controls. Studio asks for
+For local testing, choose a live source on the object or cue and press **Start webcam**.
+Studio asks for
 camera permission then uses the selected camera's muted video for that
 tag on the canvas and in OGraf Preview. **Stop live webcam** releases the camera when no other
 preview uses it. You can switch cameras after permission has been granted. Webcam selection and
