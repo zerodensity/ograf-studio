@@ -16,6 +16,8 @@ import {
   createDefaultTransform,
   createLayerPropertyKeyframe,
   createMediaCue,
+  createMediaPaint,
+  createComponentGraphContext,
   NODOS_TEXTURE_SLOTS,
   createProject,
   createShaderResource,
@@ -131,6 +133,7 @@ describe('OGraf MCP authoring host', () => {
         type: 'add_data_field',
         fieldType: 'text',
         key: 'TitleInput1',
+        label: 'Program title',
         nodosType: 'string',
         exposeToNodos: true,
       },
@@ -142,7 +145,7 @@ describe('OGraf MCP authoring host', () => {
     expect(buildNodosInputContract(main)).toMatchObject({
       inputs: [
         ...(legacy ? [{ name: 'headline', type: 'string' }] : []),
-        { name: 'TitleInput1', type: 'string' },
+        { name: 'TitleInput1', type: 'string', displayName: 'Program title' },
       ],
     });
     const read = await client.callTool({
@@ -4321,7 +4324,7 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     expect(certificationCount).toBe(2);
   });
 
-  it('exports standalone HTML and ZIP separately with the same prompt metadata', async () => {
+  async function mockExportEditor() {
     const port = (host.httpServer.address() as AddressInfo).port;
     const socket = new WebSocket(`ws://127.0.0.1:${port}/editor`);
     testEditorSocket = socket;
@@ -4362,6 +4365,66 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
         );
       }
     });
+    return { socket, transparentPixel };
+  }
+
+  it('uses shared texture labels only for HTML exported from the active editor session', async () => {
+    const { socket } = await mockExportEditor();
+    const session = host.workspace.get('editor');
+    const previous = session.snapshot().project;
+    const project = createProject({ supportsNonRealTime: false });
+    project.compositions[0]!.backgroundPaint = createMediaPaint({
+      source: { kind: 'live', inputType: 'nodos', tag: 'TextureInput4' },
+    });
+    session.replaceExternal(project, 'Open child template');
+    const independent = host.workspace.create('texture-copy', {
+      ...project,
+      nodosTextureSlotLabels: { TextureInput4: 'Guest camera' },
+    });
+    socket.send(
+      JSON.stringify({
+        type: 'editor.hello',
+        project,
+        componentGraphContext: createComponentGraphContext(project.id, ['child'], null, []),
+        nodosTextureSlotLabels: { TextureInput4: 'Host camera' },
+      }),
+    );
+    try {
+      await vi.waitFor(() => expect(host.bridge.health.certificationReady).toBe(true));
+      for (const [sessionId, displayName] of [
+        ['editor', 'Host camera'],
+        [independent.id, 'Guest camera'],
+      ] as const) {
+        const path = `texture-export-${randomUUID()}.html`;
+        const target = host.workspace.resolveAllowedPath(path);
+        try {
+          const result = await client.callTool({
+            name: 'ograf_export_package',
+            arguments: { sessionId, path, profile: 'realtime', confirm: true },
+          });
+          expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+          const html = await readFile(target, 'utf8');
+          const pins = JSON.parse(
+            html.match(/id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+          );
+          expect(pins).toContainEqual({
+            name: 'TextureInput4',
+            type: 'nos.sys.vulkan.Texture',
+            displayName,
+          });
+        } finally {
+          await unlink(target).catch(() => undefined);
+        }
+      }
+      expect(session.snapshot().project.nodosTextureSlotLabels).toBeUndefined();
+    } finally {
+      host.workspace.delete(independent.id);
+      session.replaceExternal(previous, 'Restore editor project');
+    }
+  });
+
+  it('exports standalone HTML and ZIP separately with the same prompt metadata', async () => {
+    const { socket, transparentPixel } = await mockExportEditor();
     const session = host.workspace.get('editor');
     const project = session.snapshot().project;
     project.authoringPrompts = [
@@ -4370,7 +4433,7 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     ];
     session.replaceExternal(project, 'Test prompt metadata');
     socket.send(JSON.stringify({ type: 'editor.hello', project }));
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await vi.waitFor(() => expect(host.bridge.health.certificationReady).toBe(true));
     const stem = `standalone-export-test-${randomUUID()}`;
     const name = `${stem}.ograf.zip`;
     const target = host.workspace.resolveAllowedPath(name);

@@ -1,6 +1,12 @@
 import JSZip from 'jszip';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { getExportProfile, getOfflinePreviewFileName } from '@ograf-editor/codegen';
+import {
+  createLayerOfKind,
+  createLayerKeyframe,
+  createMediaPaint,
+  defaultTransformFor,
+} from '@ograf-editor/scene-model';
 import { createTransitionLogicNewsExample } from '../examples/transitionLogicNews';
 
 const mocks = vi.hoisted(() => ({ certify: vi.fn(), thumbnail: vi.fn(), capture: vi.fn() }));
@@ -30,6 +36,27 @@ describe('coordinated news package assembly', () => {
     mocks.thumbnail.mockResolvedValue(new Blob([png], { type: 'image/png' }));
     mocks.capture.mockReset();
     mocks.capture.mockResolvedValue({ data: Buffer.from(png).toString('base64') });
+  });
+
+  it('uses shared texture names for coordinated children without writing labels into them', () => {
+    const set = createTransitionLogicNewsExample(1_760_000_000_000);
+    set.nodosTextureSlotLabels = { TextureInput16: 'Side camera' };
+    for (const template of set.templates.slice(0, 2)) {
+      const layer = createLayerOfKind('rectangle');
+      layer.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
+      if (!('fill' in layer.element)) throw new Error('Expected a paint');
+      layer.element.fill = createMediaPaint({
+        source: { kind: 'live', inputType: 'nodos', tag: 'TextureInput16' },
+      });
+      template.project.compositions[0]!.layers.push(layer);
+    }
+    const artifacts = buildCoordinatedProjectSetArtifacts(set, getExportProfile('realtime'));
+    expect(artifacts.valid, artifacts.errors.join('\n')).toBe(true);
+    expect(artifacts.nodosInputContract).toHaveProperty('inputs', [
+      { name: 'slots', type: 'nos.Dict' },
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture', displayName: 'Side camera' },
+    ]);
+    expect(set.templates.every(({ project }) => !project.nodosTextureSlotLabels)).toBe(true);
   });
 
   it('compiles the news templates and shared scene without mutating the editable set', () => {

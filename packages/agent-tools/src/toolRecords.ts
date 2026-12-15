@@ -49,6 +49,7 @@ import {
   CELL_SHAPES,
   CELL_EASINGS,
   NODOS_TEXTURE_SLOTS,
+  projectWithNodosLabels,
   DEFAULT_REVEAL_THRESHOLD,
   createCellReveal,
   LAYER_MOTION_STYLES,
@@ -706,7 +707,11 @@ async function certifiedArtifacts(
   certification: Awaited<ReturnType<EditorBridgePort['certify']>>;
   thumbnailFrame?: number;
 }> {
-  const project = workspace.get(sessionId).snapshot().project;
+  const snapshot = workspace.get(sessionId).snapshot().project;
+  const project = projectWithNodosLabels(
+    snapshot,
+    sessionId === 'editor' ? (bridge.getSetTextureContext?.(snapshot.id) ?? null) : null,
+  );
   if (thumbnailFrame !== undefined) {
     if (thumbnailFrame !== null && thumbnailFrame > getTotalFrames(mainComposition(project)))
       throw new Error('Thumbnail frame is beyond the end of the template.');
@@ -3464,6 +3469,8 @@ export function createOGrafToolRecords(
               'set_data_field and nested field inputs preserve known nodosType names with an explicit ordinary schema. Values belong at operation top level. set_data_field nodosType:null clears the assignment; a plain fieldType change clears it unless replaced. These tools do not connect to or discover engine types. nodosType is source metadata, not an OGraf manifest extension or an exposed value.',
             pinSelection:
               'Set exposeToNodos:true on set_data_field to select a public top-level field, or false to deselect it. Omitting it preserves the selection. ograf_get_project with include:["dataFields"] shows nodosInputFieldIds when an explicit selection exists, including an empty array when no data pins are selected.',
+            displayNames:
+              'Nodos inputs can include displayName from a data field label or a Nodos texture slot label. Pin names stay the field key or exact texture tag. Read shared nodosTextureSlotLabels with ograf_get_template_set. Other live input labels remain local to Studio.',
             synchronization:
               'Stable template IDs determine new preset classes; existing unique names survive renames and re-selection. Shared controls/assets invalidate selected inactive templates too. Configuration, selection, document or connection changes cancel stale preparation before publication; already dispatched registrations may finish.',
             publication:

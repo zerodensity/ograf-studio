@@ -74,7 +74,7 @@ function TextureSlotLabel({
 
   return (
     <label className="nodos-texture-slot-label">
-      Studio label
+      Display name
       <input
         value={draft}
         placeholder={slot}

@@ -143,8 +143,17 @@ async function connected(project: Project, context?: ComponentGraphContext | nul
     }),
   );
   await ack;
-  const updateGraph = async (componentGraphContext: ComponentGraphContext | null) => {
-    socket.send(JSON.stringify({ type: 'editor.component-graph', componentGraphContext }));
+  const updateGraph = async (
+    componentGraphContext: ComponentGraphContext | null,
+    nodosTextureSlotLabels?: Project['nodosTextureSlotLabels'],
+  ) => {
+    socket.send(
+      JSON.stringify({
+        type: 'editor.component-graph',
+        componentGraphContext,
+        nodosTextureSlotLabels,
+      }),
+    );
     // Same-project acknowledgement is a FIFO barrier; the graph-only event itself is revision-free.
     const barrier = nextMessage(socket, 'editor.ack');
     socket.send(
@@ -156,6 +165,40 @@ async function connected(project: Project, context?: ComponentGraphContext | nul
 }
 
 describe('connected editor component graph guard', () => {
+  it('scopes shared texture labels to the child without creating a revision or retaining stale labels', async () => {
+    const f = fixture();
+    const context = f.context(f.detail.id);
+    const { session, bridge, socket, updateGraph } = await connected(f.project, context);
+    const before = session.snapshot();
+    const labels = { TextureInput1: 'Studio camera' };
+    await updateGraph(context, labels);
+    expect(bridge.getSetTextureContext(f.project.id)).toEqual({ nodosTextureSlotLabels: labels });
+    expect(bridge.getSetTextureContext('different-project')).toBeNull();
+    await updateGraph(context);
+    expect(bridge.getSetTextureContext(f.project.id)?.nodosTextureSlotLabels).toBeUndefined();
+    await updateGraph(context, labels);
+    await updateGraph(null);
+    expect(bridge.getSetTextureContext(f.project.id)).toBeNull();
+    expect(session.snapshot()).toEqual(before);
+
+    // An extracted child can keep the same ID when opened as a standalone project.
+    await updateGraph(context, labels);
+    session.reset(f.project, session.revision, 'Standalone', { documentContext: 'standalone' });
+    expect(bridge.getSetTextureContext(f.project.id)).toBeNull();
+
+    await updateGraph(context, labels);
+    const reply = nextMessage(socket, 'editor.error');
+    socket.send(
+      JSON.stringify({
+        type: 'editor.component-graph',
+        componentGraphContext: context,
+        nodosTextureSlotLabels: { TextureInput1: 42 },
+      }),
+    );
+    expect((await reply).message).toContain('Nodos texture slot labels');
+    expect(bridge.getSetTextureContext(f.project.id)).toBeNull();
+  });
+
   it('blocks an unsafe authoring mutation before revision, project or undo publication', async () => {
     const f = fixture();
     const { session } = await connected(f.project, f.context(f.detail.id));

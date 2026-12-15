@@ -662,7 +662,11 @@ export function buildExportArtifactsWithRuntime(
   const errors = [...projectErrors, ...manifestValidation.errors];
   return {
     descriptor: packaged.descriptor,
-    nodosInputContract: buildNodosInputContract(packaged.composition),
+    nodosInputContract: buildNodosInputContract(
+      packaged.composition,
+      undefined,
+      outputProject.nodosTextureSlotLabels,
+    ),
     manifest,
     manifestFileName: `${manifest.id}.ograf.json`,
     mainJs: generateMainJs(

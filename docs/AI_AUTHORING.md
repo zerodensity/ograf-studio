@@ -635,6 +635,13 @@ Saved projects without an input type keep their original routing. When older cli
 Send the type explicitly to change an existing route. Operator data fields use
 `exposeToNodos` separately.
 
+For a selected data pin, set `label` on `set_data_field` and keep `key` stable. For a texture pin,
+use **Display name** in Studio. The set shares `nodosTextureSlotLabels`, keyed by the exact slot.
+Preset and exported HTML pages include a distinct, nonblank label as optional `displayName`
+metadata. For example, `{"name":"TextureInput1","type":"nos.sys.vulkan.Texture","displayName":"Desk camera"}`
+still receives frames on `TextureInput1`. In a compatible ElectroNode use **Add All Detected Pins**
+to apply labels. Omitted labels leave existing pin display names alone.
+
 ## Layer groups
 
 Read `layerGroups` in `ograf_get_project` with `include: ["layers"]`. Group IDs are stable across

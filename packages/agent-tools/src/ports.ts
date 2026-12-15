@@ -161,6 +161,8 @@ export interface ProposalDecisionResult {
 }
 
 export interface EditorBridgePort {
+  /** Set-owned labels for the active child only. They stay outside the editable project. */
+  getSetTextureContext?(projectId: string): Pick<Project, 'nodosTextureSlotLabels'> | null;
   requestLivePlayout?(
     request: LivePlayoutRequest,
     timeoutMs?: number,

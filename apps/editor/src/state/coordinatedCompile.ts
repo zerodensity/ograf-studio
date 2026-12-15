@@ -27,6 +27,7 @@ export function buildCoordinatedProjectSetArtifacts(
       id: snapshot.id,
       outputLayer: snapshot.outputLayer,
       name: snapshot.name,
+      nodosTextureSlotLabels: snapshot.nodosTextureSlotLabels,
       definition: snapshot.transitionLogic,
       templates: snapshot.templates.map((template) => ({
         id: template.id,

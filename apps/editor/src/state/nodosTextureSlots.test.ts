@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
-import { createProject } from '@ograf-editor/scene-model';
+import { createProject, projectWithNodosLabels } from '@ograf-editor/scene-model';
 import { getHistorySnapshot, resetHistory, undo } from './historyStore';
 import { setNodosTextureSlotLabel } from './nodosTextureSlots';
 import {
@@ -48,6 +48,14 @@ it('saves a standalone slot label under its exact name and undoes clearing it', 
   expect(useProjectStore.getState().project.nodosTextureSlotLabels).toEqual(
     persisted.nodosTextureSlotLabels,
   );
+});
+
+it('keeps standalone labels but removes stale child labels when a set has none', () => {
+  const labels = { TextureInput3: 'Camera A' };
+  const project = createProject({ nodosTextureSlotLabels: labels });
+  expect(projectWithNodosLabels(project, null).nodosTextureSlotLabels).toEqual(labels);
+  expect(projectWithNodosLabels(project, {}).nodosTextureSlotLabels).toBeUndefined();
+  expect(project.nodosTextureSlotLabels).toEqual(labels);
 });
 
 it('shares set labels, preserves current edits, and saves one map in both archive modes', async () => {

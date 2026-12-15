@@ -773,8 +773,8 @@ child ZIP. Preserve separate third-party and asset notices; this notice does not
 
 Real-time and Dual exports can load their ordinary preview HTML directly in a compatible ElectroNode,
 without registering a preset or selecting `nodos.html`. The page declares exposed native data inputs
-and Nodos-routed texture inputs through `nodos-inputs`. Matching case-sensitive slots must already exist
-in the host. Nodos playback loads and plays on a transparent output with browser controls hidden;
+and Nodos-routed texture inputs through `nodos-inputs`. Set-wide `nodosTextureSlotLabels` supply optional
+`displayName` values for used textures. Route by the exact primary name. Nodos playback loads and plays on a transparent output with browser controls hidden;
 ordinary browser playback retains its controls. Certification does not verify the companion Nodos
 host, typed pins or live textures: test those installed targets separately.
 

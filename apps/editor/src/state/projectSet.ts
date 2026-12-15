@@ -163,7 +163,7 @@ export interface ProjectSetAssetSlot {
 }
 
 export interface ProjectSetDocument {
-  /** Studio display labels shared by all templates in the set. */
+  /** Nodos texture display labels shared by all templates in the set. */
   nodosTextureSlotLabels?: NodosTextureSlotLabels;
   /** Independent root layer for coordinated export; never inherited by templates. */
   outputLayer?: number;

@@ -80,7 +80,7 @@ describe('live input and webcam source controls', () => {
     expect(html).toContain('data-input-type="nodos"');
     expect(html).not.toContain('Existing binding');
   });
-  it('shows the editable Studio label without changing the selected value or webcam route', () => {
+  it('shows the editable Nodos display name without changing the selected value or webcam route', () => {
     const html = render({
       destination: 'Rectangle',
       current: { kind: 'live', inputType: 'nodos', tag: 'TextureInput12' },
@@ -88,7 +88,8 @@ describe('live input and webcam source controls', () => {
     expect(html).toContain(
       '<option value="TextureInput12" selected="">Main Camera (TextureInput12)',
     );
-    expect(html).toContain('Studio label<input placeholder="TextureInput12" value="Main Camera"');
+    expect(html).toContain('Display name<input placeholder="TextureInput12" value="Main Camera"');
+    expect(html).toContain('Nodos shows the display name');
     expect(html).toContain('data-webcam-tag="TextureInput12"');
     expect(html).toContain('TextureInput12 → Rectangle');
   });

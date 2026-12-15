@@ -5,8 +5,10 @@ import type { ExportArtifacts } from '@ograf-editor/codegen';
 import {
   assertComponentGraphProjectUpdate,
   migrateProject,
+  validateNodosTextureSlotLabels,
   type ComponentGraphContext,
   type FieldValue,
+  type NodosTextureSlotLabels,
   type Project,
 } from '@ograf-editor/scene-model';
 import { validateProject } from '@ograf-editor/validation';
@@ -195,35 +197,37 @@ export interface ProposalDecisionResult {
   revision?: number;
 }
 
+interface EditorSetContext {
+  componentGraphContext?: ComponentGraphContext | null;
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
+}
+
 type EditorInbound =
-  | {
+  | (EditorSetContext & {
       type: 'editor.hello';
       project: Project;
-      componentGraphContext?: ComponentGraphContext | null;
       capabilities?: string[];
-    }
-  | { type: 'editor.component-graph'; componentGraphContext: ComponentGraphContext | null }
+    })
+  | (EditorSetContext & { type: 'editor.component-graph' })
   | {
       type: 'playout.result';
       requestId: string;
       result?: Record<string, unknown>;
       error?: string;
     }
-  | {
+  | (EditorSetContext & {
       type: 'template-set.result';
       requestId: string;
       result?: Record<string, unknown>;
       captures?: TemplateTransferCaptures;
       project?: Project;
-      componentGraphContext?: ComponentGraphContext | null;
       error?: string;
-    }
-  | {
+    })
+  | (EditorSetContext & {
       type: 'editor.project';
       project: Project;
-      componentGraphContext?: ComponentGraphContext | null;
       reason?: string;
-    }
+    })
   | { type: 'heartbeat.result'; requestId: string }
   | { type: 'certification.result'; requestId: string; result: CompatibilityResult }
   | {
@@ -346,6 +350,7 @@ export class EditorBridge {
   #editorBaselineInitialized = false;
   #editorSyncError: string | null = null;
   #componentGraphContext: ComponentGraphContext | null = null;
+  #setTextureContext: Pick<Project, 'nodosTextureSlotLabels'> | null = null;
   #componentGraphReady = false;
   #chatController: ChatAgentController | null = null;
   #nodosPresets: NodosPresetHost | null = null;
@@ -398,6 +403,22 @@ export class EditorBridge {
 
   get connected(): boolean {
     return this.#socket?.readyState === WebSocket.OPEN;
+  }
+
+  getSetTextureContext(projectId: string): Pick<Project, 'nodosTextureSlotLabels'> | null {
+    if (this.#componentGraphContext?.projectId !== projectId) return null;
+    return structuredClone(this.#setTextureContext);
+  }
+
+  #updateSetContext(message: EditorSetContext): void {
+    if (!Object.hasOwn(message, 'componentGraphContext')) return;
+    this.#setTextureContext = null;
+    if (message.nodosTextureSlotLabels !== undefined)
+      validateNodosTextureSlotLabels(message.nodosTextureSlotLabels);
+    this.#componentGraphContext = message.componentGraphContext ?? null;
+    this.#componentGraphReady = true;
+    if (this.#componentGraphContext)
+      this.#setTextureContext = { nodosTextureSlotLabels: message.nodosTextureSlotLabels };
   }
 
   setChatController(controller: ChatAgentController): void {
@@ -492,6 +513,7 @@ export class EditorBridge {
     this.#editorReady = false;
     this.#componentGraphReady = false;
     this.#componentGraphContext = null;
+    this.#setTextureContext = null;
     this.#editorSyncError = null;
     this.#heartbeatRequest = null;
     this.#lastHeartbeatAt = null;
@@ -501,6 +523,11 @@ export class EditorBridge {
     this.#certificationRegistryHealthy = true;
     this.#unsubscribe?.();
     this.#unsubscribe = this.workspace.get('editor').subscribe((change) => {
+      if (
+        change.documentContext === 'standalone' ||
+        change.project.id !== this.#componentGraphContext?.projectId
+      )
+        this.#setTextureContext = null;
       if (change.source === 'editor') return;
       this.#send({
         type: 'project.replace',
@@ -530,6 +557,7 @@ export class EditorBridge {
     socket.on('close', () => {
       if (this.#socket !== socket) return;
       this.#socket = null;
+      this.#setTextureContext = null;
       this.#notifyReadinessWaiters();
       this.#editorReady = false;
       this.#heartbeatRequest = null;
@@ -587,14 +615,10 @@ export class EditorBridge {
       const validation = validateProject(candidate);
       if (!validation.valid) throw new Error(validation.errors.slice(0, 3).join(' '));
       message.project = candidate;
-      if (Object.hasOwn(message, 'componentGraphContext')) {
-        this.#componentGraphContext = message.componentGraphContext ?? null;
-        this.#componentGraphReady = true;
-      }
+      this.#updateSetContext(message);
     }
     if (message.type === 'editor.component-graph') {
-      this.#componentGraphContext = message.componentGraphContext;
-      this.#componentGraphReady = true;
+      this.#updateSetContext(message);
       return;
     }
     if (message.type === 'editor.hello') {
@@ -733,10 +757,7 @@ export class EditorBridge {
           (pending.action === 'transfer-review' || pending.action === 'transfer-preview')
         )
           throw new Error('Studio returned a project change during transfer review.');
-        if (Object.hasOwn(message, 'componentGraphContext')) {
-          this.#componentGraphContext = message.componentGraphContext ?? null;
-          this.#componentGraphReady = true;
-        }
+        this.#updateSetContext(message);
         if (message.project) {
           const candidate = migrateProject(message.project);
           const validation = validateProject(candidate);

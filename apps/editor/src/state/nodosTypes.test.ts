@@ -156,12 +156,16 @@ describe('Nodos types for data fields', () => {
     const main = project.compositions[0]!;
     main.dataFields = [
       {
-        ...createFieldDefinition('object', { key: 'tint' }),
+        ...createFieldDefinition('object', { key: 'tint', label: 'Tint color' }),
         ...fieldStructureForNodosType('nos.fb.vec4', 'tint'),
       },
     ];
     main.nodosInputFieldIds = [main.dataFields[0]!.id];
-    expect(buildNodosInputDeclarations(main)).toContainEqual({ name: 'tint', type: 'nos.fb.vec4' });
+    expect(buildNodosInputDeclarations(main)).toContainEqual({
+      name: 'tint',
+      displayName: 'Tint color',
+      type: 'nos.fb.vec4',
+    });
   });
 
   it('rejects unsupported, recursive, dynamic and excessive reflected structures before constructing fields', () => {
