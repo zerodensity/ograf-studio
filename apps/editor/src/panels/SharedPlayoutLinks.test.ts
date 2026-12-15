@@ -33,14 +33,13 @@ beforeEach(() => {
   issue.mockClear();
 });
 
-it('allows explicit browser pairing before a template is published without issuing a code on render', () => {
+it('defaults to Output without offering or issuing a pairing code before publication', () => {
   const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
   expect(html).toContain('Open a template to start the shared Live session.');
   expect(html).toContain('href="http://127.0.0.1:4320/control/"');
   expect(html).toContain('href="http://127.0.0.1:4320/output/"');
-  expect(html).toContain('The compact dock opens directly on the Studio computer.');
-  expect(html).toMatch(/<button type="button">Create pairing code<\/button>/);
-  expect(html).not.toContain('aria-label="Browser pairing code"');
+  expect(html).toMatch(/<input [^>]*aria-label="Select Output"[^>]*checked/);
+  expect(html).not.toMatch(/pairing|enter the code|copy code|the compact dock opens/i);
   expect(issue).not.toHaveBeenCalled();
 });
 
@@ -52,7 +51,9 @@ it.each(['127.0.0.1', '127.0.0.2', '[::1]', 'localhost'])(
     expect(html).toContain('--playout-host');
     expect(html).toContain(`href="http://${host}:4320/output/"`);
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('type="radio"');
+    expect(html).toContain('aria-label="Select Output"');
+    expect(html).toContain('aria-label="Select Controller"');
+    expect(html).not.toContain('Create pairing code');
   },
 );
 
@@ -71,7 +72,7 @@ it.each(['192.168.1.42', '[fd00::42]'])(
     expect(html).toContain(`href="http://${host}:4320/control/"`);
     expect(html).toContain(`href="http://${host}:4320/output/"`);
     for (const label of ['Output', 'Controller']) {
-      expect(html).toContain(`aria-label="Show ${label} QR code"`);
+      expect(html).toContain(`aria-label="Select ${label}"`);
       expect(html).toContain(`aria-label="Copy ${label.toLowerCase()} link"`);
     }
     const qr = qrcode(0, 'M');
@@ -80,6 +81,7 @@ it.each(['192.168.1.42', '[fd00::42]'])(
     expect(html).toContain('alt="Output QR code"');
     expect(html).toContain(`src="${qr.createDataURL(4)}"`);
     expect(html).not.toContain('--playout-host');
+    expect(html).not.toMatch(/pairing|enter the code|copy code/i);
     expect(issue).not.toHaveBeenCalled();
   },
 );
@@ -89,7 +91,7 @@ it('keeps a legacy controller link usable without putting the operator key in a 
   playout.controllerPath = '/control/legacy-key/';
   const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
   expect(html).toContain('href="http://192.168.1.42:4320/control/legacy-key/"');
-  expect(html).toMatch(/<input [^>]*aria-label="Show Controller QR code"[^>]*disabled/);
+  expect(html).toContain('aria-label="Select Controller"');
   expect(html).not.toContain('alt="Controller QR code"');
   expect(html).toContain('alt="Output QR code"');
 });

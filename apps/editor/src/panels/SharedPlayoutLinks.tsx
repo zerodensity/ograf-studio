@@ -24,17 +24,20 @@ function PlayoutQr({ label, url }: { label: string; url: string }) {
   );
 }
 
+type Destination = 'Output' | 'Controller';
+
 function PlayoutDestinations({
   links,
+  selected,
   onCopy,
-  onSelect,
+  onSelect: select,
 }: {
   links: PlayoutLinks;
+  selected: Destination;
   onCopy: (label: string, url: string) => void;
-  onSelect: () => void;
+  onSelect: (destination: Destination) => void;
 }) {
   const group = useId();
-  const [selected, setSelected] = useState<'Output' | 'Controller'>('Output');
   const [interactive, setInteractive] = useState(false);
   const [compact, setCompact] = useState(false);
   const { origin, hostname } = new URL(links.outputUrl);
@@ -62,30 +65,23 @@ function PlayoutDestinations({
       : 'Right-click the graphic in Controller to open the playout controls.',
   } as const;
   const active = selected === 'Output' ? output : controller;
-  const select = (label: typeof selected) => {
-    setSelected(label);
-    onSelect();
-  };
   // Never encode a legacy bookmark containing an operator key.
   const canScan = !local && active.url === origin + active.path;
   return (
     <>
       <div className="preview-playout-links">
         <div className="preview-playout-destinations" role="group" aria-label="Playout links">
-          {[output, controller].map(({ label, option, checked, setChecked, url, path }) => (
+          {[output, controller].map(({ label, option, checked, setChecked, url }) => (
             <div className="preview-playout-destination" key={label}>
               <div className="preview-controls-row">
-                {!local && (
-                  <input
-                    type="radio"
-                    name={group}
-                    aria-label={`Show ${label} QR code`}
-                    title={`Show ${label} QR code`}
-                    disabled={url !== origin + path}
-                    checked={selected === label}
-                    onChange={() => select(label)}
-                  />
-                )}
+                <input
+                  type="radio"
+                  name={group}
+                  aria-label={`Select ${label}`}
+                  title={`Select ${label}`}
+                  checked={selected === label}
+                  onChange={() => select(label)}
+                />
                 <a href={url} target="_blank" rel="noreferrer" onClick={() => select(label)}>
                   {label}
                 </a>
@@ -136,6 +132,7 @@ export function SharedPlayoutLinks() {
   const { window } = useEditorWindow();
   const { checking, links, preparingName, publicationName, error, retry } =
     useSharedPlayoutEditor();
+  const [selected, setSelected] = useState<Destination>('Output');
   const [copyStatus, setCopyStatus] = useState('');
   const [pairingCode, setPairingCode] = useState<SharedPlayoutPairingCode | null>(null);
   const [pairingBusy, setPairingBusy] = useState(false);
@@ -190,11 +187,12 @@ export function SharedPlayoutLinks() {
     }
   };
   const copyPairingCode = async (code: string) => {
+    setCopyStatus('');
     try {
       await window.navigator.clipboard.writeText(code);
-      setCopyStatus('Pairing code copied.');
+      setPairingStatus('Pairing code copied.');
     } catch {
-      setCopyStatus('Select and copy the pairing code.');
+      setPairingStatus('Select and copy the pairing code.');
     }
   };
 
@@ -218,37 +216,53 @@ export function SharedPlayoutLinks() {
                 ? `Sharing “${publicationName}” in the Live session.`
                 : 'Open a template to start the shared Live session.'}
           </p>
-          <PlayoutDestinations links={links} onCopy={copyLink} onSelect={() => setCopyStatus('')} />
-          <div className="preview-controls-row">
-            <button type="button" disabled={pairingBusy} onClick={() => void createPairingCode()}>
-              {pairingBusy
-                ? 'Creating code…'
-                : pairingCode
-                  ? 'Create new pairing code'
-                  : 'Create pairing code'}
-            </button>
-            {pairingCode && <code aria-label="Browser pairing code">{pairingCode.code}</code>}
-            {pairingCode && (
-              <button type="button" onClick={() => void copyPairingCode(pairingCode.code)}>
-                Copy code
-              </button>
-            )}
-          </div>
-          <p className="preview-export-status">
-            If Controller asks to pair, enter the code in that browser. Each code works once for
-            five minutes. A new code replaces the previous one.
-            {links.dockPairingRequired === false &&
-              ' The compact dock opens directly on the Studio computer.'}
-          </p>
-          {pairingStatus && (
-            <p className="preview-export-status" role="status">
-              {pairingStatus}
-            </p>
-          )}
-          {pairingError && (
-            <p className="preview-validation invalid" role="alert">
-              {pairingError}
-            </p>
+          <PlayoutDestinations
+            links={links}
+            selected={selected}
+            onCopy={copyLink}
+            onSelect={(destination) => {
+              setSelected(destination);
+              setCopyStatus('');
+            }}
+          />
+          {selected === 'Controller' && (
+            <>
+              <div className="preview-controls-row">
+                <button
+                  type="button"
+                  disabled={pairingBusy}
+                  onClick={() => void createPairingCode()}
+                >
+                  {pairingBusy
+                    ? 'Creating code…'
+                    : pairingCode
+                      ? 'Create new pairing code'
+                      : 'Create pairing code'}
+                </button>
+                {pairingCode && <code aria-label="Browser pairing code">{pairingCode.code}</code>}
+                {pairingCode && (
+                  <button type="button" onClick={() => void copyPairingCode(pairingCode.code)}>
+                    Copy code
+                  </button>
+                )}
+              </div>
+              <p className="preview-export-status">
+                Enter the code in the Controller browser if prompted. It works once and expires in
+                five minutes. A new code replaces the previous one.
+                {links.dockPairingRequired === false &&
+                  ' The compact dock opens directly on the Studio computer.'}
+              </p>
+              {pairingStatus && (
+                <p className="preview-export-status" role="status">
+                  {pairingStatus}
+                </p>
+              )}
+              {pairingError && (
+                <p className="preview-validation invalid" role="alert">
+                  {pairingError}
+                </p>
+              )}
+            </>
           )}
         </>
       )}

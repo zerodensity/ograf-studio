@@ -639,8 +639,9 @@ For an OBS custom browser dock, check **Compact dock layout** and choose **Copy*
 The compact dock opens directly on the Studio computer unless you start Studio with
 `--require-dock-pairing`. The full Controller and remote docks require pairing.
 
-On the same network, select the circle beside a link to show its QR code. Only one code appears
-at a time. If the links work only on this computer, restart Studio with
+Select the circle beside a link to show its options. **Output** and **Interactive preview** both
+open without pairing. On a LAN, Studio also shows the selected link's QR code. If the links work
+only on this computer, restart Studio with
 `--playout-host <LAN IPv4>` using this computer's network address.
 
 In the standalone terminal, use the **arrow keys** to switch between **Output** and **Controller**.
@@ -648,9 +649,9 @@ Press **Space** to toggle the selected option. Each keeps its own setting. Direc
 work with **1** for interactive preview, **2** for clean output, **3** for the full controller
 and **4** for the compact dock. Enlarge the terminal if the code doesn't fit. **Ctrl+C** stops Studio.
 
-When a page asks to pair, choose **Create pairing code** beside Studio's playout links and enter the
-eight-digit code there. It expires after five minutes, works once, and creating another code replaces
-the previous one. Chrome and OBS each need their own code when pairing is required. A paired profile
+If the controller asks to pair, select **Controller** in Studio, choose **Create pairing code** and
+enter the eight-digit code in the controller browser. Each code works once and expires after five
+minutes. Creating a new code replaces the previous one. Chrome and OBS pair separately. A paired profile
 keeps authorization on reload and needs a new code after its browser data is cleared. Pairing is
 available before opening a template. The page waits for Studio to publish one.
 
