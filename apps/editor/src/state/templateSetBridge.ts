@@ -3,6 +3,7 @@ import {
   createCertifiedCoordinatedHtml,
   createCertifiedCoordinatedPackage,
 } from './coordinatedExport';
+import { sha256Hex } from './sha256Hex';
 import { exportFailure } from './certifiedArtifactSave';
 import type { CoordinatedExportRequest } from '@ograf-editor/agent-tools/template-set-storage';
 import {
@@ -10,6 +11,7 @@ import {
   hasElementMediaPaint,
   isMediaPaint,
   normalizeCanvasCrop,
+  randomUuid,
   requireOutputLayer,
   resolveOutputLayer,
   type FieldValue,
@@ -96,7 +98,7 @@ import {
   resetCompositionBackground,
 } from './brandKitStyles';
 
-const epoch = crypto.randomUUID();
+const epoch = randomUuid();
 let revision = 0;
 const unsubscribeProject = useProjectStore.subscribe((state, previous) => {
   if (state.project !== previous.project) revision += 1;
@@ -745,8 +747,7 @@ export async function archiveTemplateSetForBridge(
     );
   const buffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-  const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const sha256 = await sha256Hex(buffer);
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += 0x6000)
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x6000))));
@@ -810,8 +811,7 @@ export async function exportCoordinatedSetForBridge(
       throw new Error('Coordinated output exceeds the 64 MiB MCP transfer limit.');
     const buffer = await blob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-    const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const sha256 = await sha256Hex(buffer);
     const chunks: string[] = [];
     for (let offset = 0; offset < bytes.length; offset += 0x6000)
       chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x6000))));

@@ -1,4 +1,5 @@
 import { getCompositionOutputRect, type Project } from '@ograf-editor/scene-model';
+import { sha256Hex } from './sha256Hex';
 import { movieTiming } from './videoExportTimeline';
 import { webmMovieTiming, webmRasterSize } from './webmExportSettings';
 
@@ -86,14 +87,14 @@ export async function exportAgentVideo(
       `The movie is ${(file.blob.size / 1024 / 1024).toFixed(1)} MiB; an agent export carries at most 64 MiB. Lower bitrate, maxDimension or holdSeconds, or export it from Studio's Export Video window.`,
     );
   const bytes = await file.blob.arrayBuffer();
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  const sha256 = await sha256Hex(bytes);
   const timing = movieTiming(composition, request.holdSeconds);
   const { frameCount, durationSeconds } = webmMovieTiming(timing, settings);
   return {
     mimeType: 'video/webm',
     data: await base64Of(file.blob),
     bytes: bytes.byteLength,
-    sha256: Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join(''),
+    sha256,
     ...webmRasterSize(size ?? output),
     frameRate: timing.frameRate,
     frames: frameCount,

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { randomUuid } from '@ograf-editor/scene-model';
 import type { DockLayoutState, DockPaneId } from '../layout/dockModel';
 import {
   DEFAULT_WORKSPACE_ID,
@@ -183,13 +184,6 @@ function initialState() {
 }
 
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
-let nextId = 0;
-
-function makeId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function')
-    return `workspace-${crypto.randomUUID()}`;
-  return `workspace-${Date.now().toString(36)}-${(++nextId).toString(36)}`;
-}
 
 function requirePreset(presets: WorkspacePreset[], id: string): WorkspacePreset {
   const preset = presets.find((item) => item.id === id);
@@ -275,7 +269,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         );
       }
       const normalized = requireUniqueName(state.presets, name);
-      const id = makeId();
+      const id = `workspace-${randomUuid()}`;
       const preset: WorkspacePreset = {
         id,
         name: normalized,
@@ -404,7 +398,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           const tail = ` (${suffix++})`;
           name = preset.name.slice(0, 80 - tail.length) + tail;
         }
-        presets.push({ ...preset, id: makeId(), name });
+        presets.push({ ...preset, id: `workspace-${randomUuid()}`, name });
       }
       set({ presets });
       get().flush();

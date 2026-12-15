@@ -1,4 +1,5 @@
 import JSZip from 'jszip';
+import { sha256Hex as sha256 } from './sha256Hex';
 import { LOCAL_BRANDING_TEMPLATE_SET_ARCHIVE_SCHEMA_VERSION } from '@ograf-editor/agent-tools/template-set-storage';
 import {
   SetResourcePool,
@@ -29,6 +30,7 @@ import {
   validatePresenterDefinition,
   validateAuthoringPrompts,
   validateNodosTextureSlotLabels,
+  randomUuid,
   requireOutputLayer,
 } from '@ograf-editor/scene-model';
 import type {
@@ -236,7 +238,7 @@ export interface ProjectSetSceneNode {
 }
 
 function newId(prefix: string): string {
-  return `${prefix}-${crypto.randomUUID()}`;
+  return `${prefix}-${randomUuid()}`;
 }
 
 export function createProjectSet(name: string, project: Project): ProjectSetDocument {
@@ -1636,13 +1638,6 @@ function dataUriToBytes(dataUri: string): Uint8Array {
     return Uint8Array.from(binary, (character) => character.charCodeAt(0));
   }
   return new TextEncoder().encode(decodeURIComponent(payload));
-}
-
-async function sha256(bytes: Uint8Array): Promise<string> {
-  const ownedBytes = new Uint8Array(bytes.byteLength);
-  ownedBytes.set(bytes);
-  const digest = await crypto.subtle.digest('SHA-256', ownedBytes.buffer);
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 function validateSet(set: ProjectSetDocument): void {

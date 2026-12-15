@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   DEFAULT_LOGIC_FUNCTION_TIMEOUT_MS,
   MAX_LOGIC_FUNCTIONS,
+  randomUuid,
   type Composition,
 } from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore } from '../state/projectStore';
@@ -96,7 +97,7 @@ function MappingEditor({
           while (rows.some((row) => row.alias === `${prefix}${number}`)) number++;
           onChange([
             ...rows,
-            { id: crypto.randomUUID(), alias: `${prefix}${number}`, target: options[0]!.id },
+            { id: randomUuid(), alias: `${prefix}${number}`, target: options[0]!.id },
           ]);
         }}
       >

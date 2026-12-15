@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { tickFramePlayers } from '@ograf-editor/ograf-runtime';
+import { randomUuid } from '@ograf-editor/scene-model';
 import { useProjectFonts } from '../state/useProjectFonts';
 import { DOCK_PANE_IDS, DOCK_PANE_LABELS, type DockPaneId } from './dockModel';
 import { EditorWindowContext, type EditorWindow } from './EditorWindow';
@@ -35,7 +36,7 @@ export function DetachedWindowsProvider({ children }: { children: ReactNode }) {
   const shuttingDown = useRef(false);
   const [error, setError] = useState('');
   const [noticeDismissed, setNoticeDismissed] = useState(false);
-  const instance = useRef(crypto.randomUUID());
+  const instance = useRef(randomUuid());
   const desired = useWorkspaceStore((state) => state.current.detached);
   const applyRevision = useWorkspaceStore((state) => state.applyRevision);
   const pending = DOCK_PANE_IDS.filter((pane) => desired[pane] && !windows[pane]);

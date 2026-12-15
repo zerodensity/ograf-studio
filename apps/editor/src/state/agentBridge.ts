@@ -10,6 +10,7 @@ import { resolveAgentBridgeUrl } from './agentBridgeUrl';
 import {
   createComponentGraphContext,
   getTotalFrames,
+  randomUuid,
   type Project,
 } from '@ograf-editor/scene-model';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
@@ -212,7 +213,7 @@ export function sendNodosPreset(request: {
   preset: unknown;
   files: NodosPackageFile[];
 }): Promise<NodosSendResult> {
-  const requestId = crypto.randomUUID();
+  const requestId = randomUuid();
   return new Promise((resolve) => {
     pendingNodosSends.set(requestId, resolve);
     if (!sendNodosPayload?.({ type: 'nodos.send', requestId, ...request })) {
@@ -227,7 +228,7 @@ export function sendNodosPreset(request: {
 
 /** Asks Studio's server for the structs, tables and enums of the Nodos engine at `address`. */
 export function requestNodosTypes(address: string): Promise<NodosTypesResult> {
-  const requestId = crypto.randomUUID();
+  const requestId = randomUuid();
   return new Promise((resolve) => {
     pendingNodosTypes.set(requestId, resolve);
     if (!sendNodosPayload?.({ type: 'nodos.types', requestId, address })) {
@@ -292,7 +293,7 @@ export function sendAgentChat(
     text.trim() ||
     (areaReferences.length ? 'Apply the instructions for the attached numbered areas.' : '');
   if (!sendChatPayload || !messageText) return;
-  const turnId = crypto.randomUUID();
+  const turnId = randomUuid();
   const selection = useSelectionStore.getState();
   const timeline = useTimelineStore.getState();
   const activity = useAgentBridgeStatus.getState().activity;

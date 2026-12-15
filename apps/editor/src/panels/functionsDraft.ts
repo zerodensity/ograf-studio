@@ -1,5 +1,6 @@
 import {
   validateLogicFunctionDefinitions,
+  randomUuid,
   type Composition,
   type LogicFunctionDefinition,
   type LogicJsonValue,
@@ -28,7 +29,7 @@ export interface FunctionsDraft {
   entries: LogicFunctionDraft[];
   selectedId: string | null;
 }
-const nextId = () => `function-${crypto.randomUUID()}`;
+const nextId = () => `function-${randomUuid()}`;
 const mappingRows = (mapping: Record<string, string> = {}): FunctionMappingDraft[] =>
   Object.entries(mapping ?? {}).map(([alias, target]) => ({ id: nextId(), alias, target }));
 export const functionsSignature = (functions: readonly LogicFunctionDefinition[] | undefined) =>

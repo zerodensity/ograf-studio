@@ -1,6 +1,6 @@
 import { EXPORTED_RESOURCE_URLS_KEY, type ExportArtifacts } from '@ograf-editor/codegen';
 import type { CoordinatedGraphicElement } from '@ograf-editor/ograf-runtime';
-import { THUMBNAIL_MAX_DIMENSION } from '@ograf-editor/scene-model';
+import { randomUuid, THUMBNAIL_MAX_DIMENSION } from '@ograf-editor/scene-model';
 import {
   selfStyledCapture,
   selfStyledCaptureObstacle,
@@ -99,7 +99,7 @@ export async function createCoordinatedThumbnail(
       const module = await importModuleInRealm(realm, moduleUrl, capture.signal);
       capture.signal.throwIfAborted();
       if (!module.default) throw new Error('Coordinated thumbnail module has no default export.');
-      const tag = `ograf-coordinated-thumbnail-${crypto.randomUUID()}`;
+      const tag = `ograf-coordinated-thumbnail-${randomUuid()}`;
       realm.window.customElements.define(tag, module.default);
       graphic = realm.document.createElement(tag) as CoordinatedGraphicElement;
       realm.document.body.append(graphic);

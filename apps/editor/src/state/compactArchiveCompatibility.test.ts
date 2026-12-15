@@ -1,5 +1,5 @@
 import JSZip from 'jszip';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createAsset,
   createFieldDefinition,
@@ -201,6 +201,21 @@ describe('compact template-set compatibility', () => {
       expect(JSON.stringify(compact)).not.toContain(fontUri);
       expect(JSON.stringify(compact)).not.toContain(svgUri);
     }
+  });
+
+  it('can exchange verified compact archives between localhost and LAN HTTP', async () => {
+    const local = await loadedArchive();
+    const expected = await openProjectSetArchive(local.bytes);
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    let saved: Uint8Array;
+    try {
+      const onLan = await openProjectSetArchive(local.bytes);
+      expect(onLan).toEqual(expected);
+      saved = (await loadedArchive(onLan)).bytes;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(await openProjectSetArchive(saved)).toEqual(expected);
   });
 
   it('reopens to the same projects, overrides, bindings, animation, loop fields and graph as the v5 compatibility copy', async () => {

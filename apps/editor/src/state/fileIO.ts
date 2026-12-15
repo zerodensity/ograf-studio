@@ -2,6 +2,7 @@ import {
   PROJECT_SOURCE_EXTENSION,
   templateBaseName,
   templateThumbnailName,
+  randomUuid,
   type Project,
 } from '@ograf-editor/scene-model';
 import { certifyProject } from './ografCompatibility';
@@ -200,7 +201,7 @@ export async function clearProjectSetAutosave(): Promise<void> {
     // A new marker lets a save in another tab detect a later intentional clear.
     localStorage.setItem(
       PROJECT_SET_AUTOSAVE_KEY,
-      `${PROJECT_SET_AUTOSAVE_TOMBSTONE}:${crypto.randomUUID()}`,
+      `${PROJECT_SET_AUTOSAVE_TOMBSTONE}:${randomUuid()}`,
     );
   } catch {
     // ignore
