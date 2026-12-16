@@ -37,6 +37,7 @@ import {
 import {
   buildExportArtifactsWithRuntime,
   buildOfflinePreviewHtml,
+  resolveExportFonts,
   getExportProfile,
   validatePackageLayout,
   withExportThumbnail,
@@ -623,6 +624,11 @@ const captureMatteSchema = z
   )
   .default('checker');
 
+function fontWarningSummary(warnings: unknown): string {
+  if (!Array.isArray(warnings) || !warnings.length) return '';
+  return '\nSome fonts may be substituted during playback.\n' + warnings.join('\n');
+}
+
 const textResult = (value: Record<string, unknown>, summary?: string) => ({
   content: [{ type: 'text' as const, text: summary ?? JSON.stringify(value, null, 2) }],
   structuredContent: value,
@@ -705,6 +711,7 @@ async function certifiedArtifacts(
 ): Promise<{
   artifacts: ExportArtifacts;
   certification: Awaited<ReturnType<EditorBridgePort['certify']>>;
+  fontWarnings: string[];
   thumbnailFrame?: number;
 }> {
   const snapshot = workspace.get(sessionId).snapshot().project;
@@ -717,9 +724,12 @@ async function certifiedArtifacts(
       throw new Error('Thumbnail frame is beyond the end of the template.');
     project.thumbnailFrame = thumbnailFrame;
   }
+  // Only an explicit export may download a missing face. Keep validation local.
+  const composition = mainComposition(project);
+  const fontWarnings = includeThumbnail ? await resolveExportFonts([composition]) : [];
   let artifacts = buildExportArtifactsWithRuntime(
     project,
-    mainComposition(project),
+    composition,
     await runtimeSource(),
     profileId ? getExportProfile(profileId) : undefined,
   );
@@ -747,6 +757,7 @@ async function certifiedArtifacts(
   return {
     artifacts,
     certification,
+    fontWarnings,
     ...(includeThumbnail ? { thumbnailFrame: projectThumbnailFrame(project) } : {}),
   };
 }
@@ -5763,7 +5774,7 @@ export function createOGrafToolRecords(
     {
       title: 'Export certified OGraf or standalone HTML',
       description:
-        'Export a certified .ograf.zip with thumbnail or a self-contained .html preview. The path extension selects the output.',
+        'Export a certified .ograf.zip with thumbnail or a self-contained .html preview. The path extension selects the output. Missing Google Fonts are downloaded at export. Check fontWarnings for unresolved faces.',
       inputSchema: {
         sessionId: z.string().default('editor'),
         path: z.string(),
@@ -5783,6 +5794,7 @@ export function createOGrafToolRecords(
       const {
         artifacts,
         certification,
+        fontWarnings,
         thumbnailFrame: renderedFrame,
       } = await certifiedArtifacts(workspace, bridge, sessionId, profile, true, thumbnailFrame);
       let output: Uint8Array;
@@ -5804,9 +5816,10 @@ export function createOGrafToolRecords(
           profile,
           certification,
           thumbnailFrame: renderedFrame,
+          ...(fontWarnings.length ? { fontWarnings } : {}),
           format,
         },
-        `Certified and exported ${target}`,
+        `Certified and exported ${target}${fontWarningSummary(fontWarnings)}`,
       );
     },
   );
@@ -5858,7 +5871,7 @@ export function createOGrafToolRecords(
     {
       title: 'Export certified coordinated OGraf or standalone HTML',
       description:
-        'Export frozen graph/artwork with a PNG thumbnail. Select a .ograf.zip package or self-contained .html preview by path extension. Lane-dependent selects have defaults and the runtime checks the current on-air template. Rejects stale revisions, unapplied drafts and source changes. Explicit workspace path; no picker. Reuse operationId with identical arguments to recover uncertain results or retry the same certified bytes. IDs live for this server process (32 operations); success rechecks output hash. Reports included states/templates and unreferenced templates.',
+        'Export frozen graph/artwork with a PNG thumbnail. Select a .ograf.zip package or self-contained .html preview by path extension. Lane-dependent selects have defaults and the runtime checks the current on-air template. Rejects stale revisions, unapplied drafts and source changes. Explicit workspace path; no picker. Reuse operationId with identical arguments to recover uncertain results or retry the same certified bytes. IDs live for this server process (32 operations); success rechecks output hash. Reports included states/templates and unreferenced templates. Missing Google Fonts are downloaded at export. Check fontWarnings for unresolved faces.',
       inputSchema: {
         path: z.string().min(1),
         expectedRevision: z.string().min(1).max(256),
@@ -5875,7 +5888,7 @@ export function createOGrafToolRecords(
         ...textResult(
           result,
           result.outcome === 'saved'
-            ? `Certified, saved and verified ${result.path}`
+            ? `Certified, saved and verified ${result.path}${fontWarningSummary(result.fontWarnings)}`
             : String(result.message ?? result.outcome),
         ),
         ...(result.outcome !== 'saved' ? { isError: true } : {}),

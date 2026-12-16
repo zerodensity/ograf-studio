@@ -385,7 +385,11 @@ It cannot delete `editor` and does not remove saved `.ogs` or `.ograf.zip` files
   using the project thumbnail frame or first OGraf step (320 × 180 for 16:9).
   Optional `thumbnailFrame` overrides the frame for this export; null selects the first step.
   The response reports the effective `thumbnailFrame`. Set project metadata separately to persist it.
-  The complete package is certified before writing; the editable project is not mutated.
+  The complete package is certified before writing and the editable project stays unchanged.
+  ZIP and HTML exports can download missing Google Fonts and include their licenses. Check
+  `fontWarnings` for unresolved faces even on success, including for coordinated exports. Tell the
+  operator about possible substitution. For custom, offline or dynamically supplied fonts,
+  import the licensed files into the project before export and verify the typography again.
 
 Paths must stay under the MCP server's configured workspace root. Both file tools require literal `confirm: true`; existing files also require `overwrite: true`.
 

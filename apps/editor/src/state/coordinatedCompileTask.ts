@@ -1,6 +1,10 @@
 import type { ExportArtifacts, ExportProfile } from '@ograf-editor/codegen';
 import type { ProjectSetDocument } from './projectSet';
-import { buildCoordinatedProjectSetArtifacts } from './coordinatedCompile';
+import {
+  buildCoordinatedProjectSetArtifacts,
+  buildCoordinatedFileArtifacts,
+  type CoordinatedCompilation,
+} from './coordinatedCompile';
 import { awaitExportOperation } from './exportAbort';
 import {
   isInstalledChartPlugin,
@@ -51,16 +55,36 @@ export async function buildCoordinatedProjectSetArtifactsTask(
   signal?: AbortSignal,
   rendererSnapshot?: readonly InstalledRendererPlugin[],
 ): Promise<ExportArtifacts> {
+  return (await compileTask(set, profile, signal, rendererSnapshot, false)).artifacts;
+}
+
+export function buildCoordinatedFileArtifactsTask(
+  set: ProjectSetDocument,
+  profile?: ExportProfile,
+  signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
+): Promise<CoordinatedCompilation> {
+  return compileTask(set, profile, signal, rendererSnapshot, true);
+}
+
+async function compileTask(
+  set: ProjectSetDocument,
+  profile: ExportProfile | undefined,
+  signal: AbortSignal | undefined,
+  rendererSnapshot: readonly InstalledRendererPlugin[] | undefined,
+  forExport: boolean,
+): Promise<CoordinatedCompilation> {
   signal?.throwIfAborted();
   const plugins = rendererSnapshot ?? snapshotCoordinatedRendererPlugins(set, signal);
   const installed = plugins instanceof Promise ? await plugins : plugins;
   const compileOnMainThread = () => {
     signal?.throwIfAborted();
+    if (forExport) return buildCoordinatedFileArtifacts(set, profile, installed, signal);
     const artifacts = installed.length
       ? buildCoordinatedProjectSetArtifacts(set, profile, installed)
       : buildCoordinatedProjectSetArtifacts(set, profile);
     signal?.throwIfAborted();
-    return artifacts;
+    return { artifacts };
   };
   if (typeof Worker === 'undefined') return compileOnMainThread();
   let worker: Worker;
@@ -73,7 +97,7 @@ export async function buildCoordinatedProjectSetArtifactsTask(
   }
   return new Promise((resolve, reject) => {
     let done = false;
-    const finish = (result: { error: unknown } | { artifacts: ExportArtifacts }) => {
+    const finish = (result: { error: unknown } | CoordinatedCompilation) => {
       if (done) return;
       done = true;
       clearTimeout(timeout);
@@ -83,7 +107,7 @@ export async function buildCoordinatedProjectSetArtifactsTask(
       worker.onmessageerror = null;
       worker.terminate();
       if ('error' in result) reject(result.error);
-      else resolve(result.artifacts);
+      else resolve(result);
     };
     const cancel = () => finish({ error: signal!.reason });
     const timeout = setTimeout(
@@ -103,14 +127,19 @@ export async function buildCoordinatedProjectSetArtifactsTask(
     worker.onmessage = (event) => {
       if (done) return;
       if (event.data.type === 'error') finish({ error: new Error(event.data.message) });
-      else if (event.data.type === 'complete') finish({ artifacts: event.data.artifacts });
+      else if (event.data.type === 'complete') finish(event.data);
     };
     if (signal?.aborted) {
       cancel();
       return;
     }
     try {
-      worker.postMessage({ set, profile, ...(installed.length ? { installed } : {}) });
+      worker.postMessage({
+        set,
+        profile,
+        ...(installed.length ? { installed } : {}),
+        ...(forExport ? { forExport: true } : {}),
+      });
     } catch (cause) {
       finish({ error: cause instanceof Error ? cause : new Error(String(cause)) });
     }

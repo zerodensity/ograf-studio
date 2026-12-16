@@ -2,9 +2,11 @@ import JSZip from 'jszip';
 import type { Composition, Project } from '@ograf-editor/scene-model';
 import {
   compositionForExportProfile,
+  resolveExportFonts,
   withExportThumbnail,
   type ExportProfile,
 } from '@ograf-editor/codegen';
+import { reviewExportFonts, type ExportFontOptions } from './exportFonts';
 import { saveBlobToFile } from './fileIO';
 import {
   createStandaloneHtmlFile,
@@ -75,11 +77,19 @@ export async function buildCertifiedProjectArtifacts(
   project: Project,
   composition: Composition,
   profile?: ExportProfile,
-  signal?: AbortSignal,
+  options: ExportFontOptions & { skipFontResolution?: boolean } = {},
 ) {
+  const { signal } = options;
   signal?.throwIfAborted();
   const snapshot = structuredClone(project);
   const snapshotComposition = structuredClone(composition);
+  if (!options.skipFontResolution) {
+    const warnings = await resolveExportFonts([snapshotComposition], { signal });
+    await reviewExportFonts(warnings, options);
+  }
+  snapshot.compositions = snapshot.compositions.map((item) =>
+    item.id === snapshotComposition.id ? snapshotComposition : item,
+  );
   let artifacts = buildExportArtifacts(snapshot, snapshotComposition, profile);
   if (artifacts.valid) {
     const { createTemplateThumbnail } = await import('./templateThumbnail');
@@ -126,13 +136,14 @@ export async function createCertifiedProjectPackage(
   project: Project,
   composition: Composition,
   profile?: ExportProfile,
-  { signal }: { signal?: AbortSignal } = {},
+  options: ExportFontOptions & { skipFontResolution?: boolean } = {},
 ): Promise<CertifiedProjectPackage> {
+  const { signal } = options;
   const { artifacts, compatibility } = await buildCertifiedProjectArtifacts(
     project,
     composition,
     profile,
-    signal,
+    options,
   );
   const blob = await packageBlob(artifacts, signal);
   signal?.throwIfAborted();
@@ -144,11 +155,13 @@ export async function createCertifiedProjectHtml(
   project: Project,
   composition: Composition,
   profile?: ExportProfile,
+  options: ExportFontOptions = {},
 ): Promise<CertifiedProjectPackage> {
   const { artifacts, compatibility } = await buildCertifiedProjectArtifacts(
     project,
     composition,
     profile,
+    options,
   );
   return { artifacts, compatibility, blob: createStandaloneHtmlFile(artifacts).blob };
 }
@@ -157,13 +170,14 @@ async function prepareCertifiedProjectFiles(
   project: Project,
   composition: Composition,
   profile: ExportProfile | undefined,
-  { format, signal }: { format: ExportFileFormat; signal?: AbortSignal },
+  options: ExportFontOptions & { format: ExportFileFormat },
 ) {
+  const { format, signal } = options;
   const { snapshot, artifacts, compatibility } = await buildCertifiedProjectArtifacts(
     project,
     composition,
     profile,
-    signal,
+    options,
   );
   const suffix = profile?.fileNameSuffix ?? '';
   const files: ExportFile[] = [];
@@ -185,7 +199,7 @@ export async function prepareProjectExportFiles(
   project: Project,
   composition: Composition,
   profile: ExportProfile | undefined,
-  options: { format: ExportFileFormat; signal?: AbortSignal },
+  options: ExportFontOptions & { format: ExportFileFormat },
 ): Promise<ExportFile[]> {
   return (await prepareCertifiedProjectFiles(project, composition, profile, options)).files;
 }
@@ -247,10 +261,12 @@ export async function buildNodosPreset(
 }> {
   if (profile?.mode === 'non-realtime' || (!profile && !project.supportsRealTime))
     throw new Error('A Nodos preset requires a Real-time or Dual-mode output profile.');
+  // Automatic Nodos synchronization must never initiate font downloads.
   const { snapshotComposition, artifacts, compatibility } = await buildCertifiedProjectArtifacts(
     project,
     composition,
     profile,
+    { skipFontResolution: true },
   );
   const files: NodosPackageFile[] = [
     {
