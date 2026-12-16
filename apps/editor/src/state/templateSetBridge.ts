@@ -797,13 +797,17 @@ export async function exportCoordinatedSetForBridge(
     stage = 'certification';
     const build =
       format === 'html' ? createCertifiedCoordinatedHtml : createCertifiedCoordinatedPackage;
-    const { blob, artifacts, compatibility } = await build(set, getExportProfile(request.profile), {
-      onProgress: (next) => {
-        stage = next;
-        progress.push(next);
-        options.onProgress?.(`Coordinated export: ${next}`);
+    const { blob, artifacts, compatibility, fontWarnings } = await build(
+      set,
+      getExportProfile(request.profile),
+      {
+        onProgress: (next) => {
+          stage = next;
+          progress.push(next);
+          options.onProgress?.(`Coordinated export: ${next}`);
+        },
       },
-    });
+    );
     stage = 'snapshot';
     check();
     stage = 'verification';
@@ -833,6 +837,7 @@ export async function exportCoordinatedSetForBridge(
         .filter((template) => !includedTemplateIds.includes(template.id))
         .map(({ id, name }) => ({ id, name })),
       certification: compatibility,
+      ...(fontWarnings?.length ? { fontWarnings } : {}),
       archiveBase64: chunks.join(''),
       archiveBytes: bytes.length,
       sha256,

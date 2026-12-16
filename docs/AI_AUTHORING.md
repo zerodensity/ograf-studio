@@ -565,6 +565,19 @@ belongs to a different choice is refused with the choice it belongs to. No read 
 write, so a client that approves reads automatically keeps doing so. The built-in AI Assistant
 gets the same merged tools, limited to the choices it already had.
 
+## Font portability in OGraf exports
+
+`ograf_export_package` checks the primary faces used by the template or coordinated set.
+During explicit ZIP and HTML export, missing Google Fonts can be downloaded from a pinned
+revision of [Google Fonts](https://github.com/google/fonts) with their license notices. The
+resolver uses a local catalog and requests only known paths from `raw.githubusercontent.com`.
+It preserves authored files and leaves the editor document unchanged.
+
+Check the optional `fontWarnings` array even on a successful export. MCP reports possible
+substitutions in the result and writes the certified output without an interactive prompt.
+Import exact font files before export for offline work, custom families and values supplied at
+playout. A successful certification alone cannot guarantee the same local fonts on another machine.
+
 ## Export a WebM video through MCP
 
 `ograf_export_video` renders one template as a WebM movie and saves it in the workspace. The

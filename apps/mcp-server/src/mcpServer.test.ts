@@ -4368,6 +4368,36 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     return { socket, transparentPixel };
   }
 
+  it('reports unresolved export fonts to MCP callers without altering the saved project', async () => {
+    const { socket } = await mockExportEditor();
+    const project = createProject();
+    const layer = createLayerOfKind('text');
+    if (layer.element.type !== 'text') throw new Error('Expected text');
+    layer.element.fontFamily = 'Unlisted Broadcast Typeface';
+    layer.keyframes = [createLayerKeyframe(0, createDefaultTransform())];
+    project.compositions[0]!.layers.push(layer);
+    const session = host.workspace.create('export-font-warning', project);
+    const before = session.snapshot();
+    const path = `fonts-${randomUUID()}.ograf.zip`;
+    const target = host.workspace.resolveAllowedPath(path);
+    try {
+      const result = await client.callTool({
+        name: 'ograf_export_package',
+        arguments: { sessionId: session.id, path, confirm: true },
+      });
+      expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+      expect(result.structuredContent).toMatchObject({
+        fontWarnings: [expect.stringContaining('Unlisted Broadcast Typeface')],
+      });
+      expect(JSON.stringify(result.content)).toContain('Unlisted Broadcast Typeface');
+      expect(session.snapshot()).toEqual(before);
+    } finally {
+      host.workspace.delete(session.id);
+      socket.close();
+      await unlink(target).catch(() => undefined);
+    }
+  });
+
   it('uses shared texture labels only for HTML exported from the active editor session', async () => {
     const { socket } = await mockExportEditor();
     const session = host.workspace.get('editor');

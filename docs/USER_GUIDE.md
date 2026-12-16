@@ -511,6 +511,22 @@ certification. Studio creates files after certification and verifies the saved b
 already exists, Studio adds a numbered suffix to the export. **Download instead** requests
 browser delivery from the same dialog.
 
+**Fonts in exported graphics.** Studio keeps the font files you imported. When a named face is
+missing, **Export OGraf** checks its local Google Fonts catalog. For a match, Studio downloads
+the full TrueType file and license from the Google Fonts repository on GitHub. This happens
+during export. Both ZIP and standalone HTML carry the resolved files, so the player can load
+those fonts offline. Export leaves your editable project unchanged.
+
+For example, a graphic using Montserrat at weights 400 and 700 can share one variable font.
+Italic text may need an additional file. If a family, style or weight cannot be embedded, review
+the list in the export dialog. Choose **Cancel** to import the files under **Resources → Fonts**
+or **Continue export** to allow substitution on the playout computer. Substitution may change
+line breaks. Import the files in advance if the export computer will be offline.
+
+Only known font paths are requested from `raw.githubusercontent.com`. Studio sends no graphic
+text or project files with these requests. Generic CSS families such as `system-ui` still use
+the host system. For a font selected only by a live update, include the file in Resources first.
+
 For **Current template**, Studio starts with the template's authored render modes. A dual-mode
 template with an enabled external data connection starts on **Real-time playout**. Choose **Dual**
 or **Non-real-time render** when you need frame-by-frame output with scheduled input. For a
