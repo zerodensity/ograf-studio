@@ -5,6 +5,7 @@ import {
   compileDataExposure,
   fieldValueForExport,
 } from './compileDataSchema';
+import { mapTickerFeedResources } from './tickerFeedResources';
 import {
   coerceVisualRuleSetDataValue,
   isVisualRuleMouseFieldId,
@@ -34,6 +35,7 @@ import {
   assetReference,
   resolvePatternElement,
   type Composition,
+  type Layer,
   type VisualRuleAction,
   type VisualRuleCondition,
 } from '@ograf-editor/scene-model';
@@ -73,6 +75,30 @@ export function compileDescriptor(
   const assetUrls = new Map(
     composition.assets.map((asset) => [assetReference(asset.id), asset.dataUri]),
   );
+  const assetUrl = (source: string) => assetUrls.get(source) ?? source;
+  /**
+   * A value map may name an embedded image by its project reference. Playback loads the mapped
+   * value as an address, so the reference becomes the image, as it does in the element's own source.
+   */
+  const compileValueMap = (
+    element: Layer['element'],
+    binding: Layer['bindings'][number],
+  ): NonNullable<Layer['bindings'][number]['valueMap']> => {
+    const valueMap = structuredClone(binding.valueMap!);
+    const tickerFeed = element.type === 'ticker' && binding.targetProperty === 'items';
+    if (!tickerFeed && !isElementImageSourceBinding(element, binding.targetProperty))
+      return valueMap;
+    return Object.fromEntries(
+      Object.entries(valueMap).map(([key, value]) => [
+        key,
+        tickerFeed
+          ? (mapTickerFeedResources(value, assetUrl) as typeof value)
+          : typeof value === 'string'
+            ? assetUrl(value)
+            : value,
+      ]),
+    );
+  };
   let imageNameSources: Record<string, string> | undefined;
   const embeddedImageSources = () =>
     (imageNameSources ??= buildEmbeddedImageNameSources(composition.assets));
@@ -267,7 +293,7 @@ export function compileDescriptor(
                 dataKey,
                 targetProperty: migrateShaderBindingTarget(binding.targetProperty),
                 ...(binding.sourcePath?.length ? { sourcePath: [...binding.sourcePath] } : {}),
-                ...(binding.valueMap ? { valueMap: structuredClone(binding.valueMap) } : {}),
+                ...(binding.valueMap ? { valueMap: compileValueMap(element, binding) } : {}),
                 ...(binding.imageLookup === 'embedded-name' &&
                 isElementImageSourceBinding(element, binding.targetProperty)
                   ? { imageLookup: binding.imageLookup }
@@ -298,7 +324,7 @@ export function compileDescriptor(
             (action.imageLookup !== 'embedded-name' ||
               !Object.hasOwn(embeddedImageSources(), action.value))
           )
-            action.value = assetUrls.get(action.value) ?? action.value;
+            action.value = assetUrl(action.value);
           if (
             scopeLayerIds &&
             isVisualRuleStateAction(action) &&
@@ -452,7 +478,7 @@ export function compileDescriptor(
           imageNameSources: Object.fromEntries(
             Object.entries(embeddedImageSources()).map(([name, source]) => [
               name,
-              assetUrls.get(source) ?? source,
+              assetUrl(source),
             ]),
           ),
         }
