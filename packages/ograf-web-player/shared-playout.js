@@ -2087,6 +2087,8 @@ async function applySnapshot(snapshot) {
   const restoreShared = wasIndependent && (!nextIndependent || nextVersion > syncVersion);
   const nextInventory = readDockInventory(snapshot);
   const sameCatalog = Boolean(nextInventory) && nextInventory.id === dockInventory?.id;
+  // Studio can replace the catalog of an open set while Program stays on its package.
+  const catalogChanged = nextInventory?.id !== dockInventory?.id;
   const preservePreview = sameCatalog && preview?.catalogId === nextInventory.id;
   const retainProgram =
     Boolean(player) &&
@@ -2099,7 +2101,10 @@ async function applySnapshot(snapshot) {
     restoreShared ||
     retainProgram;
   const rebuildControls =
-    remount || canControl !== snapshot.canControl || wasIndependent !== nextIndependent;
+    remount ||
+    catalogChanged ||
+    canControl !== snapshot.canControl ||
+    wasIndependent !== nextIndependent;
   canControl = snapshot.canControl;
   if (!sameCatalog) {
     cancelNativeCue();
@@ -2155,6 +2160,13 @@ async function applySnapshot(snapshot) {
         data = dataFromSchemaDefaults(player.manifest.schema) ?? {};
         title.textContent = player.manifest.name || 'OGraf Live Preview';
       }
+    } else if (catalogChanged && preview) {
+      // The rehearsed copy came from the replaced catalog.
+      const previous = preview;
+      preview = undefined;
+      await disposePreview(previous);
+      previewStage.replaceChildren();
+      if (!matchesSnapshot(snapshot)) return false;
     }
     if (nextPublication === null) return true;
     if (!nextIndependent || remount) {
@@ -2165,7 +2177,7 @@ async function applySnapshot(snapshot) {
       for (const entry of snapshot.feeds ?? []) await applyFeed(entry, true);
     }
     if (!matchesSnapshot(snapshot)) return false;
-    if (remount && dock && canControl && !preservePreview) {
+    if ((remount || catalogChanged) && dock && canControl && !preservePreview) {
       preview = await mountPreviewCopy(snapshot.manifestUrl);
       if (preview && dockInventory) {
         Object.assign(preview, {

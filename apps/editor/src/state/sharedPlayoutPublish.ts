@@ -196,17 +196,22 @@ function sharedPackage({
   };
 }
 
-/** Send the preview bytes directly to the shared Live session. */
+/**
+ * Send the preview bytes directly to the shared Live session. `updates` names the publication
+ * this copy replaces: the session then keeps its Program state instead of starting with a Take.
+ */
 export async function publishSharedPlayout(
   artifacts: SharedPlayoutArtifacts,
   signal: AbortSignal,
+  updates?: string,
 ): Promise<SharedPlayoutLinks & { publicationId: string }> {
   const response = await fetch(`${sharedPlayoutApi}/publish`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(
-      artifacts.plainSet ? { plainSet: artifacts.plainSet } : sharedPackage(artifacts),
-    ),
+    body: JSON.stringify({
+      ...(artifacts.plainSet ? { plainSet: artifacts.plainSet } : sharedPackage(artifacts)),
+      replaces: updates,
+    }),
     signal,
   });
   const result = (await response.json().catch(() => null)) as Partial<

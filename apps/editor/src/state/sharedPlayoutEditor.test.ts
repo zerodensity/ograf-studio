@@ -9,6 +9,7 @@ import {
   useSharedPlayoutEditor,
 } from './sharedPlayoutEditor';
 import type { SharedPlayoutSource } from './sharedPlayoutPublish';
+import { createDefaultTransitionLogic } from './transitionLogicEditing';
 
 const mocks = vi.hoisted(() => ({
   build:
@@ -59,10 +60,16 @@ describe('Shared Live opening behavior', () => {
     mocks.build.mockReset().mockImplementation(async (source) => source);
     mocks.links.mockReset().mockResolvedValue(links);
     let publicationNumber = 0;
-    mocks.publish.mockReset().mockImplementation(async () => ({
-      ...links,
-      publicationId: `publication-${++publicationNumber}`,
-    }));
+    // As on the server, an update of the current publication keeps its ID.
+    mocks.publish
+      .mockReset()
+      .mockImplementation(async (_artifacts: unknown, _signal: AbortSignal, updates?: string) => ({
+        ...links,
+        publicationId:
+          updates === `publication-${publicationNumber}`
+            ? updates
+            : `publication-${++publicationNumber}`,
+      }));
     stopFollowing = installSharedPlayoutAutoFollow();
   });
 
@@ -167,6 +174,136 @@ describe('Shared Live opening behavior', () => {
     await flushPublication();
     expect(mocks.publish).toHaveBeenCalledTimes(2);
     expect(useProjectSetStore.getState().projectSet?.transitionLogic).toBeUndefined();
+  });
+
+  it('sends a set again as an update when its template list changes, and only then', async () => {
+    const first = savedProject('Headline');
+    const second = savedProject('Ticker');
+    const third = savedProject('Clock');
+    const set = createProjectSet('News set', first);
+    const member = set.templates[0]!;
+    set.templates.push({ ...member, id: 'second', name: second.name, project: second });
+    useProjectStore.getState().loadProject(first);
+    await flushPublication();
+    useProjectSetStore.getState().setProjectSet(set);
+    useProjectSetStore.getState().setActiveTemplateId(member.id);
+    await flushPublication();
+    // The single template opened first; the set built in the same document updates that session.
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+    expect(mocks.publish.mock.calls.map((call) => call[2])).toEqual([undefined, 'publication-1']);
+    const shared = useSharedPlayoutEditor.getState().publicationId!;
+
+    // Designing a template leaves the shared copy alone.
+    useProjectStore.getState().renameLayer(first.compositions[0]!.layers[0]!.id, 'Edited off air');
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+
+    const listed = () =>
+      (mocks.build.mock.lastCall![0] as { plainSet: ProjectSetDocument }).plainSet.templates.map(
+        ({ id, name }) => [id, name],
+      );
+    const edit = async (templates: ProjectSetDocument['templates']) => {
+      useProjectSetStore
+        .getState()
+        .setProjectSet({ ...useProjectSetStore.getState().projectSet!, templates });
+      await flushPublication();
+    };
+    const added = { ...member, id: 'third', name: third.name, project: third };
+    await edit([...set.templates, added]);
+    expect(mocks.publish).toHaveBeenCalledTimes(3);
+    expect(mocks.publish.mock.lastCall![2]).toBe(shared);
+    expect(listed()).toEqual([
+      [member.id, member.name],
+      ['second', 'Ticker'],
+      ['third', 'Clock'],
+    ]);
+    // The update carries the design edits made since the first copy.
+    expect(
+      (mocks.build.mock.lastCall![0] as { plainSet: ProjectSetDocument }).plainSet.templates[0]!
+        .project.compositions[0]!.layers[0]!.name,
+    ).toBe('Edited off air');
+
+    await edit([set.templates[0]!, { ...set.templates[1]!, name: 'Crawl' }, added]);
+    expect(mocks.publish).toHaveBeenCalledTimes(4);
+    expect(listed()[1]).toEqual(['second', 'Crawl']);
+
+    await edit([set.templates[0]!, added]);
+    expect(mocks.publish).toHaveBeenCalledTimes(5);
+    expect(mocks.publish.mock.lastCall![2]).toBe(shared);
+    expect(listed().map(([id]) => id)).toEqual([member.id, 'third']);
+
+    // The same list in a new object, as an unrelated set edit produces, is not a change.
+    await edit([set.templates[0]!, added]);
+    expect(mocks.publish).toHaveBeenCalledTimes(5);
+  });
+
+  it('continues the session when the shared standalone template becomes part of a set', async () => {
+    const first = savedProject('Headline');
+    const second = savedProject('Ticker');
+    useProjectStore.getState().loadProject(first);
+    await flushPublication();
+    const shared = useSharedPlayoutEditor.getState().publicationId!;
+
+    // Studio loads the added template as a new document before the set exists.
+    const set = createProjectSet('News set', first);
+    set.templates.push({ ...set.templates[0]!, id: 'second', name: second.name, project: second });
+    const opened = useProjectStore.getState().documentLoadRevision;
+    useProjectStore.getState().loadProject(second);
+    useProjectSetStore.setState({ projectSet: set, activeTemplateId: 'second' });
+    await flushPublication();
+    expect(useProjectStore.getState().documentLoadRevision).toBe(opened + 1);
+    expect(mocks.publish).toHaveBeenCalledTimes(2);
+    expect(mocks.publish.mock.lastCall![2]).toBe(shared);
+    // The template that was shared stays the one on Program.
+    expect(mocks.build.mock.lastCall![0]).toMatchObject({ templateId: set.templates[0]!.id });
+
+    // Another document is a new session, also when it is a set.
+    const other = createProjectSet('Sport set', savedProject('Score'));
+    const clock = savedProject('Clock');
+    other.templates.push({ ...other.templates[0]!, id: 'clock', name: clock.name, project: clock });
+    useProjectStore.getState().loadProject(other.templates[0]!.project);
+    useProjectSetStore.setState({
+      projectSet: other,
+      activeTemplateId: other.templates[0]!.id,
+    });
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(3);
+    expect(mocks.publish.mock.lastCall![2]).toBeUndefined();
+  });
+
+  it('sends a set with Transitions again as an update when its transition logic changes', async () => {
+    const first = savedProject('Headline');
+    const second = savedProject('Ticker');
+    const set = createProjectSet('News set', first);
+    const member = set.templates[0]!;
+    set.templates.push({ ...member, id: 'second', name: second.name, project: second });
+    set.transitionLogic = createDefaultTransitionLogic(set);
+    useProjectStore.getState().loadProject(first);
+    useProjectSetStore.getState().setProjectSet(set);
+    useProjectSetStore.getState().setActiveTemplateId(member.id);
+    await flushPublication();
+    const shared = useSharedPlayoutEditor.getState().publicationId!;
+    const sent = mocks.publish.mock.calls.length;
+
+    // An equal copy of the logic is not a change.
+    useProjectSetStore
+      .getState()
+      .setProjectSet({ ...set, transitionLogic: structuredClone(set.transitionLogic) });
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(sent);
+
+    const logic = structuredClone(set.transitionLogic);
+    logic.slots[0]!.name = 'Lower thirds';
+    useProjectSetStore.getState().setProjectSet({ ...set, transitionLogic: logic });
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(sent + 1);
+    expect(mocks.publish.mock.lastCall![2]).toBe(shared);
+    expect(mocks.build.mock.lastCall![0]).toMatchObject({
+      set: { transitionLogic: { slots: [{ name: 'Lower thirds' }] } },
+    });
+    expect(useSharedPlayoutEditor.getState().publishedSource).toMatchObject({
+      set: { transitionLogic: { slots: [{ name: 'Lower thirds' }] } },
+    });
   });
 
   it('keeps the published artwork while editing its document or opening an empty draft', async () => {

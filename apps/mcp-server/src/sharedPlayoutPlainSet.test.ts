@@ -109,7 +109,10 @@ const pairedPost = (url: string, body: unknown, cookie: string, origin = new URL
     },
     body: JSON.stringify(body),
   });
-async function publish(api: string, body = inventory()) {
+async function publish(
+  api: string,
+  body: ReturnType<typeof inventory> & { replaces?: string } = inventory(),
+) {
   const response = await post(`${api}publish`, body);
   expect(response.status).toBe(201);
   return response.json();
@@ -469,5 +472,145 @@ describe('shared plain-template inventory', () => {
     expect(await state(operator)).not.toHaveProperty('dockTemplates');
     expect(await state(operator)).not.toHaveProperty('manifestRevision');
     expect((await fetch(replacement.dockTemplates!.templates[1]!.manifestUrl)).status).toBe(404);
+  });
+
+  it('updates the catalog of the open document without touching Program', async () => {
+    const { api, operator } = await setup();
+    const { publicationId } = await publish(api);
+    const command = (expectedRevision: number, body: object) =>
+      post(`${operator}command`, {
+        publicationId,
+        expectedRevision,
+        requestId: `request-${expectedRevision}`,
+        command: body,
+      });
+    expect((await command(1, { kind: 'update', data: { headline: 'On air' } })).status).toBe(200);
+    expect((await command(2, { kind: 'stop' })).status).toBe(200);
+    expect(
+      (
+        await post(`${api}feed`, {
+          publicationId,
+          manifestRevision: 1,
+          target: { kind: 'graphic' },
+          data: { headline: 'Live' },
+        })
+      ).status,
+    ).toBe(200);
+    const before = await state(operator);
+    const operatorEvents = await events(`${operator}events`);
+    try {
+      await operatorEvents.next();
+      const grown = inventory(['a', 'b', 'c']);
+      grown.plainSet.activeTemplateId = 'c';
+      grown.plainSet.templates[1]!.name = 'Renamed';
+      expect((await publish(api, { replaces: publicationId, ...grown })).publicationId).toBe(
+        publicationId,
+      );
+      const after = await state(operator);
+      // Program is the same package at the same revision, taken out as the operator left it.
+      expect(after).toMatchObject({
+        publicationId,
+        manifestUrl: before.manifestUrl,
+        manifestRevision: before.manifestRevision,
+        revision: before.revision,
+        syncVersion: before.syncVersion,
+        commands: before.commands,
+        feeds: before.feeds,
+      });
+      expect(after.dockTemplates!.id).not.toBe(before.dockTemplates!.id);
+      expect(after.dockTemplates).toMatchObject({
+        activeTemplateId: 'a',
+        templates: [{ id: 'a' }, { id: 'b', name: 'Renamed' }, { id: 'c' }],
+      });
+      expect(after.dockTemplates!.templates[0]!.manifestUrl.split('/package/')[1]).toBe(
+        before.dockTemplates!.templates[0]!.manifestUrl.split('/package/')[1],
+      );
+      const broadcast = await operatorEvents.next();
+      expect(broadcast.type).toBe('snapshot');
+      expect(broadcast.data.dockTemplates!.templates).toHaveLength(3);
+      expect((await command(before.revision, { kind: 'play', delta: 1 })).status).toBe(200);
+    } finally {
+      await operatorEvents.close();
+    }
+  });
+
+  it('replaces an edited Program template in place and keeps a removed one on Program', async () => {
+    const { api, operator } = await setup();
+    const { publicationId } = await publish(api);
+    const sent = await post(`${operator}command`, {
+      publicationId,
+      expectedRevision: 1,
+      requestId: 'headline',
+      command: { kind: 'update', data: { headline: 'On air' } },
+    });
+    expect(sent.status).toBe(200);
+    await post(`${api}feed`, {
+      publicationId,
+      manifestRevision: 1,
+      target: { kind: 'graphic' },
+      data: { headline: 'Live' },
+    });
+    const before = await state(operator);
+
+    const edited = inventory(['a', 'b', 'c']);
+    edited.plainSet.templates[0]!.mainJs += '\n// edited';
+    await publish(api, { replaces: publicationId, ...edited });
+    const replaced = await state(operator);
+    expect(replaced).toMatchObject({
+      publicationId,
+      manifestRevision: 3,
+      revision: 4,
+      syncVersion: before.syncVersion + 1,
+      commands: [
+        { revision: 3, command: { kind: 'play', delta: 1 } },
+        { revision: 4, command: { kind: 'update', data: { headline: 'On air' } } },
+      ],
+      feeds: [{ target: { kind: 'graphic' }, data: { headline: 'Live' } }],
+      dockTemplates: { activeTemplateId: 'a' },
+    });
+    expect(replaced.manifestUrl).not.toBe(before.manifestUrl);
+    expect(
+      (
+        await post(`${operator}command`, {
+          publicationId,
+          expectedRevision: 2,
+          requestId: 'late',
+          command: { kind: 'stop' },
+        })
+      ).status,
+    ).toBe(409);
+
+    await publish(api, { replaces: publicationId, ...inventory(['b', 'c']) });
+    const removed = await state(operator);
+    expect(removed).toMatchObject({
+      publicationId,
+      manifestUrl: replaced.manifestUrl,
+      revision: 4,
+      commands: replaced.commands,
+      dockTemplates: { activeTemplateId: 'a', templates: [{ id: 'b' }, { id: 'c' }] },
+    });
+    expect((await fetch(removed.manifestUrl)).status).toBe(200);
+    const taken = await post(`${operator}take-template`, {
+      publicationId,
+      expectedRevision: 4,
+      templateId: 'c',
+    });
+    expect(taken.status).toBe(200);
+    expect((await state(operator)).dockTemplates).toMatchObject({ activeTemplateId: 'c' });
+  });
+
+  it('starts a new session when the update names a publication that is no longer current', async () => {
+    const { api, operator } = await setup();
+    const { publicationId } = await publish(api);
+    const other = await publish(api, inventory(['x', 'y']));
+    expect(other.publicationId).not.toBe(publicationId);
+    const late = await publish(api, { replaces: publicationId, ...inventory(['a', 'b', 'c']) });
+    expect(late.publicationId).not.toBe(other.publicationId);
+    expect(await state(operator)).toMatchObject({
+      publicationId: late.publicationId,
+      revision: 1,
+      commands: [{ revision: 1, command: { kind: 'play', delta: 1 } }],
+      dockTemplates: { activeTemplateId: 'a' },
+    });
   });
 });

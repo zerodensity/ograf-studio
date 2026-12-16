@@ -693,6 +693,14 @@ as changed; **Update data** then sends them to the Live session. In a template s
 the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
 receive live data from Data Connections.
 
+The list follows the open document. Adding, renaming or removing a template, or changing the
+set's Transitions, updates the Live session by itself, together with the design edits made since
+the document was opened. Program keeps its place: a graphic that is off air stays off air, and one
+that is on air is not taken in again. A removed template that is on air stays on Program until
+another one is taken; in a set with Transitions, the lane of a removed template goes empty. The
+Preview monitor starts empty again after such an update. Other design edits reach the Live session
+when the document is opened again.
+
 In both monitors' data forms, color fields have a color picker and an editable hex value.
 Colors that support transparency also have an opacity control. Numbers with a minimum and
 maximum have a slider alongside the number box. Changes stay in the form until you apply

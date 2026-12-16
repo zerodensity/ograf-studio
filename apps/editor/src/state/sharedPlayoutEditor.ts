@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { CoordinatedPlayoutSnapshot } from '@ograf-editor/ograf-types';
-import type { Composition } from '@ograf-editor/scene-model';
+import type { Composition, TransitionLogicDefinition } from '@ograf-editor/scene-model';
 import { useProjectSetStore } from './projectSetStore';
 import type { ProjectSetDocument } from './projectSet';
 import { getActiveComposition, useProjectStore } from './projectStore';
@@ -73,8 +73,48 @@ export function setSharedPlayoutLiveSnapshot(
 
 interface PreviewTarget {
   key: string;
+  /** What a Controller lists for a set; a change sends the set again as an update. */
+  listing?: string;
+  /** The opened document. Its later copies update the session instead of starting a new one. */
+  document: number;
   name: string;
   source: SharedPlayoutSource;
+}
+
+const transitionLogicText = new WeakMap<TransitionLogicDefinition, string>();
+
+/** A set's templates in order and its transition logic, which is what a Controller lists. */
+function sharedSetListing(set: ProjectSetDocument): string {
+  const logic = set.transitionLogic;
+  let text = logic && transitionLogicText.get(logic);
+  if (logic && text === undefined) {
+    text = JSON.stringify(logic);
+    transitionLogicText.set(logic, text);
+  }
+  return JSON.stringify([set.templates.map(({ id, name }) => [id, name]), text ?? null]);
+}
+
+type TargetIdentity = Pick<PreviewTarget, 'key' | 'listing'>;
+const sameTarget = (left: TargetIdentity | null | undefined, right: TargetIdentity | null) =>
+  left?.key === right?.key && left?.listing === right?.listing;
+
+const setOf = (source: SharedPlayoutSource) =>
+  'set' in source ? source.set : 'plainSet' in source ? source.plainSet : null;
+
+/**
+ * A changed set of the open document updates its session, and so does the set a shared
+ * standalone template was just made part of. Program then keeps its place instead of a new Take.
+ */
+function continuesSession(shared: PreviewTarget, next: PreviewTarget): boolean {
+  const former = setOf(shared.source);
+  const set = setOf(next.source);
+  if (shared.document === next.document) return Boolean(former || set);
+  const { source } = shared;
+  return (
+    !former &&
+    'project' in source &&
+    Boolean(set?.templates.some(({ project }) => project.id === source.project.id))
+  );
 }
 
 export function sharedPlayoutTargetKey(
@@ -112,23 +152,27 @@ function currentTarget(previous: PreviewTarget | null): PreviewTarget | null {
   const template = projectSet?.templates.find((item) => item.id === activeTemplateId);
   if (projectSet && template?.project.id !== project.id) return null;
   const composition = getActiveComposition(project, activeCompositionId);
+  const setId = sharedPlayoutSetId(projectSet);
   const key = sharedPlayoutTargetKey(
     documentLoadRevision,
-    sharedPlayoutSetId(projectSet),
+    setId,
     activeTemplateId,
     project.id,
     composition.id,
   );
+  // The copy of a set stands while its templates are designed, and follows what it lists.
+  const listing = projectSet && setId ? sharedSetListing(projectSet) : undefined;
+  const target = { key, listing, document: documentLoadRevision };
   if (projectSet?.transitionLogic) {
-    if (previous?.key === key) return previous;
+    if (previous && sameTarget(previous, target)) return previous;
     return {
-      key,
+      ...target,
       name: projectSet.name,
       source: { set: structuredClone(transitionLogicEditorSetSnapshot(projectSet, project)) },
     };
   }
   if (projectSet && projectSet.templates.length > 1 && template) {
-    if (previous?.key === key) return previous;
+    if (previous && sameTarget(previous, target)) return previous;
     const snapshot = structuredClone(transitionLogicEditorSetSnapshot(projectSet, project));
     const former = previous?.source;
     const formerTemplateId =
@@ -144,14 +188,14 @@ function currentTarget(previous: PreviewTarget | null): PreviewTarget | null {
       )
     )
       return null;
-    return { key, name: snapshot.name, source: active };
+    return { ...target, name: snapshot.name, source: active };
   }
   // Both Studio and MCP create empty starters with different timeline defaults. Publishing one
   // would seed Play and freeze the empty copy under the same key used for later authoring.
   if (!hasSharedPlayoutContent(composition)) return null;
   if (previous?.key === key) return previous;
   return {
-    key,
+    ...target,
     name: template?.name ?? project.name,
     source: { project, composition },
   };
@@ -162,8 +206,8 @@ export function installSharedPlayoutAutoFollow(): () => void {
   const lifetime = new AbortController();
   const setState = useSharedPlayoutEditor.setState;
   let desired: PreviewTarget | null = null;
-  let publishedKey: string | undefined;
-  let failedKey: string | undefined;
+  let published: { target: PreviewTarget; publicationId: string } | undefined;
+  let failed: PreviewTarget | undefined;
   let preparing: AbortController | null = null;
   let running = false;
   let queued = false;
@@ -175,8 +219,8 @@ export function installSharedPlayoutAutoFollow(): () => void {
       while (
         !lifetime.signal.aborted &&
         desired &&
-        desired.key !== publishedKey &&
-        desired.key !== failedKey
+        !sameTarget(published?.target, desired) &&
+        !sameTarget(failed, desired)
       ) {
         const target = desired;
         setState({ preparingName: target.name, error: '' });
@@ -184,11 +228,15 @@ export function installSharedPlayoutAutoFollow(): () => void {
         preparing = preparation;
         try {
           const artifacts = await buildSharedPlayoutPreview(target.source, preparation.signal);
-          if (lifetime.signal.aborted || desired?.key !== target.key) continue;
+          if (lifetime.signal.aborted || !sameTarget(desired, target)) continue;
           preparing = null;
+          const updates =
+            published && continuesSession(published.target, target)
+              ? published.publicationId
+              : undefined;
           // Once a POST begins, let it settle before sending the next publication.
-          const links = await publishSharedPlayout(artifacts, lifetime.signal);
-          publishedKey = target.key;
+          const links = await publishSharedPlayout(artifacts, lifetime.signal, updates);
+          published = { target, publicationId: links.publicationId };
           if (!lifetime.signal.aborted)
             setState((state) => ({
               links,
@@ -201,9 +249,9 @@ export function installSharedPlayoutAutoFollow(): () => void {
                 state.publicationId === links.publicationId ? state.manifestRevision : undefined,
             }));
         } catch (cause) {
-          if (lifetime.signal.aborted || preparation.signal.aborted || desired?.key !== target.key)
+          if (lifetime.signal.aborted || preparation.signal.aborted || !sameTarget(desired, target))
             continue;
-          failedKey = target.key;
+          failed = target;
           setState({
             error: cause instanceof Error ? cause.message : 'Unable to prepare the shared preview.',
           });
@@ -236,9 +284,9 @@ export function installSharedPlayoutAutoFollow(): () => void {
         });
         return;
       }
-      if (desired?.key !== next?.key) {
+      if (!sameTarget(desired, next)) {
         preparing?.abort();
-        failedKey = undefined;
+        failed = undefined;
         setState({ error: '' });
       }
       desired = next;
@@ -249,7 +297,7 @@ export function installSharedPlayoutAutoFollow(): () => void {
   setState({
     ...initialState,
     retry: () => {
-      failedKey = undefined;
+      failed = undefined;
       desired = null;
       schedule();
     },
