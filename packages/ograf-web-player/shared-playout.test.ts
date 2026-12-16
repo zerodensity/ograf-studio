@@ -1171,6 +1171,48 @@ describe('shared playout startup recovery', () => {
     expect(cards[1]!.dataset.program).toBe('false');
   });
 
+  it('lists an updated catalog without replaying or replacing Program', async () => {
+    dom.documentElement.dataset.dock = '';
+    const program = nativePlayer('red');
+    const rehearsal = nativePlayer('red');
+    const nextRehearsal = nativePlayer('red');
+    mountGraphic
+      .mockResolvedValueOnce(program)
+      .mockResolvedValueOnce(rehearsal)
+      .mockResolvedValueOnce(nextRehearsal);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    const cards = node('#dock-template-list').querySelectorAll('button');
+    expect(cards).toHaveLength(2);
+
+    // Studio added a template and renamed one; Program is the same package at the same revision.
+    const updated = nativeSnapshot('red', 1, 'plain-set-updated');
+    updated.dockTemplates.templates[1]!.name = 'Renamed blue';
+    updated.dockTemplates.templates.push({
+      id: 'green',
+      name: 'green full native template name',
+      manifestUrl: '/control/operator/candidates/green/green.ograf.json',
+      thumbnailUrl: '/control/operator/candidates/green/thumbnail.png',
+    });
+    source.emit('snapshot', updated);
+    await vi.waitFor(() =>
+      expect(node('#dock-template-list').querySelectorAll('button')).toHaveLength(3),
+    );
+    const listed = node('#dock-template-list').querySelectorAll('button');
+    expect(listed.map((card) => card.dataset.templateId)).toEqual(['red', 'blue', 'green']);
+    expect(listed[1]!.title).toBe('Preview Renamed blue');
+    expect(listed[0]!.dataset.program).toBe('true');
+    expect(program.dispose).not.toHaveBeenCalled();
+    expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+    // The rehearsal copy belonged to the replaced catalog.
+    expect(rehearsal.dispose).toHaveBeenCalledOnce();
+    expect(mountGraphic).toHaveBeenCalledTimes(3);
+    cards[1]!.click();
+    expect(mountGraphic).toHaveBeenCalledTimes(3);
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
   it('keeps authoritative Program and the last Preview after a candidate decode failure', async () => {
     dom.documentElement.dataset.dock = '';
     const red = nativePlayer('red');

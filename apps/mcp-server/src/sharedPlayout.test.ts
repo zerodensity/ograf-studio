@@ -1647,4 +1647,88 @@ describe('shared playout host', () => {
       commands: [autoplay],
     });
   });
+
+  it('updates a coordinated set in place and carries the commands its new package accepts', async () => {
+    const { editor } = await setup();
+    const { publicationId, viewerUrl, operatorUrl } = await publish(editor, {
+      ...coordinatedPkg,
+      manifest: {
+        ...coordinatedPkg.manifest,
+        customActions: [...coordinatedPkg.manifest.customActions, { id: 'pulse', name: 'Pulse' }],
+      },
+    });
+    const state = async () => (await fetch(viewerUrl + 'state')).json();
+    let revision = 1;
+    async function send(command: object) {
+      const result = await post(operatorUrl + 'command', {
+        publicationId,
+        requestId: `revision-${revision}`,
+        expectedRevision: revision,
+        command,
+      });
+      expect(await result.json()).toEqual({ revision: ++revision });
+    }
+    const take = (slotId: string, stateId: string) =>
+      send({ kind: 'action', actionId: 'transition.take', payload: { slotId, stateId } });
+    await take('left', 'main');
+    await take('right', 'other');
+    await send({ kind: 'update', data: { slots: { left: { data: { title: 'Kept' } } } } });
+    await send({ kind: 'action', actionId: 'pulse' });
+    await send({ kind: 'update', data: { slots: { right: { stateId: 'other' } } } });
+    const feed = (slotId: string, stateId: string) =>
+      post(editor + 'api/shared-playout/feed', {
+        publicationId,
+        target: { kind: 'slot', slotId, stateId },
+        data: { title: 'Live' },
+      });
+    expect((await feed('left', 'main')).status).toBe(200);
+    expect((await feed('right', 'other')).status).toBe(200);
+    const before = await state();
+
+    // The updated set no longer has the "other" state or the pulse action.
+    const shorter = { ...lane, properties: { stateId: { type: 'string', enum: ['', 'main'] } } };
+    const updated = {
+      ...coordinatedPkg,
+      replaces: publicationId,
+      manifest: {
+        ...coordinatedPkg.manifest,
+        schema: {
+          type: 'object',
+          properties: { slots: { type: 'object', properties: { left: shorter, right: shorter } } },
+        },
+      },
+    };
+    expect((await publish(editor, updated)).publicationId).toBe(publicationId);
+    const after = await state();
+    const takeAction = (slotId: string, stateId: string) => ({
+      kind: 'action',
+      actionId: 'transition.take',
+      payload: { slotId, stateId },
+    });
+    expect(after).toMatchObject({
+      publicationId,
+      manifestRevision: 7,
+      revision: 11,
+      syncVersion: before.syncVersion + 1,
+      feeds: [{ target: { kind: 'slot', slotId: 'left', stateId: 'main' } }],
+    });
+    // The right lane showed the removed state, so it is empty instead of back on an earlier one.
+    expect(after.commands).toEqual([
+      { revision: 7, command: { kind: 'play', delta: 1 } },
+      { revision: 8, command: takeAction('left', 'main') },
+      { revision: 9, command: takeAction('right', '') },
+      {
+        revision: 10,
+        command: { kind: 'update', data: { slots: { left: { data: { title: 'Kept' } } } } },
+      },
+      { revision: 11, command: { kind: 'update', data: { slots: { right: { stateId: '' } } } } },
+    ]);
+    expect(after.manifestUrl).not.toBe(before.manifestUrl);
+    expect((await fetch(after.manifestUrl)).status).toBe(200);
+
+    // Without the marker the same package starts a new session, taken in as before.
+    const fresh = await publish(editor, { ...updated, replaces: undefined, mainJs: '// new' });
+    expect(fresh.publicationId).not.toBe(publicationId);
+    expect(await state()).toMatchObject({ revision: 1, commands: [autoplay] });
+  });
 });

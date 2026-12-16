@@ -136,6 +136,13 @@ playout controls. The **Preview** menu presents that session with Studio's fulls
 The designer can keep editing the source document separately. Opening another template updates
 the viewer at the same URL.
 
+A set is published again when its template list or its transition logic changes. That request
+names the publication it updates (`replaces`), and the server then keeps the publication ID and
+carries the command journal into the new package, so Program is neither restarted nor taken in.
+Commands the new package no longer accepts are dropped; a lane whose state was removed goes empty.
+A request without `replaces`, or one naming a publication that is no longer current, starts a new
+session with a Take in.
+
 Use the viewer on a trusted LAN. Anyone who can reach its URL can watch and retrieve the browser's
 playback files, including packaged assets and authored data defaults. Run the shared session from
 Studio or **Controller**. Right-click the graphic in the full controller to open the controls.

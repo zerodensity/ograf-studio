@@ -175,7 +175,11 @@ const publishSchema = z.strictObject({
     .max(1024),
 });
 
+/** `replaces` names the publication this one updates; Program then keeps its place in the session. */
+const packagePublishSchema = publishSchema.extend({ replaces: ID.optional() });
+
 const plainSetPublishSchema = z.strictObject({
+  replaces: ID.optional(),
   plainSet: z.strictObject({
     activeTemplateId: ID,
     templates: z
@@ -314,6 +318,55 @@ function setRetainedFeed(publication: Publication, key: string, retained?: Retai
 function recordValue(value: unknown): Record<string, unknown> | undefined {
   if (value && typeof value === 'object' && !Array.isArray(value))
     return value as Record<string, unknown>;
+}
+
+/**
+ * The part of an accepted command that another package of the same session can replay. A lane
+ * selection of a state the package no longer has becomes the empty lane, so the lane does not
+ * fall back to the state it showed before.
+ */
+function carriedCommand(target: PreparedPackage, command: Command): Command | undefined {
+  if (command.kind === 'play' || command.kind === 'stop') return command;
+  const missing = (states: Set<string>, stateId: unknown) =>
+    typeof stateId === 'string' && stateId !== '' && !states.has(stateId);
+  if (command.kind === 'action') {
+    const { actionId, payload } = command;
+    if (!target.actionIds.has(actionId)) return undefined;
+    if (!actionId.startsWith('transition.') || payload?.slotId === undefined) return command;
+    const { slotId } = payload;
+    const states = typeof slotId === 'string' ? target.slotStates.get(slotId) : undefined;
+    if (!states) return undefined;
+    if (!missing(states, payload.stateId)) return command;
+    return actionId === 'transition.take'
+      ? { kind: 'action', actionId, payload: { slotId, stateId: '' } }
+      : undefined;
+  }
+  const data = Object.fromEntries(
+    Object.entries(command.data).filter(([key]) => target.dataKeys.has(key)),
+  );
+  const slots = recordValue(data.slots);
+  if (slots && target.slotStates.size) {
+    const lanes = Object.entries(slots).flatMap(([slotId, update]) => {
+      const states = target.slotStates.get(slotId);
+      if (!states) return [];
+      return [[slotId, missing(states, recordValue(update)?.stateId) ? { stateId: '' } : update]];
+    });
+    if (lanes.length) data.slots = Object.fromEntries(lanes);
+    else delete data.slots;
+  }
+  return Object.keys(data).length ? { kind: 'update', data } : undefined;
+}
+
+function carriedFeed(target: PreparedPackage, entry: FeedEntry): FeedEntry | undefined {
+  if (entry.target.kind === 'slot')
+    return target.actionIds.has('transition.patch') &&
+      target.slotStates.get(entry.target.slotId)?.has(entry.target.stateId)
+      ? entry
+      : undefined;
+  const data = Object.fromEntries(
+    Object.entries(entry.data).filter(([key]) => target.dataKeys.has(key)),
+  );
+  return Object.keys(data).length ? { ...entry, data } : undefined;
 }
 
 function removeFeedFields(publication: Publication, retained: RetainedFeed, patch: unknown) {
@@ -1021,6 +1074,43 @@ export function createSharedPlayoutHost(
     };
   }
 
+  /**
+   * Moves Program to another package of the same session without a Take. Clients replay the
+   * carried commands and live data without animation, so Program keeps its state.
+   */
+  function replacePackage(previous: Publication, candidate: PreparedPackage): Publication {
+    const revisionOffset = publicationRevision(previous);
+    const commands = previous.commands
+      .flatMap(({ command }) => carriedCommand(candidate, command) ?? [])
+      .map((command, index) => ({ revision: revisionOffset + index + 1, command }));
+    if (!Number.isSafeInteger(revisionOffset + commands.length))
+      throw new PlayoutError(409, 'Shared playout publication limit reached.');
+    const publication: Publication = {
+      ...candidate,
+      id: previous.id,
+      revisionOffset,
+      manifestRevision: revisionOffset + 1,
+      commands,
+      receipts: new Map(),
+      journalBytes: commands.reduce(
+        (bytes, entry) => bytes + Buffer.byteLength(JSON.stringify(entry)),
+        0,
+      ),
+      feeds: new Map(),
+      feedSequence: previous.feedSequence,
+      feedBytes: 0,
+    };
+    for (const [key, { entry }] of previous.feeds) {
+      const carried = carriedFeed(candidate, entry);
+      if (carried)
+        setRetainedFeed(publication, key, {
+          entry: carried,
+          bytes: Buffer.byteLength(JSON.stringify(carried)),
+        });
+    }
+    return publication;
+  }
+
   function commitPublication(publication: Publication, inventory: PlainSetInventory | null): void {
     const retained = new Map(packages);
     retained.delete(publication.assetToken);
@@ -1038,14 +1128,17 @@ export function createSharedPlayoutHost(
     packages.clear();
     for (const [token, entry] of retained) packages.set(token, entry);
     plainSet = inventory;
-    if (previous) {
-      previous.feeds.clear();
-      previous.feedBytes = 0;
+    // A catalog update can leave Program on the same publication; its session state then stands.
+    if (previous !== publication) {
+      if (previous) {
+        previous.feeds.clear();
+        previous.feedBytes = 0;
+      }
+      inputReceipts.clear();
+      inputSequence = 0;
+      if (previous?.id === publication.id) mode = { ...mode, syncVersion: mode.syncVersion + 1 };
+      current = publication;
     }
-    inputReceipts.clear();
-    inputSequence = 0;
-    if (previous?.id === publication.id) mode = { ...mode, syncVersion: mode.syncVersion + 1 };
-    current = publication;
     broadcastSnapshot();
   }
 
@@ -1053,6 +1146,7 @@ export function createSharedPlayoutHost(
     const parsedSet = plainSetPublishSchema.safeParse(input);
     if (parsedSet.success) {
       const { templates, activeTemplateId } = parsedSet.data.plainSet;
+      const program = current?.id === parsedSet.data.replaces ? current : null;
       if (
         new Set(templates.map((entry) => entry.id)).size !== templates.length ||
         !templates.some((entry) => entry.id === activeTemplateId)
@@ -1097,17 +1191,23 @@ export function createSharedPlayoutHost(
         })
       )
         return { publicationId: current.id, ...entryLinks() };
+      // An update keeps the template that is on Program, also after the set stops listing it.
+      const programTemplateId = (program && plainSet?.activeTemplateId) || activeTemplateId;
       const inventory: PlainSetInventory = {
         id: randomUUID(),
-        activeTemplateId,
+        activeTemplateId: programTemplateId,
         templates: prepared,
       };
-      const active = prepared.find((entry) => entry.id === activeTemplateId)!;
-      const publication = makePublication(active.package, undefined, 0, undefined, true);
+      const active = prepared.find((entry) => entry.id === programTemplateId)?.package;
+      const publication = !program
+        ? makePublication(active!, undefined, 0, undefined, true)
+        : !active || active.assetToken === program.assetToken
+          ? program
+          : replacePackage(program, active);
       commitPublication(publication, inventory);
       return { publicationId: publication.id, ...entryLinks() };
     }
-    const parsed = publishSchema.safeParse(input);
+    const parsed = packagePublishSchema.safeParse(input);
     if (!parsed.success)
       throw new PlayoutError(
         400,
@@ -1120,7 +1220,10 @@ export function createSharedPlayoutHost(
     );
     if (!plainSet && current && samePackage(current, candidate))
       return { publicationId: current.id, ...entryLinks() };
-    const publication = makePublication(candidate);
+    const publication =
+      current && current.id === parsed.data.replaces
+        ? replacePackage(current, candidate)
+        : makePublication(candidate);
     commitPublication(publication, null);
     return { publicationId: publication.id, ...entryLinks() };
   }
