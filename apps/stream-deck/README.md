@@ -22,12 +22,16 @@ from off air.
 2. Set the editor port in the settings of any browse key. This sets the port for all template
    set keys on that Stream Deck.
 3. Open the template set in Studio so its lanes are published through Shared Live. The choice
-   keys show the current set's lanes. Press a lane to see its templates. A lane with one template
+   keys show the current set's lanes. Each key has a separate picture and a two-line title.
+   Long titles shrink or end with an ellipsis. Only the displayed text is shortened.
+   Press a lane to see its templates. A lane with one template
    selects it immediately. For a lane with several templates, press the one you want.
    Use **Browse Page** for more choices and **Browse Back** to return to lanes.
    A lane shows a thumbnail when all its choices share the same image. Template choices and
    **Take Template** show their own thumbnail when the published set includes one.
-   **Take Lane Out** shows the selected lane's thumbnail when it has one.
+   **Take Lane Out** shows the selected lane's thumbnail when it has one. A small broadcast
+   symbol above a lane name means no shared picture is available. Green **Take** names the
+   selected template and red **Out** names its lane. The page key shows the current page and total.
 4. Press **Take Template** to put the selection on air or **Take Lane Out** to run the selected
    lane's exit. Takes and Outs follow the set's authored transitions and lane dependencies.
 

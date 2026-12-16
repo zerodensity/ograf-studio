@@ -1,5 +1,6 @@
 import streamDeck, { SingletonAction } from '@elgato/streamdeck';
 import { createDeckNavigation } from './deckNavigation.mjs';
+import { keyImage } from './keyImage.mjs';
 import {
   defaultStudioPort,
   loadThumbnailImage,
@@ -106,7 +107,7 @@ class TransportKey extends SingletonAction {
 const waitingTitles = {
   loading: 'Loading\nStudio',
   offline: 'Studio\nOffline',
-  unavailable: 'Open a\nTemplate Set',
+  unavailable: 'Open a set',
 };
 
 const maxCachedThumbnails = 32;
@@ -121,7 +122,9 @@ class DeckBrowser {
   }
 
   add(action, kind) {
-    this.keys.set(action.id, { action, kind, thumbnailUrl: null });
+    // Clear the native title for existing profiles, too. The key image includes its label.
+    void action.setTitle('').catch(warn);
+    this.keys.set(action.id, { action, kind });
     this.render();
   }
 
@@ -166,19 +169,20 @@ class DeckBrowser {
       : undefined;
   }
 
-  renderThumbnail(key, url) {
-    if (key.thumbnailUrl === url) return;
+  renderKey(key, title, url) {
+    const publication = this.thumbnails;
+    if (key.title === title && key.thumbnailUrl === url && key.publication === publication) return;
+    key.title = title;
     key.thumbnailUrl = url;
+    key.publication = publication;
     key.thumbnailRequest = undefined;
 
-    const publication = this.thumbnails;
+    const draw = (image) => {
+      void key.action.setImage(keyImage(key.kind, title, image)).catch(warn);
+    };
     let entry = url && publication?.entries.get(url);
-    if (entry?.image) {
-      void key.action.setImage(entry.image).catch(warn);
-      return;
-    }
-    void key.action.setImage(undefined).catch(warn);
-    if (!url || !publication) return;
+    draw(entry?.image);
+    if (!url || !publication || entry?.image) return;
 
     if (!entry) {
       entry = {};
@@ -211,7 +215,7 @@ class DeckBrowser {
         key.thumbnailRequest !== request
       )
         return;
-      void key.action.setImage(image).catch(warn);
+      draw(image);
     });
   }
 
@@ -225,21 +229,14 @@ class DeckBrowser {
       ]),
     );
     const controls = {
-      'browse-page': view.pageTitle,
-      'browse-back': view.backTitle,
-      'take-template': view.takeTitle,
-      'take-lane-out': view.outTitle,
+      'browse-page': { title: view.pageTitle },
+      'browse-back': { title: view.backTitle },
+      'take-template': { title: view.takeTitle, thumbnailUrl: view.takeThumbnailUrl },
+      'take-lane-out': { title: view.outTitle, thumbnailUrl: view.outThumbnailUrl },
     };
     for (const key of this.keys.values()) {
-      const choice = choiceViews.get(key.action.id);
-      const title = choice?.title ?? controls[key.kind];
-      if (key.title !== title) {
-        key.title = title;
-        void key.action.setTitle(title).catch(warn);
-      }
-      if (key.kind === 'take-template') this.renderThumbnail(key, view.takeThumbnailUrl);
-      if (key.kind === 'take-lane-out') this.renderThumbnail(key, view.outThumbnailUrl);
-      if (key.kind === 'browse-choice') this.renderThumbnail(key, choice?.thumbnailUrl);
+      const { title, thumbnailUrl } = choiceViews.get(key.action.id) ?? controls[key.kind];
+      this.renderKey(key, title, thumbnailUrl);
     }
   }
 
