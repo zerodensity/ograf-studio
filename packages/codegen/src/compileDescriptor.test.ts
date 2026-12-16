@@ -11,13 +11,18 @@ import {
   createLayerVisualRule,
   createMediaCue,
   createAsset,
+  createProject,
+  createImageElement,
+  createTextElement,
+  createTickerElement,
   createTransition,
+  assetReference,
   materializeLowerThird,
   type Composition,
   type Layer,
 } from '@ograf-editor/scene-model';
 import { compileDescriptor } from './compileDescriptor';
-import { generateMainJs } from './buildExportArtifacts';
+import { buildExportArtifactsWithRuntime, generateMainJs } from './buildExportArtifacts';
 
 function compositionWith(layers: Layer[], overrides: Partial<Composition> = {}): Composition {
   const composition = createComposition({ layers, ...overrides });
@@ -319,6 +324,64 @@ describe('compileDescriptor', () => {
       { dataKey: 'headline', targetProperty: 'content' },
       { dataKey: 'headline_color', targetProperty: 'color' },
     ]);
+  });
+
+  it('resolves embedded images named by a binding value map for image layers, ticker items and ticker feeds', () => {
+    const reference = assetReference('station-logo');
+    const stored = 'data:image/png;base64,Yg==';
+    const inline = 'data:image/png;base64,YQ==';
+    const field = createFieldDefinition('text', { key: 'station', defaultValue: 'main' });
+    const feed = (src: string) =>
+      JSON.stringify([{ id: 'logo', width: 80, element: createImageElement({ src }) }]);
+
+    const image = createLayerOfKind('image');
+    image.bindings = [
+      {
+        fieldId: field.id,
+        targetProperty: 'src',
+        valueMap: { main: reference, guest: inline, none: '', missing: 'asset:removed' },
+      },
+    ];
+    const ticker = createLayerOfKind('ticker');
+    ticker.element = createTickerElement({
+      items: [
+        { id: 'logo', width: 80, element: createImageElement({ src: inline }) },
+        { id: 'label', width: 200, element: createTextElement({ content: 'News' }) },
+      ],
+    });
+    ticker.bindings = [
+      { fieldId: field.id, targetProperty: 'items.logo.src', valueMap: { main: reference } },
+      { fieldId: field.id, targetProperty: 'items', valueMap: { main: feed(reference) } },
+      { fieldId: field.id, targetProperty: 'items.label.content', valueMap: { main: reference } },
+    ];
+
+    const composition = compositionWith([image, ticker], {
+      dataFields: [field],
+      assets: [createAsset({ id: 'station-logo', mimeType: 'image/png', dataUri: stored })],
+    });
+    const descriptor = compileDescriptor(composition);
+    const valueMaps = (index: number) =>
+      descriptor.layers[index]!.bindings!.map((binding) => binding.valueMap);
+
+    // Playback loads these values as image addresses: a project reference must become its image.
+    expect(valueMaps(0)).toEqual([
+      { main: stored, guest: inline, none: '', missing: 'asset:removed' },
+    ]);
+    expect(valueMaps(1)).toEqual([
+      { main: stored },
+      { main: feed(stored) },
+      // Words stay words, even when they look like a reference.
+      { main: reference },
+    ]);
+    // A reference to an image that is gone stays as written: Preview keeps running without that
+    // image and the export refuses the package, naming the reference.
+    const project = createProject({
+      compositions: [composition],
+      mainCompositionId: composition.id,
+    });
+    expect(() =>
+      buildExportArtifactsWithRuntime(project, composition, 'class GraphicElement {}'),
+    ).toThrow('Cannot package unknown asset reference "asset:removed"');
   });
 
   it('preserves portable text stroke fields and its independent width track', () => {
