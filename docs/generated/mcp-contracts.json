@@ -1330,6 +1330,7 @@
                                     "type": { "const": "property" },
                                     "targetProperty": { "$ref": "#/$defs/4" },
                                     "value": {},
+                                    "imageLookup": { "const": "embedded-name" },
                                     "targetLayerId": { "type": "string" },
                                     "targetGroupId": { "type": "string" },
                                     "transitionFrames": { "type": "number" }
@@ -1648,7 +1649,8 @@
                               "fieldId": { "type": "string" },
                               "targetProperty": { "type": "string" },
                               "sourcePath": { "type": "array", "items": { "$ref": "#/$defs/4" } },
-                              "valueMap": { "$ref": "#/$defs/29" }
+                              "valueMap": { "$ref": "#/$defs/29" },
+                              "imageLookup": { "const": "embedded-name" }
                             },
                             "required": ["fieldId"]
                           },
@@ -1657,7 +1659,8 @@
                               "fieldKey": { "type": "string" },
                               "targetProperty": { "type": "string" },
                               "sourcePath": { "type": "array", "items": { "$ref": "#/$defs/4" } },
-                              "valueMap": { "$ref": "#/$defs/29" }
+                              "valueMap": { "$ref": "#/$defs/29" },
+                              "imageLookup": { "const": "embedded-name" }
                             },
                             "required": ["fieldKey"]
                           }

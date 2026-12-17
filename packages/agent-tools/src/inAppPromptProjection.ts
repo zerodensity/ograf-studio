@@ -72,7 +72,7 @@ function projectSource(source: string): string {
     .map((paragraph) =>
       paragraph
         // The in-app agent has tools, not access to the distributable skill's relative files.
-        .replace(/\[([^\]]+)\]\(\.\/references\/[^)]+\)/g, '$1')
+        .replace(/\[([^\]]+)\]\(\.\/[^)]+\)/g, '$1')
         .replace(/[ \t]+/g, ' ')
         .trim(),
     )

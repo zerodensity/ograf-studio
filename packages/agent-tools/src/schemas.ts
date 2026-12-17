@@ -336,19 +336,16 @@ export const dataConnectionPatchSchema = z
   })
   .strict();
 
+const imageLookup = z.literal('embedded-name').optional();
+const layerBindingShape = {
+  targetProperty: z.string(),
+  sourcePath: z.array(z.string().min(1)).optional(),
+  valueMap: valueMapSchema,
+  imageLookup,
+};
 const layerBindingSchema = z.union([
-  z.object({
-    fieldId: z.string(),
-    targetProperty: z.string(),
-    sourcePath: z.array(z.string().min(1)).optional(),
-    valueMap: valueMapSchema,
-  }),
-  z.object({
-    fieldKey: z.string(),
-    targetProperty: z.string(),
-    sourcePath: z.array(z.string().min(1)).optional(),
-    valueMap: valueMapSchema,
-  }),
+  z.object({ fieldId: z.string(), ...layerBindingShape }),
+  z.object({ fieldKey: z.string(), ...layerBindingShape }),
 ]);
 const transform = z
   .object({
@@ -1616,6 +1613,7 @@ const engineOperationVariants = [
                   type: z.literal('property'),
                   targetProperty: z.string().min(1),
                   value: z.unknown(),
+                  imageLookup,
                   ...visualRuleTargetShape,
                 })
                 .strict(),

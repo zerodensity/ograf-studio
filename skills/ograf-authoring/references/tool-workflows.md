@@ -11,11 +11,10 @@ Higher values stack on top; equal values replace. Preview is unchanged.
 Canvas artwork has no binding badges. Inspect scene bindings or use Properties → Data Bindings;
 the absence of an on-canvas marker does not mean a layer is unbound.
 
-- `ograf_get_capabilities`: request only the relevant `sections` from `elements`, `easing`,
-  `shaders`, `tiling`, `semantics`, `designSystem`, `loops`, `bindings`, and `editor`. Include `editor` for the bridge
-  connection/responsiveness/latency, certification readiness, browser dependency map, and safety
-  policy. Omit `sections` only for the complete backward-compatible payload. Do not guess domains
-  that were not requested.
+- Request only needed `ograf_get_capabilities` sections. Use `editor` for bridge health, timing,
+  safety and UI settings. Available domains also include `elements`, `shaders`, `tiling`, `easing`,
+  `semantics`, `designSystem`, `loops`, `bindings`, `plugins` and `templateSets`.
+  Omit `sections` only for the full payload. See [paging](./setup.md#assistant-context-and-large-results).
 - `ograf_get_capabilities` with `view: "sessions"`: session IDs, revisions, project names, validity.
 - `ograf_delete_session`: confirmed cleanup of a non-editor in-memory session; never targets the
   live `editor` session or saved files.
@@ -172,16 +171,12 @@ Rows stay in `.ogs` and never enter the exported schema or runtime.
 It materializes finite grouped copies and independently cloned fields, adds semantic item/index tags,
 and returns complete mappings. It is an authoring recipe, not a runtime collection component.
 
-`set_runtime_collection` is the variable-length counterpart. Supply an object-item array by
-`fieldId` or unique `fieldKey`; select one contiguous persistent-group prototype with `groupId`,
-ordered `layerIds`, or exact `layerNames`; and provide `offsetPerItem`, capacity 1..100, and truncate
-overflow. Bind prototype layers to the array field with item-relative `sourcePath` segment arrays.
-Capacity is mirrored to field `maxItems`. Optional `itemKeyPath` gives stable identity; `sortPath`
-plus `sortDirection` orders items deterministically; `pageSize` and zero-based `page` select a bounded
-window. Bindings still resolve the original array item, and keyed items animate between changed
-slots. Remove
-the runtime collection before deleting or ungrouping prototype layers. `create_repeater` remains the
-right tool when the row count itself should be authored as ordinary editable layers and fields.
+Use `set_runtime_collection` with an object array (`fieldId` or unique `fieldKey`) and a
+contiguous prototype (`groupId`, ordered `layerIds` or exact `layerNames`). Set `offsetPerItem`,
+capacity 1–100 (field `maxItems`) and truncate overflow. Bind layers with item-relative
+`sourcePath`. Use `itemKeyPath` for stable keys and animated slot changes, `sortPath` and
+`sortDirection` for ordering, and `pageSize` with zero-based `page` for paging. Bindings
+follow the original item. Remove the collection before deleting or ungrouping its prototype.
 
 Operations targeting one layer accept either `layerId` or exact `layerName`; never pass both. Name
 ambiguity is rejected with matching IDs. `stagger_property_track` accepts ordered `layerIds` or a
@@ -242,24 +237,20 @@ Use `group_layers` (2+ layerIds, optional name) to nest intact groups. Inspect `
 Use `update_layer_group` for flags, `move_layer_items` for order or membership and
 `ungroup_layers` to promote children. Parenting stays separate.
 
-`save_component` links originals; `scope:set` shares the asset. `instantiate_component` defaults
-`linked:true`; false makes copies. `instanceId` shares continuity.
-`update_component_layer componentId,sourceLayerId,patch` and `update_component_field componentId,fieldId,patch`
-edit sources. `save_component componentId,layerIds` promotes one instance and adopts
-new children in place. IDs, animation, bindings and overrides survive.
-`reset_component_overrides layerIds,paths?` resumes inheritance (omit paths for all).
-`make_component_unique instanceId,name?` creates a private asset. Refresh keeps overrides.
-Used assets and Transitions-referenced sources cannot be removed; retarget references first.
-`apply_style_pack` accepts `news`, `sports`, `entertainment`, or `documentary`. Catalog definitions
-are immutable; application copies or refreshes canonical editable tokens, optionally binds them to
-compatible semantic layers, and returns complete token/affected-layer mappings. The pack includes
-palette, modular type scale, weights, font stack, radius, text outline, entrance/exit/update/stagger
-frames, and easing conventions. Brand Kit operations can then edit those copied tokens normally.
-Color tokens also target `fill.stops[N].color` (existing zero-based gradient stop) and
-`dropShadowColor`; these preserve gradient transparency/offsets and effect timing. Inspector shows
-each stop and shadow link under Brand Kit. Text accepts both `strokeColor` and `strokeWidth` targets. Updating a token rematerializes every
-consumer's ordinary element value. Removing a used token requires `force: true` to clear links while
-preserving the last materialized values.
+`save_component` links originals. Use `scope:set` to share. `instantiate_component` defaults to
+`linked:true`. Use false for copies and `instanceId` for continuity. Use
+`update_component_layer componentId,sourceLayerId,patch` or
+`update_component_field componentId,fieldId,patch` for source edits.
+`save_component componentId,layerIds` promotes an instance and adopts children, preserving
+IDs, animation, bindings and overrides. `reset_component_overrides layerIds,paths?` restores
+inheritance (omit paths for all). `make_component_unique instanceId,name?` creates a private
+asset. Refresh preserves overrides. Retarget consumers including Transitions before removal.
+
+`apply_style_pack` copies or refreshes editable Brand Kit tokens from `news`, `sports`,
+`entertainment` or `documentary`. Optional semantic binding returns the affected layers.
+Token edits rematerialize consumers. Color targets include `fill.stops[N].color` and
+`dropShadowColor`, preserving timing and alpha. Text also takes `strokeColor` and
+`strokeWidth`. Removing a used token requires `force:true` and preserves materialized values.
 
 Manage unique public IDs with the custom-action operations.
 A finite layer clip may activate from `{type:"customAction",customActionId}`; its object payload
@@ -279,32 +270,30 @@ literal `fieldKeyRewrite`. Copies do not remain linked to later source edits.
 the existing summary. The primary text response also includes them for clients that do not expose
 structured content. Dry-run IDs describe only the projected transaction and are not reserved.
 
-Fixed animatable properties are `x`, `y`, `width`, `height`, `rotation`, `opacity`,
-`transformOriginX`, `transformOriginY`, `blur`, `dropShadowOpacity`, `dropShadowOffsetX`,
-`dropShadowOffsetY`, and `dropShadowBlur`. Text layers additionally expose non-negative
-`strokeWidth`; `strokeColor` is static. Gradient layers additionally expose
-`fill.stops[N].offset` for every zero-based stop index. Offset keys must remain in 0..1 and use the
-same independent incoming-easing semantics as other numeric property tracks.
+Inspect applicable tracks. Transforms include `x`, `y`, `width`, `height`, `rotation`, `opacity`
+and `transformOriginX/Y`. Other channels include `scale`, `clipLeft/Right/Top/Bottom`, `blur`,
+`dropShadowOpacity`, `dropShadowOffsetX/Y`, `dropShadowBlur`, `motionPathProgress`, pattern
+`revealThreshold`, text/path `strokeWidth` (nonnegative), effect, modifier and shader parameters
+and zero-based `fill.stops[N].offset` (0–1). Stroke color is static.
 
-`set_composition_layout` configures rulers, action/title-safe overlays, the editor-only
-`presentationBackground` (`none`, `big-buck-bunny`, or `still-image`), snapping, grid/threshold,
-authoring bounds, and overflow preview. For a still image, set
-`presentationBackgroundImageSource` to an image URL; local file selection and embedding are
-available in the visible Studio Canvas Layout settings. Canvas guides are `{axis: "vertical"|"horizontal",
-position}` and receive stable generated IDs. `set_layer_layout` accepts `isLocked`, `groupId`,
-`parentId`, `clipChildren`, horizontal/vertical constraints, and `autoLayout`. Auto layout accepts
-`direction: none|horizontal|vertical`, non-negative `gap` and four padding values,
-`align: start|center|end|stretch`, `hugWidth`, `hugHeight`, `minWidth`, `maxWidth`, and
-`collapseHidden`; auto-size text contributes its measured bound content size, and direct children
-flow in paint order in Studio and exported playback. When `clipChildren: true`, direct
-children pointing at that layer are clipped to its animated transformed bounds; parent rotation and
-transform origin produce diagonal masks, and rectangle `borderRadius` rounds the transformed mask.
-Use `{ topLeft, topRight, bottomRight, bottomLeft }` for independent corners; a number remains a
-supported shorthand that applies one radius to every corner.
-Children retain their independent world-space rotation. This relation compiles deterministically
-and is remapped by `duplicate_group`. Parent translation and composition resize otherwise bake into
-regular tracks.
-Unlock a layer before attempting content, transform, binding, effect, or timeline mutations.
+For image sequences, `element.startFrame` delays automatic playback while holding image 1.
+Key `sourceFrame` on the main timeline using **one-based** image numbers. Equal keys hold,
+descending values reverse. Remove all Source Frame keys to restore automatic start, FPS
+and Loop. See the [sequence example](./examples.md#image-sequence-timing).
+
+`set_composition_layout` sets rulers, safe overlays, snapping, grid/threshold, bounds,
+overflow and editor-only `presentationBackground`. Use `none`, `big-buck-bunny` or
+`still-image` plus `presentationBackgroundImageSource`. Embed local files in Studio.
+Guides use `axis` (vertical or horizontal) and `position` and receive generated IDs.
+
+Unlock before editing. `set_layer_layout` sets locks, group/parent IDs, constraints,
+`transformChildren`, `clipChildren` and `autoLayout`. Flow direct children in paint order.
+Set direction (none, horizontal or vertical), nonnegative gap and padding, alignment
+(start, center, end or stretch), hugWidth/hugHeight, minWidth/maxWidth and collapseHidden.
+Auto-size text contributes measured bounds. Clipping follows the parent's animated bounds,
+rotation, origin and rectangle radius (one number or topLeft/topRight/bottomRight/bottomLeft).
+Child rotation remains independent unless transform inheritance is enabled. Duplication
+remaps parents. Normal parent translation and composition resizing bake into tracks.
 
 `set_layer_visual_rules` replaces ordered rules. Data rules (default `trigger`) need an existing
 `fieldId`; compare with `value` or `compareFieldId`, and add `conditions` combined by `match`.
@@ -328,9 +317,10 @@ offset and opacity are in 0..1. Use a `gradient` data field for the complete pai
 field for `fill.stops[N].color`. Animate an existing stop position through `set_property_key`,
 `set_property_track`, or `stagger_property_track` with property `fill.stops[N].offset`.
 
-`set_layer_bindings` takes ordered `{fieldId,targetProperty}` or `{fieldKey,targetProperty}` rows;
-use declared targets once each. Designer edits
-synchronize bound defaults/mappings while preserving links.
+`set_layer_bindings` replaces ordered rows. Use `fieldId` or unique `fieldKey` and
+`targetProperty` once per target. Preserve other rows when editing. Designer changes
+synchronize bound defaults or active mappings.
+
 `set_data_field` addresses `fieldId` or unique `fieldKey`, updating key/label/default/required.
 `exposeToOgraf:false` retains defaults/bindings/Rules internally, excluding public schema/external
 updates. Defaults true; omitted updates preserve it. Works on nested properties/items and
@@ -344,6 +334,15 @@ select-multiple (string-array defaults). Public fields emit GDD hints and JSON S
 `maxLength` on operator-editable text leaves.
 `remove_data_field` refuses to orphan bindings and names their layers; `force: true` clears those
 bindings atomically and reports them in `summary.clearedBindings`.
+
+### Image lookup
+
+Use `imageLookup:"embedded-name"` on an image `src` binding or Rule property action.
+Ticker image items use `items.<itemId>.src`. The first exact resource name or original
+filename in that template's saved image order wins, including duplicate names. An unknown
+bare name leaves the source unchanged. Explicit sources still work. Omit the option to
+use ordinary source values. A binding's `valueMap` takes priority over name lookup.
+See [examples and testing](./examples.md#matching-embedded-images).
 
 ## Undo and concurrency
 
@@ -404,12 +403,13 @@ Choose an `.html` path for standalone browser playback or `.ograf.zip` for the p
 Separate standalone imports do not verify Reality Hub host coordination; test the coordinated
 package in the actual host. Do not claim Windows runtime validation from cross-compilation.
 
-`ograf_export_video` renders one template as a WebM movie in the connected editor, from Start to
-End, and saves it under a `.webm` workspace path. Pass `confirm: true` and a new `operationId`; a
-call with the same ID waits for a running export or answers again for a saved one. `holdSeconds`
-(default 3) is the wait on each Step, `transparent: false` fills the background, and `maxDimension`
-or `bitrate` make a smaller file. A movie may be at most 64 MiB; longer ones are exported from
-Studio's Export Video window.
+`ograf_export_video` writes one template to a workspace `.webm` through the connected editor.
+Pass `confirm:true` and a fresh `operationId`. Repeating the ID waits for or returns that export.
+`holdSeconds` defaults to 3 per Step, `transparent:false` fills the background, and
+`maxDimension` or `bitrate` control output size. `blackFrameAtStart` and `blackFrameAtEnd`
+each add one black frame when true (both default false). For movies above 64 MiB or loose
+PNG frames use [File → Export Video](./template-sets-and-crops.md#export-video).
+See [Export OGraf](./template-sets-and-crops.md#export-ograf) for ZIP, HTML, NLE and set scope.
 
 `ograf_export_package` emits typed color defaults and
 coordinated state presets as GDD's canonical lowercase hex, including nested object/array values.

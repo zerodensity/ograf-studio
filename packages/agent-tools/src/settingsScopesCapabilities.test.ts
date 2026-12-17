@@ -44,6 +44,27 @@ function fixture() {
 }
 
 describe('unified settings scope capability guidance', () => {
+  it('discovers name matching for both image inputs and Rules and describes trusted renderer resolution', async () => {
+    const { capabilities } = fixture();
+    const result = await capabilities(['bindings', 'plugins']);
+    expect(result.bindings).toMatchObject({
+      imageLookup: {
+        binding: { fieldKey: 'homeLogo', targetProperty: 'src', imageLookup: 'embedded-name' },
+        ruleAction: {
+          type: 'property',
+          targetProperty: 'src',
+          value: 'Macau.png',
+          imageLookup: 'embedded-name',
+        },
+      },
+      visualRules: { imageLookup: expect.stringContaining('embedded-name') },
+    });
+    expect(result.rendererPlugins).toMatchObject({
+      loadWarnings: expect.stringContaining('same ID and version'),
+      portability: expect.stringContaining('never grants trust'),
+    });
+  });
+
   it('describes independent standalone and coordinated output layers', async () => {
     const { capabilities } = fixture();
     const result = await capabilities(['templateSets']);
@@ -72,7 +93,7 @@ describe('unified settings scope capability guidance', () => {
           propertiesSettings: { scope: 'template', section: 'output' },
         },
         scopes: {
-          studio: { sections: ['workspace', 'export', 'assistant', 'plugins', 'nodos'] },
+          studio: { sections: ['workspace', 'network', 'export', 'assistant', 'plugins', 'nodos'] },
           'template-set': { sections: ['output', 'timing', 'canvas', 'inheritance', 'plugins'] },
           template: { sections: ['output', 'background', 'canvas', 'guides', 'plugins'] },
         },
@@ -88,7 +109,13 @@ describe('unified settings scope capability guidance', () => {
       settingsScopes: {
         scopes: {
           studio: {
-            changes: 'immediate-user-preferences',
+            changes: 'immediate-except-network',
+            network: {
+              modes: ['localhost', 'auto', 'custom'],
+              changes: 'staged-until-apply',
+              storage: 'standalone-user-profile',
+              detail: expect.stringContaining('MCP stay on loopback'),
+            },
             storage: 'browser-origin-profile-or-standalone-user-workspace-profile',
             detail: expect.stringContaining('do not enter .ogs'),
           },

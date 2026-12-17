@@ -791,6 +791,35 @@ describe('provider schema compaction', () => {
     const ajv = new Ajv({ strict: false });
     const before = ajv.compile(schema),
       after = ajv.compile(compact);
+    const matchByName = (imageLookup: string) => ({
+      sessionId: 'review',
+      operations: [
+        {
+          type: 'set_layer_bindings',
+          layerId: 'logo',
+          bindings: [{ fieldKey: 'team', targetProperty: 'src', imageLookup }],
+        },
+        {
+          type: 'set_layer_visual_rules',
+          layerId: 'logo',
+          rules: [
+            {
+              id: 'update',
+              name: 'Update',
+              enabled: true,
+              trigger: 'click',
+              actions: [
+                { type: 'property', targetProperty: 'src', value: 'Logo.png', imageLookup },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    for (const validate of [before, after]) {
+      expect(validate(matchByName('embedded-name'))).toBe(true);
+      expect(validate(matchByName('invalid'))).toBe(false);
+    }
     const commands: unknown[] = [
       ...authoringOperationSchema.options.flatMap((option) => {
         const discriminator = z.toJSONSchema(option.shape.type);

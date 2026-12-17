@@ -13,6 +13,7 @@ import {
   normalizeCanvasCrop,
   transformMatrix,
   normalizeLayerVisualRule,
+  isElementImageSourceBinding,
   validateLogicFunctionDefinitions,
   layerTransformBindingErrors,
   assertLogicFunctionReferenceRemovable,
@@ -300,6 +301,13 @@ function applyComponentChildOperations(
 
 function assertUnlocked(layer: Layer): void {
   if (layer.isLocked) throw new Error(`Layer is locked: ${layer.id}`);
+}
+
+function assertImageLookupTarget(layer: Layer, property: string): void {
+  if (!isElementImageSourceBinding(layer.element, property))
+    throw new Error(
+      `Match by name requires an image source. Check "${property}" on "${layer.name}".`,
+    );
 }
 
 function persistentGroupLayers(composition: Composition, groupId: string): Layer[] {
@@ -3003,6 +3011,19 @@ export function applyAuthoringOperations(
               !composition.layers.some((candidate) => candidate.groupId === action.targetGroupId)
             )
               throw new Error(`Visual rule target group not found: ${action.targetGroupId}`);
+            if (action.type === 'property' && action.imageLookup) {
+              if (typeof action.value !== 'string')
+                throw new Error('Match by name requires a string image source.');
+              // Explicit action targets override the rule owner. As in the Rules panel,
+              // a group's first member determines the available properties.
+              const groupId = action.targetGroupId || (!action.targetLayerId && rule.hostGroupId);
+              const target = groupId
+                ? composition.layers.find((member) => member.groupId === groupId)!
+                : action.targetLayerId
+                  ? layerFor(composition, action.targetLayerId)
+                  : layer;
+              assertImageLookupTarget(target, action.targetProperty);
+            }
             if (
               (action.type === 'custom-action' || action.type === 'shader-animation') &&
               !actionIds.has(action.actionId)
@@ -4006,6 +4027,8 @@ export function applyAuthoringOperations(
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
         if (operation.binding) {
+          if (operation.binding.imageLookup)
+            assertImageLookupTarget(layer, operation.binding.targetProperty);
           const errors = layerTransformBindingErrors(
             operation.binding,
             composition.dataFields.find((field) => field.id === operation.binding!.fieldId),
@@ -4053,6 +4076,7 @@ export function applyAuthoringOperations(
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
         for (const binding of operation.bindings) {
+          if (binding.imageLookup) assertImageLookupTarget(layer, binding.targetProperty);
           const errors = layerTransformBindingErrors(
             binding,
             composition.dataFields.find((field) => field.id === binding.fieldId),
