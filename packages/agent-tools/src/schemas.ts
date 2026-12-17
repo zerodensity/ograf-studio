@@ -217,6 +217,11 @@ export const tickerPatchSchema = z
 const elementPatchSchema = z
   .object({
     ...tickerPatchSchema.shape,
+    autoFit: z
+      .enum(['horizontal-fit', 'auto-size', 'shrink-to-fit', 'fit-to-width', 'fixed', 'squeeze'])
+      .optional(),
+    // The scene model validates text-specific sizing options for create and patch.
+    textSizing: z.record(z.string(), z.unknown()).optional(),
     revealThreshold: z.number().finite().optional(),
     direction: z
       .enum(['auto', 'ltr', 'rtl', 'left', 'right'])

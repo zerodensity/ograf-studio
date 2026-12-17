@@ -125,7 +125,8 @@ import { stageDeleteTarget } from './stageDeleteTarget';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { duplicateLayerSelection } from '../state/editorShortcuts';
 import { inlineTextEditTarget } from './inlineTextEditing';
-import { measureAutoSizedText, shouldAutoSizeTextBox } from '../panels/textAutoSize';
+import { measuredTextTransform, shouldAutoSizeTextBox } from '../panels/textAutoSize';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { useRendererPluginSettingsStore } from '../state/pluginSettingsStore';
 import { resolveStudioRendererComposition } from '../state/studioRendererResolution';
 import {
@@ -390,12 +391,14 @@ export function Stage({ style }: { style?: CSSProperties }) {
         runs: [],
       };
       updateLayerElement(layer.id, { content: value, runs: [] });
-      if (shouldAutoSizeTextBox(layer, element))
+      if (shouldAutoSizeTextBox(layer, element)) {
+        const frame = Math.round(canvasFrame(compositionRef.current));
         updateLayerTransform(
           layer.id,
-          Math.round(canvasFrame(compositionRef.current)),
-          measureAutoSizedText(element),
+          frame,
+          measuredTextTransform(element, getLayerTransformAtFrame(layer, frame)),
         );
+      }
     },
     [composition.dataFields, updateLayerElement, updateLayerTransform],
   );
@@ -413,7 +416,10 @@ export function Stage({ style }: { style?: CSSProperties }) {
       const displayed = inlineDesignerText(layer, composition.dataFields)!;
       setInlineTextPreview({
         layerId: layer.id,
-        transform: measureAutoSizedText({ ...displayed, content: value, runs: [] }),
+        transform: measuredTextTransform(
+          { ...displayed, content: value, runs: [] },
+          getLayerTransformAtFrame(layer, canvasFrame(compositionRef.current)),
+        ),
       });
     },
     [composition.dataFields],
@@ -2242,6 +2248,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
           layerRefs={layerRefs}
           zoom={zoom}
         />
+        <TextFitNotice target={viewportRef} session={composition.id} />
         <CanvasZoomControls
           zoom={zoom}
           onZoomIn={() => requestStageZoom('in')}

@@ -1899,7 +1899,16 @@ describe('OGraf MCP authoring host', () => {
         text: {
           textAlign: { values: ['left', 'center', 'right'] },
           autoFit: {
-            values: ['auto-size', 'shrink-to-fit', 'fit-to-width', 'squeeze', 'fixed'],
+            values: ['horizontal-fit', 'auto-size', 'shrink-to-fit', 'fit-to-width'],
+            labels: ['Horizontal Fit', 'Auto Size Box', 'Shrink to Fit', 'Fit to Width'],
+            default: 'horizontal-fit',
+            legacyValues: ['fixed', 'squeeze'],
+          },
+          textSizing: {
+            properties: {
+              maxWidth: expect.stringContaining('Maximum Text Width'),
+              minScaleX: expect.stringContaining('unset'),
+            },
           },
           strokeColor: { default: 'transparent' },
           strokeWidth: { default: 0, minimum: 0, animatable: true },
@@ -3279,6 +3288,73 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     expect(frames.find((frame) => frame.frame === 38)!.layers[0]!.bounds.x).toBe(500);
     expect(frames.find((frame) => frame.frame === 44)!.layers[1]!.bounds.x).toBe(500);
     expect(frames.find((frame) => frame.frame === 50)!.layers[2]!.bounds.x).toBe(500);
+  });
+
+  it('creates single-line text with Horizontal Fit and preserves or explicitly replaces legacy sizing', async () => {
+    const sessionId = 'text-sizing';
+    await createProjectViaMcp(sessionId);
+    const session = host.workspace.get(sessionId);
+    const apply = (operations: unknown[]) =>
+      client.callTool({
+        name: 'ograf_apply_operations',
+        arguments: { sessionId, expectedRevision: session.revision, operations },
+      });
+    const layers = () => session.snapshot().project.compositions[0]!.layers;
+    const sizing = { maxWidth: 280, paddingLeft: 30, paddingRight: 30, minScaleX: 0.8 };
+    const result = await apply([
+      {
+        type: 'add_layer',
+        kind: 'text',
+        name: 'Score',
+        element: { content: 'OSLO', textSizing: sizing },
+      },
+      { type: 'add_layer', kind: 'text', name: 'Multiline', element: { content: 'First\nSecond' } },
+      {
+        type: 'add_layer',
+        kind: 'text',
+        name: 'Archive',
+        element: { autoFit: 'fixed', overflowPolicy: 'ellipsis' },
+      },
+      {
+        type: 'add_modifier',
+        layerName: 'Archive',
+        modifierType: 'max-text-width',
+        params: { mode: 'shrink', maxWidth: 270, minFontSize: 18, anchor: 'center' },
+      },
+    ]);
+    expect(result.isError, JSON.stringify(result.content)).not.toBe(true);
+    expect(layers()[0]!.element).toMatchObject({ autoFit: 'horizontal-fit', textSizing: sizing });
+    expect(layers()[1]!.element).toMatchObject({ autoFit: 'auto-size' });
+    const edit = (layerName: string, patch: Record<string, unknown>) =>
+      apply([{ type: 'update_element', layerName, patch }]);
+    await edit('Archive', { content: 'New name' });
+    expect(layers()[2]).toMatchObject({
+      element: { autoFit: 'fixed', overflowPolicy: 'ellipsis' },
+      modifiers: [{ enabled: true }],
+    });
+    const revision = session.revision;
+    for (const bad of [
+      { maxWidth: -1 },
+      { minScaleX: 1.5 },
+      { paddingRight: -5 },
+      { unexpected: true },
+    ]) {
+      expect((await edit('Score', { textSizing: bad })).isError).toBe(true);
+      expect(session.revision).toBe(revision);
+    }
+    expect((await edit('Archive', { autoFit: 'shrink-to-fit' })).isError).not.toBe(true);
+    expect(layers()[2]).toMatchObject({
+      element: {
+        autoFit: 'shrink-to-fit',
+        overflowPolicy: 'visible',
+        textSizing: { maxWidth: 270, widthOnly: true },
+      },
+      modifiers: [{ enabled: false }],
+    });
+    await edit('Score', { autoFit: 'fit-to-width' });
+    expect(layers()[0]!.element).toMatchObject({ autoFit: 'fit-to-width', textSizing: sizing });
+    await edit('Score', { textSizing: {} });
+    expect(layers()[0]!.element).not.toHaveProperty('textSizing.maxWidth');
   });
 
   it('includes actionable authoring warnings in committed and dry-run text responses', async () => {

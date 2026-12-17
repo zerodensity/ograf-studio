@@ -87,6 +87,8 @@ function measurementElement(element: Extract<Element, { type: 'text' }>) {
     overflowPolicy: 'visible' as const,
     textAnimation: { ...element.textAnimation, type: 'none' as const },
   };
+  // Measure the original glyphs. Insets and width limits belong to the final box only.
+  delete measured.textSizing;
   delete measured.strokePaint;
   delete measured.clock;
   return measured;

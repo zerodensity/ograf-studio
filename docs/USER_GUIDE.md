@@ -1212,6 +1212,37 @@ bound content, so a longer live name moves following siblings and grows the pare
 same deterministic solver runs on the Studio canvas and in exported realtime and non-realtime
 playback; nested Auto layout containers move with their descendants.
 
+### Text sizing
+
+Select a text layer in **Properties**. Use **Text sizing** to choose how the text responds
+when the copy changes. **Maximum Text Width** is a separate optional limit in pixels.
+Clear the field to use the space available in the box.
+
+| Mode               | Behavior                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Horizontal Fit** | Default for new single-line text. Short names keep their natural size. Long names narrow horizontally while the height and baseline stay fixed. |
+| **Auto Size Box**  | The box follows the text and its padding around the alignment anchor. A width limit stops the box growing and leaves the font unchanged.        |
+| **Shrink to Fit**  | Reduces both axes together only when necessary. Enable **Wrap lines** to reflow a paragraph before measuring it.                                |
+| **Fit to Width**   | Grows or shrinks both axes together. The available height can limit enlargement.                                                                |
+
+Set **Text padding (px)** to keep letters clear of graphics near an edge. For a 320 px
+box with 30 px of padding on each side, 260 px remain. A 280 px maximum still leaves
+260 px usable. The two limits never compress the same text twice.
+
+In Horizontal Fit, leave **Min. scale (%)** blank for unrestricted compression. An 80%
+minimum keeps a 400 px headline at least 320 px wide. If only 280 px are available, Studio
+and Preview warn you about overflow. The warning stays off Program. Allow more room, reduce
+the minimum or shorten the copy. Neither the field nor the source string is truncated.
+
+For proportional modes, **Width only** ignores height. Set **Minimum font size** to keep
+the type legible. Test short, long and empty values after the actual font loads.
+
+**Legacy layers.** Previously saved Fixed, Ellipsis, two-axis Squeeze and Max Text Width
+settings keep their prior appearance. Choosing a current mode explicitly switches the
+selected layer to the new fitting controls and disables its old width modifier. Check
+animated or bound limits before switching. For an equivalent width-only reduction choose
+**Shrink to Fit** with **Width only**. Undo restores the old settings.
+
 <a id="modifiers"></a>
 
 ### Smart layout (modifiers)
@@ -1219,8 +1250,6 @@ playback; nested Auto layout containers move with their descendants.
 Open **Window → Smart layout**. The compact pane docks beside Properties and can also float or open
 in a separate window. Select one object, choose **+ Add Modifier**, then select a behavior:
 
-- **Max Text Width** caps a text object's measured width. **Squeeze** compresses horizontally
-  without changing letter height; **Shrink** scales proportionally, respecting Minimum Font Size.
 - **Auto Size** fits an object to a referenced object or group. Choose Width, Height or Both,
   padding, optional size limits and the anchor that stays in place.
 - **Auto Follow** attaches an object to a referenced edge or anchor. Right, Left, Above, Below and
@@ -1261,7 +1290,7 @@ On a bound numeric parameter, runtime data takes precedence over its animation k
 
 The same dependency-ordered evaluator is included in exported playback. Cycles, missing references,
 guide references and conflicting geometry drivers are rejected. Auto Size/Follow cannot also own
-geometry driven by a Motion Path or Auto Layout in this first version; Max Text Width can take
+geometry driven by a Motion Path or Auto Layout in this first version. Existing Max Text Width modifiers can take
 part in a flow. Group references and hide targets are supported. Grid/Radial Arrange and Justify
 cannot be combined with the same object's Auto Layout, and an arranged child cannot also follow a
 Motion Path or another position modifier. Look At cannot be combined with an oriented Motion Path.

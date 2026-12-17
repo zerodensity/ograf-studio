@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { autoSizeTextBounds } from './textSizing';
 import { attachTransformToMotionPath } from './motionPath';
 import type {
   AnimatableLayerProperty,
@@ -1310,8 +1311,7 @@ export function evaluateLayerModifiers(input: ModifierEvaluationInput): {
     const state = states.get(id);
     if (state?.element.type === 'text' && state.element.autoFit === 'auto-size') {
       const natural = measure(id, state);
-      state.transform.width = natural.width;
-      state.transform.height = natural.height;
+      Object.assign(state.transform, autoSizeTextBounds(state.element, state.transform, natural));
     }
   }
   for (const job of plan.jobs) {

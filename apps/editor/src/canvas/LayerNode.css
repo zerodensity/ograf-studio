@@ -98,6 +98,7 @@
 .layer-shader-paused button {
   margin-left: 6px;
 }
+.layer-node:has([data-ograf-fit-overflow='true']),
 .layer-node.test-data-overflow {
   outline: 3px solid #fa4855;
   outline-offset: 2px;

@@ -313,7 +313,7 @@ export function createChartLayer(): Layer {
 }
 
 export function createTextLayer(): Layer {
-  return createLayer('Text', createTextElement());
+  return createLayer('Text', createTextElement({ autoFit: 'horizontal-fit' }));
 }
 
 export function createTickerElement(overrides: Partial<TickerElement> = {}): TickerElement {

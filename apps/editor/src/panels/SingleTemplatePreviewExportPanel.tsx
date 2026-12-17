@@ -4,6 +4,7 @@ import { CollapsibleSection } from '../components/CollapsibleSection';
 import { OgrafLogo } from '../components/OgrafLogo';
 import { PresentationBackground } from '../components/PresentationBackground';
 import { ProgramGuides } from '../components/ProgramGuides';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { PreviewFpsControls, PreviewFpsOverlay } from '../components/PreviewFpsOverlay';
 import { getCompositionOutputRect } from '@ograf-editor/scene-model';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -672,18 +673,17 @@ export function SingleTemplatePreviewExportPanel() {
     previewDescriptorRef.current.keyframes = composition.keyframes;
   }
   const previewDescriptor = previewDescriptorRef.current.mounted;
-  const tickerUpdates = useTickerUpdateStatuses(
-    syncEditorPreview
-      ? (matchingEditorSource?.root ?? null)
-      : sharedLiveEnabled
-        ? sharedContainerRef
-        : containerRef,
-    sharedLiveEnabled
-      ? sharedLive.graphic
-      : behaviorActive
-        ? behavior.requestId
-        : previewDescriptor,
-  );
+  const previewTarget = syncEditorPreview
+    ? (matchingEditorSource?.root ?? null)
+    : sharedLiveEnabled
+      ? sharedContainerRef
+      : containerRef;
+  const previewSession = sharedLiveEnabled
+    ? sharedLive.graphic
+    : behaviorActive
+      ? behavior.requestId
+      : previewDescriptor;
+  const tickerUpdates = useTickerUpdateStatuses(previewTarget, previewSession);
   const previewData = useMemo(
     () => resolvePreviewDataRecord({ ...previewComposition, dataFields: previewFields }, dataForm),
     [previewComposition, previewFields, dataForm],
@@ -1904,6 +1904,7 @@ export function SingleTemplatePreviewExportPanel() {
                 />
               )}
             </div>
+            <TextFitNotice target={previewTarget} session={previewSession} />
             <PreviewFpsOverlay targetRef={viewportRef} active={!presentationSuspended} />
             <aside
               ref={fullscreenControlsRef}

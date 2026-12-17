@@ -41,6 +41,7 @@ import {
 } from '@ograf-editor/scene-model';
 import { coordinatedVisualRuleIssues } from '@ograf-editor/codegen';
 import { ColorInput } from '../components/ColorInput';
+import { TextSizingSelect } from './TextSizingProperties';
 import { editorVisualRuleEngine, ruleProperties } from '../state/dataBinding';
 import { useProjectStore, useActiveComposition } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
@@ -2104,6 +2105,14 @@ export function RulesPanel() {
                                                     ...action,
                                                     value: event.currentTarget.checked,
                                                   })
+                                                }
+                                              />
+                                            ) : action.targetProperty === 'autoFit' ? (
+                                              <TextSizingSelect
+                                                label="Action value"
+                                                value={String(action.value ?? '')}
+                                                onChange={(value) =>
+                                                  setAction({ ...action, value })
                                                 }
                                               />
                                             ) : isColorPropertyAction(action) ? (

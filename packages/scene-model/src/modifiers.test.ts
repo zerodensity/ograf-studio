@@ -47,6 +47,8 @@ function fixture() {
   logo.id = 'logo';
   if (text.element.type !== 'text') throw new Error('Expected text.');
   text.element.content = 'Headline';
+  // This fixture exercises intrinsic text bounds as a sizing source.
+  text.element.autoFit = 'auto-size';
   text.element.fontSize = 40;
   const layers = [logo, panel, text];
   const states = new Map<string, ModifierVisualState>([

@@ -51,13 +51,12 @@ unreadable or tainted pixels and uninitialized surfaces must still fail certific
   boundaries must be explicit authored motion rather than an implicit generic-layer side effect.
 - Authored transform/effect edits write every lifecycle frame; frame-scoped edits require an
   explicit frame.
-- Shrink-to-fit never renders below the text layer's authored `minFontSize`. A degenerate result
-  means that floor was reached and the box still cannot contain the text.
-- Fit-to-width may grow above or shrink below the authored font size. It chooses the largest uniform
-  size that contains the complete text and stroke inside both fixed box axes, without non-uniform
-  glyph distortion; only explicit line breaks create multiple lines.
-- Squeeze deliberately scales glyph width and height independently to fill both authored box axes.
-  Treat that deformation as intentional styling rather than a legibility fallback.
+- For new single-line text use `autoFit:"horizontal-fit"`. Reduce horizontal scale only when
+  needed, preserving height, baseline and alignment. `textSizing.maxWidth` caps content after
+  padding. `minScaleX` is an optional ratio. `auto-size` changes box size without scaling text.
+  `shrink-to-fit` reduces proportionally and can reflow with `wrap:true`. `fit-to-width` may
+  enlarge. Both respect `minFontSize` and fixed height unless `widthOnly:true`.
+  Preserve legacy settings. Inspect overflow in Studio even if the full string still paints.
 - Duplicate-group frame offsets never clamp keys; insufficient duration is an atomic error.
 - A clipping parent masks only direct children whose `parentId` points to it. The mask follows the
   parent's animated transformed bounds, rotation/origin, and rectangle radius; duplicated groups
@@ -289,13 +288,9 @@ ready pixels after the timed interval. Keep fresh-instance first Play and warm r
 background-tab throttling and simultaneous output instances can distort both. Do not change
 the checker threshold or bypass font/resource/GPU readiness to turn a warning into a pass.
 
-Shrink-to-fit can avoid repeated DOM layout probes when the authored font size already fits.
-Preserve the minimum-size/degenerate check first, then reproduce the original 16 binary-search
-arithmetic steps without those layout probes. Returning the exact authored size instead changes
-the previous quantized result and may shift glyph coverage. Overflowing text retains its search;
-fit-to-width is a separate algorithm. Keep font-ready invalidation and shader text masks correct
-after fitting, data changes and backward seeks. This optimization must not change Rules order,
-transition durations, dependency barriers or action completion readiness.
+Fit the shaped original after fonts load and on content or box changes. A returned short
+value must match its first rendering. Preserve legacy fit quantization, shader masks,
+Rule order, transition durations, dependency barriers and exact-frame readiness.
 
 Prepared-instance reuse is a realtime optimization for unused dormant template objects and shared
 resource probes, together bounded to four entries and an estimated 64 MiB. Verify data changes between preparation and Take, repeated state

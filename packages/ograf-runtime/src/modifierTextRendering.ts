@@ -4,11 +4,22 @@ import type { Element, LayerModifier } from '@ograf-editor/scene-model';
 export function prepareModifierTextElement(
   element: Element,
   modifiers: readonly LayerModifier[] | undefined,
+  onPath = false,
 ): Element {
-  return element.type === 'text' &&
-    modifiers?.some((modifier) => modifier.enabled && modifier.type === 'max-text-width')
-    ? { ...element, autoFit: 'auto-size', overflowPolicy: 'visible' }
-    : element;
+  if (element.type !== 'text') return element;
+  const modified = modifiers?.some(
+    (modifier) => modifier.enabled && modifier.type === 'max-text-width',
+  );
+  if (!modified && !(onPath && (element.autoFit === 'horizontal-fit' || element.textSizing)))
+    return element;
+  // Path glyphs and legacy modifiers own their geometry. Do not also fit their source text.
+  const measured = {
+    ...element,
+    autoFit: 'auto-size' as const,
+    overflowPolicy: 'visible' as const,
+  };
+  delete measured.textSizing;
+  return measured;
 }
 
 export interface ModifierTextFit {
