@@ -30,7 +30,7 @@ export function createOGrafMcpServer(
     usage?: AgentToolUsage;
   } = {},
 ): McpServer {
-  const server = new McpServer({ name: OGRAF_CLIENT_SETUP.mcpServerName, version: '0.40.1' });
+  const server = new McpServer({ name: OGRAF_CLIENT_SETUP.mcpServerName, version: '0.50.0' });
   const records = createOGrafToolRecords(workspace, bridge, options);
   wrapToolRequests(server, listedToolRecords(records), usage);
   for (const tool of records) {

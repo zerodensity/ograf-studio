@@ -12,7 +12,39 @@ permissions:
   contents: read
 
 jobs:
+  select:
+    runs-on: ubuntu-latest
+    outputs:
+      native: ${{ steps.check.outputs.native }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+      - id: check
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft | grep -qx true
+          if test -f scripts/smokeStandaloneUnix.sh; then
+            echo 'native=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'native=false' >> "$GITHUB_OUTPUT"
+          fi
+
+  current:
+    needs: select
+    if: needs.select.outputs.native == 'true'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release-platforms.yml
+    with:
+      tag: ${{ inputs.tag }}
+
+  # Earlier tags predate native release verification.
   build:
+    needs: select
+    if: needs.select.outputs.native == 'false'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:

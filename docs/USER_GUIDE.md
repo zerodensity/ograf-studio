@@ -2,6 +2,63 @@
 
 [Back to overview](../README.md) · [AI authoring](AI_AUTHORING.md) · [Development](DEVELOPMENT.md)
 
+## Download and start Studio
+
+Choose one executable from the [OGraf Studio 0.50.0 release](https://github.com/zerodensity/ograf-studio/releases/tag/v0.50.0).
+The editor, local MCP server and matching OGraf Authoring skill are included. You need a browser
+but no separate runtime. Use a current Chrome or Edge for video export.
+
+| Computer                   | Download                        |
+| -------------------------- | ------------------------------- |
+| Windows x64                | `OGrafStudioServer.exe`         |
+| macOS with Apple silicon   | `OGrafStudioServer-macos-arm64` |
+| macOS with Intel processor | `OGrafStudioServer-macos-x64`   |
+| Linux x64                  | `OGrafStudioServer-linux-x64`   |
+| Linux ARM64                | `OGrafStudioServer-linux-arm64` |
+
+On a Mac, open **Apple menu → About This Mac**. **Chip** indicates Apple silicon and
+**Processor** identifies an Intel Mac. See [Apple's model guide](https://support.apple.com/en-us/116943).
+
+### Verify the download
+
+Download `SHA256SUMS.txt` from the same release. In the folder containing both files, run the
+command for your system. Substitute the filename from the table if you chose another architecture.
+
+| System             | Command                                                  |
+| ------------------ | -------------------------------------------------------- |
+| Windows PowerShell | `Get-FileHash .\OGrafStudioServer.exe -Algorithm SHA256` |
+| macOS Terminal     | `shasum -a 256 OGrafStudioServer-macos-arm64`            |
+| Linux terminal     | `sha256sum OGrafStudioServer-linux-x64`                  |
+
+Compare the full hash with the entry for that filename in `SHA256SUMS.txt`. If they differ,
+stop and download the file again. A matching hash confirms that the file matches the release.
+
+**macOS downloads are raw command-line binaries.** Their ad hoc signatures check file integrity
+only. They have no Apple Developer ID signature or notarization. macOS may block launch even
+when the hash matches. Keep system protections enabled. If launch is blocked, see
+[Apple's safety guidance](https://support.apple.com/en-us/102445)
+or ask your administrator about approved software. The Windows executable is unsigned.
+
+### Start the server
+
+On Windows, run `.\OGrafStudioServer.exe --open` in PowerShell.
+
+On macOS or Linux, make the verified file executable and start it in the same directory.
+This example uses Apple silicon. For Intel or Linux, use your filename in both commands.
+
+```sh
+chmod +x OGrafStudioServer-macos-arm64
+./OGrafStudioServer-macos-arm64 --open
+```
+
+The browser opens Studio at **http://127.0.0.1:4318/** by default. If the browser stays
+closed, open the editor address printed in the terminal. Keep the server running while editing
+or playing graphics. Press **Ctrl+C** in the terminal to stop it.
+
+The editor and MCP stay local. Shared playout can be visible on your network. Use
+[Network preferences](#choose-who-can-reach-playout) to choose who can reach it.
+See [what's new in 0.50.0](releases/0.50.0.md).
+
 ## Creating templates and sets
 
 Set **Output layer** in **Template → Output & timing** for standalone graphic exports. Set
@@ -746,21 +803,25 @@ monitors more room. A card remains selectable by name when a thumbnail is unavai
 
 ### Control Shared Live from Stream Deck
 
-Install the OGraf Studio plug-in in the Windows Stream Deck app. Use **Take In / Next**,
-**Previous Step**, and **Take Out** for a single template.
+Install the separate OGraf Studio plugin in Stream Deck 7.1 or later on the Windows computer
+running Studio. The plugin includes editable profiles for Stream Deck + and Stream Deck + XL
+(7.3 or later for + XL). Select the profile to browse template sets, or swipe the touch strip
+for **Previous Step**, **Take In / Next** and **Take Out** for a single template.
 
-For Transition Logic sets, place reusable **Browse Choice** keys and configure the Studio editor
-port once per device. The keys show the published set's lanes and templates. Selecting a lane with
-one template readies it for **Take Template**. Use **Browse Page** and **Browse Back** to navigate.
-**Take Template** and **Take Lane Out** apply the authored transitions and lane dependencies.
+For Transition Logic sets, use the profile or place **Browse Choice** keys manually. Set the
+Studio editor port (default `4318`) on one browse key per device. The keys show the published
+set's lanes and templates. Selecting a lane with one template readies it for **Take Template**.
+Use **Browse Page** and **Browse Back** to navigate. **Take Template** and **Take Lane Out**
+apply the authored transitions and lane dependencies.
 [Stream Deck setup](../apps/stream-deck/README.md)
 
 ### Load an exported graphic in Nodos
 
-Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to
-the exported `<template name>.html` page. Preset registration and a running Studio connection are
-optional for this workflow. In ElectroNode, the page plays the graphic on a transparent background
-without browser preview controls; opening the same HTML in a browser keeps its normal controls.
+In **File → Export OGraf…**, choose **Standalone HTML** or **Both files** and a Real-time or
+Dual profile. Set the ElectroNode's **URL** to the exported `<template name>.html` page.
+Studio saves this file separately from the ZIP. Preset registration and a running Studio connection
+are optional for this workflow. In ElectroNode, the page plays the graphic on a transparent
+background without browser preview controls. In a browser it keeps its normal controls.
 
 Add input pins to the ElectroNode and give them the exact expected names, including letter case.
 Public data-field keys declare those names, and their chosen Nodos types declare the expected pin
@@ -768,8 +829,8 @@ types. For textures, set **Live input type** to **Nodos input** and choose a slo
 `TextureInput1` through `TextureInput16`. Each used slot declares a `nos.sys.vulkan.Texture`
 input. A source set to **Other** declares no texture pin, even when its name matches a slot.
 
-Use **Studio label** to give a slot a name such as **Studio Camera**. Studio saves the label in the
-project and shares it across templates in the same set. Nodos uses the exact numbered slot key.
+Use **Display name** to label a Nodos slot **Studio Camera**, for example. Studio shares
+the label across templates in the set. Nodos keeps the same numbered slot key.
 
 Several objects can use the same texture input. Coordinated exports declare their root `slots`
 control as `nos.Dict` and include Nodos textures from their templates and shared scene.
@@ -2256,7 +2317,6 @@ time/value edit. Property easing applies to the selected property's key. Deletin
 
 For vector points and handles, see the [path-editing guide](../skills/ograf-authoring/references/path-editing.md).
 Clicking blank canvas keeps path editing active. Choose **Done** or press **Escape** to finish.
-For recent changes, see the [0.40.1 release notes](releases/0.40.1.md).
 
 To let playout change a text or image layer, turn on **Properties → Editable in playout**. Studio
 creates a data field named after the layer, starting with its current text or image, and binds it,
