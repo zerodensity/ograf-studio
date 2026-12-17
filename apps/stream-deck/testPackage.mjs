@@ -22,6 +22,7 @@ test(
     const manifest = JSON.parse(await plugin.file('manifest.json').async('string'));
     assert.equal(manifest.UUID, uuid);
     assert.equal(manifest.Version, metadata.version + '.0');
+    assert.equal(manifest.SDKVersion, 3, 'Maker Console requires SDKVersion 3 for DRM processing');
     assert.equal(manifest.Nodejs.Version, '24');
     assert.equal(manifest.Software.MinimumVersion, '7.1');
     assert.equal(process.versions.node.split('.')[0], manifest.Nodejs.Version);
@@ -46,93 +47,101 @@ test(
     }
     assert.equal(manifest.CodePath, 'plugin.js');
 
-    // Share an ephemeral loopback port between the Stream Deck socket and a stub Studio.
-    const server = createServer();
-    const deck = new WebSocketServer({ server });
-    const device = {
-      id: 'test-device',
-      name: 'Stream Deck +',
-      type: 7,
-      size: { columns: 4, rows: 2 },
-    };
-    let registration;
-    let settingsRequestId;
-    deck.on('connection', (socket) =>
-      socket.on('message', (bytes) => {
-        const message = JSON.parse(bytes.toString());
-        if (message.event === 'registerPlugin') {
-          registration = message.uuid;
-          socket.send(
-            JSON.stringify({
-              event: 'willAppear',
-              context: 'key',
-              action: uuid + '.browse-choice',
-              device: device.id,
-              payload: {
-                controller: 'Keypad',
-                coordinates: { column: 0, row: 0 },
-                isInMultiAction: false,
-                settings: {},
-              },
-            }),
-          );
-        } else if (message.event === 'getGlobalSettings') {
-          settingsRequestId = message.id;
-          socket.send(
-            JSON.stringify({
-              event: 'didReceiveGlobalSettings',
-              id: message.id,
-              payload: { settings: { browserPorts: { [device.id]: server.address().port } } },
-            }),
-          );
-        }
-      }),
-    );
-    server.listen(0, '127.0.0.1');
-    await once(server, 'listening');
-    const request = once(server, 'request', { signal: t.signal });
-    const child = spawn(
-      process.execPath,
-      [
-        manifest.CodePath,
-        '-port',
-        String(server.address().port),
-        '-pluginUUID',
-        'test-plugin',
-        '-registerEvent',
-        'registerPlugin',
-        '-info',
-        JSON.stringify({
-          application: {
-            version: '7.1.0.0',
-            language: 'en',
-            platform: 'windows',
-            platformVersion: '11',
-          },
-          devices: [device],
-        }),
-      ],
-      { cwd, stdio: 'inherit', windowsHide: true },
-    );
-    const exited = once(child, 'exit');
-    try {
-      const [req] = await Promise.race([
-        request,
-        exited.then(([code]) => {
-          throw new Error('Plugin exited before connecting to Studio: ' + code);
-        }),
-      ]);
-      assert.equal(registration, 'test-plugin');
-      assert.ok(settingsRequestId, 'Expected a Stream Deck settings request ID');
-      assert.equal(req.url, '/api/shared-playout/events');
-      assert.equal(req.headers.accept, 'text/event-stream');
-    } finally {
-      child.kill();
-      for (const socket of deck.clients) socket.terminate();
-      deck.close();
-      server.close();
-      server.closeAllConnections();
-      await exited;
-    }
+    await checkSavedPort(cwd, manifest.CodePath, t.signal);
+    // Maker Console protects the manifest after upload. Exercise the SDK's non-JSON
+    // path in this disposable copy without changing the installer.
+    await writeFile(join(cwd, 'manifest.json'), 'protected manifest');
+    await checkSavedPort(cwd, manifest.CodePath, t.signal);
   },
 );
+
+async function checkSavedPort(cwd, codePath, signal) {
+  // Share an ephemeral loopback port between the Stream Deck socket and a stub Studio.
+  const server = createServer();
+  const deck = new WebSocketServer({ server });
+  const device = {
+    id: 'test-device',
+    name: 'Stream Deck +',
+    type: 7,
+    size: { columns: 4, rows: 2 },
+  };
+  let registration;
+  let settingsRequestId;
+  deck.on('connection', (socket) =>
+    socket.on('message', (bytes) => {
+      const message = JSON.parse(bytes.toString());
+      if (message.event === 'registerPlugin') {
+        registration = message.uuid;
+        socket.send(
+          JSON.stringify({
+            event: 'willAppear',
+            context: 'key',
+            action: uuid + '.browse-choice',
+            device: device.id,
+            payload: {
+              controller: 'Keypad',
+              coordinates: { column: 0, row: 0 },
+              isInMultiAction: false,
+              settings: {},
+            },
+          }),
+        );
+      } else if (message.event === 'getGlobalSettings') {
+        settingsRequestId = message.id;
+        socket.send(
+          JSON.stringify({
+            event: 'didReceiveGlobalSettings',
+            id: message.id,
+            payload: { settings: { browserPorts: { [device.id]: server.address().port } } },
+          }),
+        );
+      }
+    }),
+  );
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const request = once(server, 'request', { signal });
+  const child = spawn(
+    process.execPath,
+    [
+      codePath,
+      '-port',
+      String(server.address().port),
+      '-pluginUUID',
+      'test-plugin',
+      '-registerEvent',
+      'registerPlugin',
+      '-info',
+      JSON.stringify({
+        application: {
+          version: '7.1.0.0',
+          language: 'en',
+          platform: 'windows',
+          platformVersion: '11',
+        },
+        devices: [device],
+      }),
+    ],
+    { cwd, stdio: 'inherit', windowsHide: true },
+  );
+  const exited = once(child, 'exit');
+  try {
+    const [req] = await Promise.race([
+      request,
+      exited.then(([code]) => {
+        throw new Error('Plugin exited before connecting to Studio: ' + code);
+      }),
+    ]);
+    assert.equal(registration, 'test-plugin');
+    assert.ok(settingsRequestId, 'Expected a Stream Deck settings request ID');
+    assert.equal(req.url, '/api/shared-playout/events');
+    assert.equal(req.headers.accept, 'text/event-stream');
+  } finally {
+    child.kill();
+    for (const socket of deck.clients) socket.terminate();
+    deck.close();
+    server.close();
+    server.closeAllConnections();
+    await exited;
+  }
+}

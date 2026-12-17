@@ -1,7 +1,7 @@
 # OGraf Studio for Stream Deck
 
 Install the `.streamDeckPlugin` file on Windows through Stream Deck 7.1 or later. Stream Deck
-provides the Node.js 24 runtime. Version 0.3.6 keeps the plugin and action IDs used by 0.3.5,
+provides the Node.js 24 runtime. Version 0.3.7 keeps the plugin and action IDs used by 0.3.5,
 so existing profiles retain their key assignments.
 Open a graphic in the standalone OGraf Studio server with Shared Live available.
 Keep a Shared Live viewer or the operator page open to see the graphic respond.
@@ -55,5 +55,10 @@ npm run test:package --workspace @ograf-editor/stream-deck
 ```
 
 The Elgato CLI validates the plugin and writes the installer to `release/stream-deck/`.
-The package test checks runtime requirements and action IDs, then starts the packaged code
-against a simulated Stream Deck 7.1 connection to verify the saved Studio port.
+The package test checks manifest SDK version 3, the runtime requirements and action IDs.
+It verifies startup and the saved Studio port with both a readable manifest and a simulated
+protected manifest on a Stream Deck 7.1 connection.
+
+[Elgato applies DRM during Maker Console processing](https://docs.elgato.com/streamdeck/sdk/introduction/distribution/).
+To test the protected build before publication, leave **Publish after review** unchecked on
+upload. Download the processed installer from **Versions** and test it in Stream Deck.
