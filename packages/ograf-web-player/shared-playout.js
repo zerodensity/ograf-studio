@@ -1324,6 +1324,8 @@ function dataFields(container, schema, initial, onLaneChange) {
 
 async function requestState(signal) {
   const response = await fetch('./state', { cache: 'no-store', signal });
+  // Reopen the fixed Dock on its pairing form if Studio revoked direct local access.
+  if (response.status === 401 && location.pathname === '/dock/') location.reload();
   if (!response.ok) throw new Error(`Could not read the shared session (HTTP ${response.status}).`);
   return response.json();
 }

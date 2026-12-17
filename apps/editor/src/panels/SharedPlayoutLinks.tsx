@@ -120,8 +120,8 @@ function PlayoutDestinations({
       <p className="preview-export-status">{active.hint}</p>
       {local && (
         <p className="preview-export-status">
-          These links work only on this computer. To scan from another device, start Studio with{' '}
-          <code>--playout-host &lt;LAN IPv4&gt;</code>.
+          These links work only on this computer. To scan from another device, choose Automatic LAN
+          or a custom interface in File → Preferences → Network.
         </p>
       )}
     </>
@@ -139,7 +139,17 @@ export function SharedPlayoutLinks() {
   const [pairingStatus, setPairingStatus] = useState('');
   const [pairingError, setPairingError] = useState('');
   const pairingRequest = useRef<AbortController | null>(null);
-  useEffect(() => () => pairingRequest.current?.abort(), []);
+  useEffect(() => {
+    setPairingCode(null);
+    setPairingBusy(false);
+    setPairingStatus('');
+    setPairingError('');
+    setCopyStatus('');
+    return () => {
+      pairingRequest.current?.abort();
+      pairingRequest.current = null;
+    };
+  }, [links?.dockUrl, links?.dockPairingRequired]);
   useEffect(() => {
     if (!pairingCode) return;
     const timeout = window.setTimeout(
@@ -204,8 +214,8 @@ export function SharedPlayoutLinks() {
         </p>
       ) : !links ? (
         <p className="preview-export-status">
-          Start Studio with <code>--playout-port &lt;port&gt;</code> to enable shared playout. Set{' '}
-          <code>--playout-host &lt;LAN IPv4&gt;</code> for access from other machines.
+          Shared playout is unavailable. Check File → Preferences → Network or start Studio with{' '}
+          <code>--playout-port &lt;port&gt;</code>.
         </p>
       ) : (
         <>

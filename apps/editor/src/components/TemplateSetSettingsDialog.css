@@ -170,6 +170,23 @@
 .template-settings-no-results {
   padding: 0 10px;
 }
+.network-preferences {
+  overflow-wrap: anywhere;
+}
+.network-preferences output {
+  margin-left: 6px;
+  font-family: monospace;
+  user-select: text;
+}
+.network-preferences .template-settings-impact p {
+  margin: 6px 0 0;
+}
+.network-preferences-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
 .template-settings-check small {
   color: var(--text-dim);
   margin-left: auto;

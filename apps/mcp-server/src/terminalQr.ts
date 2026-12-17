@@ -123,7 +123,10 @@ export function showTerminalQr(
   };
 
   draw();
-  if (!interactive) return;
+  const clearQr = (clear = false) => {
+    if (clear) output.write(`\u001b[${printed}F\u001b[J`);
+  };
+  if (!interactive) return clearQr;
   const onKey = (_: unknown, key: Key) => {
     if (key.ctrl && key.name === 'c') return shutdown();
     const previous = selectedUrl();
@@ -145,6 +148,8 @@ export function showTerminalQr(
   input.setRawMode(true);
   emitKeypressEvents(input);
   input.on('keypress', onKey);
+  // Replacing the previous selector may have paused this same stream.
+  input.resume();
   output.on('resize', draw);
   const close = () => {
     process.off('exit', close);
@@ -154,5 +159,8 @@ export function showTerminalQr(
     if (!flowing) input.pause();
   };
   process.once('exit', close);
-  return close;
+  return (clear = false) => {
+    close();
+    clearQr(clear);
+  };
 }

@@ -11,6 +11,10 @@ import { AuthoringWorkspace } from './workspace';
 import { createOGrafToolRecords } from '@ograf-editor/agent-tools';
 import { ChatAgentController } from './agent/chatAgent';
 import { installEmbeddedEditor, installStaticEditor } from './staticEditor';
+import {
+  installStudioNetworkPreferences,
+  type StudioNetworkPreferences,
+} from './studioNetworkPreferences';
 import { installStudioWorkspacePreferences } from './studioWorkspacePreferences';
 import { NodosPresetHost } from './nodos/nodosPresets';
 import { installSharedPlayoutPublishing, type SharedPlayoutHost } from './sharedPlayout';
@@ -22,12 +26,14 @@ export interface OGrafAuthoringHostOptions {
   bundledAuthoringSkill?: boolean;
   authoringSkills?: SkillsExtension;
   sharedPlayout?: SharedPlayoutHost;
+  networkPreferences?: StudioNetworkPreferences;
 }
 
 export function createOGrafAuthoringHost(options: OGrafAuthoringHostOptions = {}) {
   const app = express();
   app.use(localhostHostValidation());
   installSharedPlayoutPublishing(app, options.sharedPlayout);
+  installStudioNetworkPreferences(app, options.networkPreferences);
   // Editable projects can legitimately include packaged fonts, images, Lottie JSON, and source
   // references. Keep this bounded but comfortably above the 100 kB Express default.
   app.use(express.json({ limit: '16mb' }));

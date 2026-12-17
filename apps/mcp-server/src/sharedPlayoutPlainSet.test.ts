@@ -147,6 +147,55 @@ afterEach(async () => {
 });
 
 describe('shared plain-template inventory', () => {
+  it('moves Program, feeds and private catalog links together while keeping Studio subscribed', async () => {
+    const { api, operator, viewer, host } = await setup();
+    await publish(api);
+    const { publicationId } = await state(operator);
+    await post(api + 'feed', {
+      publicationId,
+      target: { kind: 'graphic' },
+      data: { headline: 'Live' },
+    });
+    const before = await state(operator);
+    expect(before.feeds).toHaveLength(1);
+    const studio = await events(api + 'events');
+    const oldViewer = await events(viewer + 'events');
+    try {
+      const snapshot = await studio.next();
+      await oldViewer.next();
+      await host.reconfigure(
+        { host: '127.0.0.1', port: 0, requireDockPairing: true },
+        async () => {},
+      );
+      servers.push(host.httpServer);
+      await expect(oldViewer.next()).rejects.toThrow();
+      expect(await state(api)).toEqual(snapshot.data);
+      const newOperator = new URL(new URL(operator).pathname, host.origin()).href;
+      const after = await state(newOperator);
+      expect(after).toMatchObject({
+        publicationId,
+        revision: before.revision,
+        commands: before.commands,
+        feeds: before.feeds,
+        manifestUrl: new URL(new URL(before.manifestUrl).pathname, host.origin()).href,
+        dockTemplates: { id: before.dockTemplates!.id, activeTemplateId: 'a' },
+      });
+      const candidate = after.dockTemplates!.templates[1]!;
+      expect(candidate.manifestUrl.startsWith(newOperator)).toBe(true);
+      expect((await fetch(after.manifestUrl)).status).toBe(200);
+      expect((await fetch(candidate.thumbnailUrl!)).status).toBe(200);
+      await post(newOperator + 'command', {
+        publicationId,
+        requestId: 'moved',
+        expectedRevision: before.revision,
+        command: { kind: 'stop' },
+      });
+      expect(await studio.next()).toMatchObject({ type: 'command', data: { publicationId } });
+    } finally {
+      await studio.close();
+    }
+  });
+
   it('protects native candidate modules, resources and images under both fixed paired roots', async () => {
     const { api, fixedOperator, dock, viewer, output } = await setup();
     await publish(api);
