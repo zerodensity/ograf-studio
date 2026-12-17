@@ -3141,7 +3141,7 @@ export function createOGrafToolRecords(
           catalogRemoval:
             'remove_plugin kind:"renderer" removes an exact unused composition snapshot by reference {id,version,sha256}. Layers, guides, prototypes and saved component definitions cannot still reference it. This never changes local installation or trust.',
           portability:
-            'Templates pin manifest, source and license bytes. New exports embed the resolved renderer. Existing packages keep their embedded bytes. A matching version alone never grants trust.',
+            'Templates pin manifest, source and license bytes. Exports embed the selected exact versions of the resolved renderers. Existing packages keep their embedded bytes. A matching version alone never grants trust.',
           clock:
             'After asynchronous create, provider renderAtFrame/update/dispose are synchronous; core supplies absolute frame timing and animation helpers.',
         },
