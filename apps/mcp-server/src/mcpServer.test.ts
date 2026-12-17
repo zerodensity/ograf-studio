@@ -6,6 +6,7 @@ import { WebSocket } from 'ws';
 import { readFile, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import JSZip from 'jszip';
+import * as z from 'zod/v4';
 import {
   computeKeyframeFrames,
   getEffectStack,
@@ -23,12 +24,14 @@ import {
   createShaderResource,
   createDefaultGradient,
   createShaderPaint,
+  templateThumbnailName,
 } from '@ograf-editor/scene-model';
 import { createOGrafAuthoringHost } from './index';
 import { buildNodosInputContract } from '@ograf-editor/codegen';
 import {
   createOGrafToolRecords,
   filterInAppToolRecords,
+  providerToolDefinition,
   providerToolWireBytes,
 } from '@ograf-editor/agent-tools';
 
@@ -1803,11 +1806,11 @@ describe('OGraf MCP authoring host', () => {
     ]);
     expect(tools.tools.map((tool) => tool.name)).not.toContain('ograf_preview_operations');
     expect(tools.tools.map((tool) => tool.name)).not.toContain('ograf_propose_operations');
-    expect(
-      JSON.stringify(
-        tools.tools.find((tool) => tool.name === 'ograf_apply_operations')?.inputSchema,
-      ),
-    ).toContain('iChannel0=input');
+    const operations = JSON.stringify(
+      tools.tools.find((tool) => tool.name === 'ograf_apply_operations')?.inputSchema,
+    );
+    expect(operations).toContain('iChannel0=input');
+    expect(operations).toContain('imageLookup');
   });
 
   it('renders a bounded thirteen-tool in-app surface from the same canonical records', () => {
@@ -4367,6 +4370,152 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     });
     return { socket, transparentPixel };
   }
+
+  it('preserves Match by name across MCP and a standalone save and reopen', async () => {
+    const session = createPromptedFixture('image-lookup');
+    const sessionId = session.id;
+    const { transparentPixel } = await mockExportEditor();
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const response = await client.callTool({ name, arguments: { sessionId, ...args } });
+      expect(response.isError, JSON.stringify(response.content)).not.toBe(true);
+      return response.structuredContent;
+    };
+    const path = `match-by-name-${randomUUID()}.ogs`;
+    const thumbnail = templateThumbnailName(session.snapshot().project);
+    const lookup = { targetProperty: 'src', imageLookup: 'embedded-name' };
+    const valueMap = { away: `data:image/png;base64,${transparentPixel}` };
+    try {
+      await call('ograf_apply_operations', {
+        expectedRevision: 0,
+        operations: [
+          { type: 'add_asset', name: 'Macau.png', mimeType: 'image/png', data: transparentPixel },
+          { type: 'set_data_field', fieldType: 'text', key: 'team', defaultValue: 'Macau.png' },
+          { type: 'add_layer', kind: 'image', name: 'Logo' },
+          { type: 'add_layer', kind: 'rectangle', name: 'Trigger' },
+          {
+            type: 'set_layer_bindings',
+            layerName: 'Logo',
+            bindings: [{ fieldKey: 'team', ...lookup, valueMap }],
+          },
+        ],
+      });
+      const main = session.snapshot().project.compositions[0]!;
+      const fieldId = main.dataFields[0]!.id;
+      const logo = main.layers.find((layer) => layer.name === 'Logo')!;
+      const binding = { fieldId, ...lookup, valueMap };
+      expect(logo.bindings).toEqual([binding]);
+      const action = { type: 'property', targetLayerId: logo.id, ...lookup, value: 'Macau.png' };
+      const rule = { id: 'swap', name: 'Swap', enabled: true, trigger: 'click', actions: [action] };
+      const edits = [
+        { type: 'set_layer_bindings', layerId: logo.id, bindings: [binding] },
+        { type: 'set_layer_visual_rules', layerName: 'Trigger', rules: [rule] },
+      ];
+      await call('ograf_apply_operations', { expectedRevision: 1, operations: edits });
+      const query = await call('ograf_inspect_scene', { mode: 'query', boundFieldKeys: ['team'] });
+      expect(query).toMatchObject({
+        layers: [{ id: logo.id, bindings: [{ fieldKey: 'team', ...lookup }] }],
+      });
+      await call('ograf_save_project', { path, confirm: true });
+      await call('ograf_open_project', { sessionId: 'image-reopened', path });
+      const reopened = await call('ograf_get_project', { sessionId: 'image-reopened' });
+      expect(reopened).toMatchObject({
+        project: {
+          compositions: [
+            {
+              layers: [
+                { name: 'Logo', bindings: [binding] },
+                { name: 'Trigger', visualRules: [{ actions: [action] }] },
+              ],
+            },
+          ],
+        },
+      });
+    } finally {
+      host.workspace.delete(session.id);
+      if (host.workspace.sessions.has('image-reopened')) host.workspace.delete('image-reopened');
+      await Promise.all(
+        [path, thumbnail].map((file) =>
+          unlink(host.workspace.resolveAllowedPath(file)).catch(() => undefined),
+        ),
+      );
+    }
+  });
+
+  it('preserves Match by name through the in-app operation tool', async () => {
+    const session = createPromptedFixture('image-lookup-in-app');
+    const records = createOGrafToolRecords(host.workspace, host.bridge, { inApp: true });
+    const apply = filterInAppToolRecords(records).find(
+      (tool) => tool.name === 'ograf_apply_operations',
+    )!;
+    expect(JSON.stringify(providerToolDefinition(apply).inputSchema)).toContain('imageLookup');
+    const lookup = { targetProperty: 'src', imageLookup: 'embedded-name' };
+    const action = { type: 'property', ...lookup, value: 'Logo.png' };
+    const input = z.object(apply.config.inputSchema).parse({
+      sessionId: session.id,
+      expectedRevision: 0,
+      operations: [
+        { type: 'add_layer', kind: 'image', name: 'Logo' },
+        { type: 'set_data_field', key: 'logo', fieldType: 'text', defaultValue: 'Logo.png' },
+        {
+          type: 'set_layer_bindings',
+          layerName: 'Logo',
+          bindings: [{ fieldKey: 'logo', ...lookup }],
+        },
+        {
+          type: 'set_layer_visual_rules',
+          layerName: 'Logo',
+          rules: [{ id: 'swap', name: 'Swap', enabled: true, trigger: 'click', actions: [action] }],
+        },
+      ],
+    });
+    await apply.handler(input);
+    expect(session.snapshot().project.compositions[0]!.layers[0]).toMatchObject({
+      bindings: [lookup],
+      visualRules: [{ actions: [action] }],
+    });
+  });
+
+  it('keeps image name lookup opt-in and rejects invalid changes atomically', async () => {
+    const session = createPromptedFixture('image-lookup-validation');
+    const apply = (operations: unknown[]) =>
+      client.callTool({
+        name: 'ograf_apply_operations',
+        arguments: { sessionId: session.id, expectedRevision: session.revision, operations },
+      });
+    const binding = { fieldKey: 'logo', targetProperty: 'src' };
+    const enabled = { ...binding, imageLookup: 'embedded-name' };
+    const bind = (layerName: string, entry: unknown) => ({
+      type: 'set_layer_bindings',
+      layerName,
+      bindings: [entry],
+    });
+    const created = await apply([
+      { type: 'add_layer', kind: 'image', name: 'Logo' },
+      { type: 'add_layer', kind: 'text', name: 'Label' },
+      { type: 'set_data_field', key: 'logo', fieldType: 'text', defaultValue: 'unknown.png' },
+      bind('Logo', binding),
+    ]);
+    expect(created.isError, JSON.stringify(created.content)).not.toBe(true);
+    const before = session.snapshot();
+    expect(before.project.compositions[0]!.layers[0]!.bindings[0]).not.toHaveProperty(
+      'imageLookup',
+    );
+    for (const invalid of [
+      bind('Logo', { ...binding, imageLookup: 'unsupported' }),
+      bind('Label', { ...enabled, targetProperty: 'content' }),
+      bind('Label', enabled),
+      { type: 'set_layer_binding', layerName: 'Label', binding: enabled },
+    ]) {
+      const result = await apply([bind('Logo', enabled), invalid]);
+      expect(result.isError, JSON.stringify(result.content)).toBe(true);
+      expect(session.revision).toBe(before.revision);
+    }
+    const changed = await apply([bind('Logo', enabled)]);
+    expect(changed.isError, JSON.stringify(changed.content)).not.toBe(true);
+    expect(session.snapshot().project.compositions[0]!.layers[0]!.bindings[0]).toMatchObject({
+      imageLookup: 'embedded-name',
+    });
+  });
 
   it('reports unresolved export fonts to MCP callers without altering the saved project', async () => {
     const { socket } = await mockExportEditor();

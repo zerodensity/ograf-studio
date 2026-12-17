@@ -167,4 +167,91 @@ certification.
    confirm `goToTime` returns the same pixels for the same scheduled timestamp.
 
 The entrance Promise resolves normally while the loop continues. The loop never advances the
-Graphic to another Step; the controller remains responsible for the next action.
+Graphic to another Step. The controller remains responsible for the next action.
+
+## Matching embedded images
+
+Start with an image layer, an operator field keyed `homeLogo` and embedded images named
+`Macau.png` and `Fallback.png`. Replace example IDs with inspected IDs. Both operations
+replace lists, so retain any other bindings and Rules. The Rule watches the existing
+`homeLogo` field by ID and overrides the image when its value is `fallback`.
+
+```json
+[
+  {
+    "type": "set_layer_bindings",
+    "layerId": "logoLayer",
+    "bindings": [
+      {
+        "fieldKey": "homeLogo",
+        "targetProperty": "src",
+        "imageLookup": "embedded-name",
+        "valueMap": { "MAC": "asset:macauImage" }
+      }
+    ]
+  },
+  {
+    "type": "set_layer_visual_rules",
+    "layerId": "logoLayer",
+    "rules": [
+      {
+        "id": "useFallback",
+        "name": "Fallback logo",
+        "enabled": true,
+        "fieldId": "logoField",
+        "operator": "equals",
+        "value": "fallback",
+        "actions": [
+          {
+            "type": "property",
+            "targetProperty": "src",
+            "value": "Fallback.png",
+            "imageLookup": "embedded-name"
+          }
+        ]
+      }
+    ]
+  }
+]
+```
+
+A binding may use `fieldId` instead of `fieldKey`. Keep explicit maps for aliases such as
+`MAC` above. A mapped value wins before name matching. Try `{"homeLogo":"Macau.png"}`,
+then `MAC`, then `fallback`. Verify the visible image for each value in Preview and export.
+Match is exact, including case. Each template checks its own saved image order, including
+original filenames. The first match wins silently. An unknown bare name supplies no replacement.
+Omit `imageLookup` to keep ordinary URL or asset behavior.
+
+In **Properties → Data Bindings → Image lookup**, select **Match by name**.
+**Test with an embedded image** sets Test Data. Use **Data → Fields** to change the saved
+default. In Playout Controls and exported HTML, use **Choose image…** on an image field
+for a local file or paste a URL. The current picture remains while decoding and on failure.
+Apply staged lane edits with Take or Update. Server command limits still apply.
+
+## Image sequence timing
+
+For an existing sequence of three images, delay automatic playback to composition frame 12.
+Image 1 holds until then. In Studio use the sequence start marker or **Auto start frame**.
+
+```json
+{ "type": "update_element", "layerId": "sequence", "patch": { "startFrame": 12 } }
+```
+
+For manual playback instead, key **Source Frame**. These keys reverse from image 3 to 1
+over eight timeline frames. A second equal value holds the first image.
+
+```json
+{
+  "type": "set_property_track",
+  "layerId": "sequence",
+  "property": "sourceFrame",
+  "keys": [
+    { "frame": 0, "value": 3 },
+    { "frame": 8, "value": 1, "easing": "linear" },
+    { "frame": 12, "value": 1 }
+  ]
+}
+```
+
+Seek frames 0, 4, 8, 12 and 4 again. Expect images 3, 2, 1, 1 and 2. Deleting all
+`sourceFrame` keys restores the sequence's automatic start, FPS and Loop settings.

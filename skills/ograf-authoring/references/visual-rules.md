@@ -114,6 +114,10 @@ pointer or keyboard input.
   collection, drives every row. `targetGroupId` instead drives every layer of an editor group
   (Edit > Group, the layers' shared `groupId`). `transitionFrames` fades visibility, or animates
   numeric and colour property values; other values switch.
+- For **Match by name** put `imageLookup:"embedded-name"` **on the property action**
+  with `targetProperty:"src"` and the resource name in `value`. Target the image layer,
+  or use `items.<itemId>.src` for a ticker image. Conditions still use field IDs.
+  See [the binding and Rule example](./examples.md#matching-embedded-images).
 - `property` also takes layer offsets that compose with the layer's animation: `layer.offsetX` and
   `layer.offsetY` (px), `layer.rotation` (degrees added), `layer.scale` and `layer.opacity`
   (multipliers; opacity 0–1). A hover rule with `layer.scale` `1.1` makes a grow-on-hover button.

@@ -34,6 +34,66 @@ const openPanel = (panelId: string) =>
   }) as unknown as LayerVisualRule;
 
 describe('visual rule operations', () => {
+  it('validates Match by name against the action target, including groups and implicit owners', () => {
+    const { session, tabId, panelId } = setup();
+    const { project } = session.apply({
+      expectedRevision: 1,
+      operations: [
+        { type: 'add_layer', kind: 'image', name: 'Logo' },
+        { type: 'add_layer', kind: 'image', name: 'Badge' },
+      ],
+    });
+    const [logo, badge] = project.compositions[0]!.layers.filter(
+      (layer) => layer.element.type === 'image',
+    );
+    session.apply({
+      expectedRevision: 2,
+      operations: [
+        { type: 'group_layers', id: 'logos', layerIds: [logo!.id, badge!.id] },
+        { type: 'group_layers', id: 'tabs', layerIds: [tabId, panelId] },
+      ],
+    });
+    const set = (
+      layerId: string,
+      target: { targetLayerId?: string; targetGroupId?: string; value?: unknown } = {},
+      hostGroupId?: string,
+    ) =>
+      session.apply({
+        expectedRevision: session.revision,
+        operations: [
+          {
+            type: 'set_layer_visual_rules',
+            layerId,
+            rules: [
+              {
+                ...openPanel(panelId),
+                ...(hostGroupId ? { hostGroupId } : {}),
+                actions: [
+                  {
+                    type: 'property',
+                    targetProperty: 'src',
+                    value: 'Logo.png',
+                    imageLookup: 'embedded-name',
+                    ...target,
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    set(logo!.id);
+    set(tabId, { targetGroupId: 'logos' });
+    set(badge!.id, {}, 'logos');
+    set(tabId, { targetLayerId: logo!.id }, 'tabs');
+    const before = session.revision;
+    expect(() => set(tabId)).toThrow(/image source/);
+    expect(() => set(logo!.id, { targetLayerId: tabId }, 'logos')).toThrow(/image source/);
+    expect(() => set(logo!.id, { targetGroupId: 'tabs' })).toThrow(/image source/);
+    expect(() => set(logo!.id, { value: 42 })).toThrow(/string image source/);
+    expect(session.revision).toBe(before);
+  });
+
   it('creates a key event with a canonical key and rejects missing keys atomically', () => {
     const { session, tabId, panelId } = setup();
     expect(() =>

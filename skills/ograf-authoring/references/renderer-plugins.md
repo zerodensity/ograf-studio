@@ -1,96 +1,81 @@
 # Versioned chart renderer plugins
 
-Discover `get_capabilities` with `sections:["plugins"]` before using this contract. Supported kinds
-are chart providers, data-only layer animation presets and GLSL shader packs; read
-[animation-plugins.md](animation-plugins.md) and [shader-plugins.md](shader-plugins.md) for those packs.
-New layer kinds, property schemas, runtime animation engines and per-letter text
-animation plugins are unsupported. Charts are plugin-only; native text animation remains available.
+Call `ograf_get_capabilities` with `sections:["plugins"]`. Studio supports chart providers,
+[data-only animation presets](./animation-plugins.md) and [GLSL shader packs](./shader-plugins.md).
+Charts require a provider. New layer kinds, property schemas, runtime animation engines and
+per-letter text animation plugins are unsupported. Native text animation remains available.
 
-Plugin installation, review, trust, enable/disable, removal, and new-chart defaults live in
-**File → Preferences → OGraf Studio → Plugins**. The dockable **Plugins** pane browses templates;
-its gear, **Manage plugin…** and **Add plugin…** open this same preferences page. For a saved chart
-bundle, choose **Review saved bundle → Trust & Install** there. Imported code
-requires explicit user approval. MCP has no installation or trust mutation. Do not
-fabricate plugin snapshots or treat embedded JavaScript as automatically trusted.
+## Installation and trust
 
-Studio includes **ZD News Shaders 1**, **ZD News Shaders 2**, **Broadcast Motion** and **Chart.js**
-as offline bundles, installed and enabled on a fresh profile. Only bundle and snapshot hashes
-compiled into that Studio build grant included-plugin trust. A matching name, ID or version is
-insufficient. Included entries stay installed and can be disabled; explicit enable/default choices
-survive reload. Chart.js is the initial new-chart default unless a user already selected another
-provider or explicitly chose none. Older installed versions and authored pins remain intact.
-**Template Set → Plugins** and **Template → Plugins** show exact document requirements and usage;
-they do not grant execution permission or automatically migrate versions. Existing object options
-continue to be edited in Properties. A load failure keeps successfully verified packs available;
-use **Retry loading plugins** in Studio preferences to recover missing bundles.
+Manage versions, trust, enablement, removal and the new-chart default under **File → Preferences
+→ OGraf Studio → Plugins**. The **Plugins** pane's gear, **Manage plugin…** and **Add plugin…**
+open that page. Template Set and Template settings list document requirements and uses. Edit
+object options in Properties. Local packages use `.ogsplugin.zip`.
 
-On document load, Studio checks runtime chart pins across the entire set and opens a visible
-plugin-mismatch dialog for blocked charts; dismissing it leaves a persistent Review plugins bar.
-The dialog identifies affected templates and exact builds, can enable an already trusted build,
-or explicitly replace a pin with a trusted compatible installed renderer. It never grants trust
-to unfamiliar code. A usable older build is not a blocking mismatch. Reopening the same document
-checks again; ordinary edits and template navigation do not repeatedly open the popup.
+Fresh installations include enabled **ZD News Shaders 1**, **ZD News Shaders 2**,
+**Broadcast Motion** and **Chart.js** offline. Only pinned bundle and snapshot hashes in this
+Studio build grant bundled trust. Included entries stay installed but can be disabled. Chart.js
+defaults for new charts unless the user selected another provider or none. Explicit preferences
+survive reload. **Retry loading plugins** retries missing bundles while verified packs stay available.
 
-Plugin settings group Applications & adapters by adapter ID and distinguish upstream library
-version/publisher/license from the Studio integration code's version/publisher/license. Metadata
-is declared, not authenticated or legally verified. Update review rejects a different ID or
-identical bytes and reports component/preset changes; approval installs alongside old versions.
-Use for new charts is an explicit default change, never a current-template auto-upgrade. Full
-source/notices remain in the package, not the settings UI. API v1 cannot independently install/swap raw vendor code or
-implement commercial BYOL. Never treat a permissive library label as covering the adapter.
+Treat renderer code as trusted page-level JavaScript. A digest identifies bytes without proving
+authorship or safety. Never install unreviewed code. For a saved bundle, the operator can review
+it and choose **Review saved bundle → Trust & Install**. MCP cannot grant trust or install plugins.
 
-The **Plugins** toolbar opens the dockable pane. Choose **Charts**, a provider and exact version
-before creating from its gallery. Creation must preserve that pin. The provider's settings gear
-or **Manage plugin…** opens its installation controls, including unavailable versions. Icons are
-optional embedded PNG/WebP manifest metadata, not code or external assets.
+**Applications & adapters** groups by adapter ID and separates the declared upstream library
+version, publisher and license from the integration's. Verify both. The package contains full
+source and notices. API v1 cannot swap raw vendor code independently or implement commercial BYOL.
+Update review rejects different IDs and identical bytes, reports component/preset differences
+and installs approved versions alongside existing ones.
 
-Read `get_project include:["plugins"]` for composition catalogs: it returns manifest, digest,
-and byte counts without module source. Chart `provider` pins `{id,version,sha256}`; absent/null
-means unconfigured, not a fallback. Use only a matching snapshot already present in that composition when
-editing a chart's provider through `update_element`. Installing or choosing a new default does
-not upgrade existing charts. Unavailable/disabled/untrusted versions fail rendering and
-certification; ask the operator to review the exact version instead of silently falling back.
-When Preview & Export finds a different enabled, trusted compatible chart build, its update notice
-shows the exact old/new identities and affected charts. The operator may explicitly update the
-template; Studio validates chart types and features, preserves the old saved bundle, and records
-one undo step. Shared component instances in other templates are counted and checked; explicit
-provider overrides remain unchanged. Review the appearance after upgrading: matching declared
-features cannot guarantee identical rendering. Never treat this choice as permission to trust a
-different unreviewed plugin or silently replace the existing pin.
-For `add_layer.kind:"chart"`, provide `element.provider` explicitly from the composition's catalog.
-Never manufacture snapshots to bypass installation/trust. Unconfigured legacy charts are editable
-but fail export until repaired. Local bundles use `.ogsplugin.zip`.
+## Chart selection and playback
 
-Use `remove_plugin` with `kind: "renderer"` only for explicitly requested catalog cleanup, with an exact
-`reference:{id,version,sha256}`. Dry-run first. It refuses pins used by any layer, guide, collection
-prototype, or saved component; retarget those consumers explicitly before removal. It changes
-template source only, not machine installation, trust, or previously exported packages.
+1. In **Plugins → Charts**, choose the provider and version before creating from the gallery.
+   Icons are optional embedded PNG/WebP metadata. `ograf_get_project` with `include:["plugins"]`
+   returns the composition catalog's manifests, digests and byte counts without module source.
+2. For `add_layer` with `kind:"chart"`, set `element.provider` to an existing composition
+   reference `{id,version,sha256}`. Use an actual catalog reference when changing a provider
+   via `update_element`. Never synthesize a snapshot. A null or missing pin means unconfigured.
+   Legacy unconfigured charts remain editable but require repair before export.
+3. Studio verifies the saved pin and embedded snapshot. For a valid chart it prefers the exact
+   enabled, trusted local build. Otherwise it can silently use a verified, enabled, trusted
+   **same ID and version** build with a different digest if it supports the preset and all
+   required features. Compatible bundled alternatives are preferred. This resolves the render
+   snapshot only. It leaves the saved pin intact and grants no trust to unfamiliar embedded code.
+4. When no suitable build resolves, inspect **Review plugins**. Studio checks the whole set on
+   open. Blocked charts trigger a dialog with affected templates and builds. Dismissing it
+   leaves the review bar. Reopening checks again. Ordinary edits and navigation do not reopen it
+   repeatedly. Enable an already trusted version, review the saved bundle or explicitly choose a
+   trusted compatible replacement.
+5. A usable older build can stay in use. **Use for new charts** leaves existing pins unchanged.
+   For an explicit upgrade, review the old/new identities and affected charts in **Preview &
+   Export**. Studio checks chart types, features and shared instances in other templates, retains
+   explicit provider overrides and the prior saved bundle, and records one undo step. Check visual
+   output again even when capabilities match.
 
-An `.ogs` carries the exact renderer source/license, and exported OGraf graphics carry that
-pinned code without a local catalog or CDN dependency. A receiver opening editable source must
-approve unfamiliar code unless its exact bytes already match a verified included or trusted
-installed bundle; exported playout executes packaged code under its host's trust policy.
+Use `remove_plugin` with `kind:"renderer"` and exact `reference:{id,version,sha256}` only for
+requested source catalog cleanup. Dry-run first. Retarget layers, guides, collection prototypes
+and saved components before removing their provider. This leaves local installations, trust and
+previous exports intact.
 
-For a provider change, capture a held nonzero frame, seek backward, and certify the actual
-compiled package under the requested realtime/non-realtime profile. Provider initialization may
-be asynchronous, but subsequent frame sampling is synchronous and must use composition frames,
-not wall-clock animation. Media, effect, binding, and lifecycle contracts stay unchanged.
+Editable `.ogs` carries saved renderer source and license. Inspect the actual compiled package
+to identify the renderer shipped for playout, especially after same-version resolution. A self-contained
+export carries its renderer without a local catalog or CDN and runs under the host's trust policy.
+See `docs/RENDERER_PLUGINS.md` in the repository for bundle format and provider API.
 
-For moving shader-filled chart marks, inspect live playback and replay in addition to
-deterministic stills. Compare the raw mark mask, shader coverage and final output across raster
-tile boundaries. Base, coverage and foreground must represent one complete sampled frame before
-the painted output is published. Check Studio, standalone and coordinated exports, including
-backward/repeated non-real-time seeks and data updates. Preserve mark animations, shader fill,
-template geometry and provider pins while diagnosing artifacts; removing them can conceal the
-failure. Media fills remain supported under their existing real-time restrictions.
+## Verification
 
-Check transparent gaps between marks and outside their geometry on transparent, light and dark
-mattes; no shader tint may cover the plot rectangle or duplicate fill darken the marks. Inspect
-raw shader RGBA and the composited output. Shader output must match its canvas alpha association:
-premultiplied output requires `RGBA(0,0,0,0)` at zero coverage, with RGB associated once using final
-alpha after masking and straight-alpha effect math. Preserve partial edge opacity; alpha zero
-alone does not prove that transparent pixels contain no RGB.
+Capture a held nonzero frame, seek backward and certify the exact package for the requested
+playback profile. Initialization may be asynchronous. Subsequent samples must be synchronous
+and follow composition frames. Preserve media, effects, bindings and lifecycle behavior.
 
-Chart renderer plugins are trusted page-level JavaScript, not a sandbox. A digest proves identity, not safety
-or authorship. Do not install unreviewed downloaded code to complete an authoring task. See
-the repository's `docs/RENDERER_PLUGINS.md` for bundle format and provider API.
+For moving shader-filled chart marks, check Studio, standalone and coordinated playback, data
+updates and backward/repeated non-real-time seeks. Compare raw mark mask, shader coverage and
+foreground across raster tile boundaries. Base, coverage and foreground must share a complete
+sampled frame. Preserve mark animations, shader fill, geometry and pins while diagnosing artifacts.
+Media fills retain their real-time restrictions.
+
+Check transparent gaps on clear, light and dark mattes for tint or doubled fills. Inspect raw
+RGBA and composited output. For premultiplied output, zero coverage needs `RGBA(0,0,0,0)`.
+Associate RGB exactly once with final alpha after masking and straight-alpha effect math.
+Verify partial edge opacity too. Alpha zero alone does not prove RGB is zero.

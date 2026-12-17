@@ -3113,7 +3113,7 @@ export function createOGrafToolRecords(
         rendererPlugins: {
           apiVersion: 1,
           loadWarnings:
-            'On template/set load Studio checks exact chart renderer requirements across all templates, including inactive ones. Blocking missing/disabled/untrusted builds open a mismatch dialog; a persistent Review plugins bar remains until resolved. Trusted compatible replacements require an explicit undoable source update; unfamiliar code still requires review and trust. A working older renderer does not trigger a blocking warning just because an update exists.',
+            'Studio checks every template on load. With a verified saved pin, Studio prefers the exact enabled, trusted build and may use another verified, compatible, enabled and trusted build with the same ID and version without changing the source. Unresolved requirements open a mismatch dialog and keep Review plugins visible. Changing the saved pin requires an explicit undoable update. Unfamiliar code requires review and trust.',
           kinds: ['chart'],
           packageFiles: ['manifest.json', 'renderer.js', 'LICENSE.txt'],
           installation:
@@ -3141,7 +3141,7 @@ export function createOGrafToolRecords(
           catalogRemoval:
             'remove_plugin kind:"renderer" removes an exact unused composition snapshot by reference {id,version,sha256}. Layers, guides, prototypes and saved component definitions cannot still reference it. This never changes local installation or trust.',
           portability:
-            'Templates pin manifest, source and license bytes. Exports keep the selected exact versions; installed updates do not alter prior packages. Studio blocks disabled or untrusted providers before preview, capture and certification.',
+            'Templates pin manifest, source and license bytes. Exports embed the selected exact versions of the resolved renderers. Existing packages keep their embedded bytes. A matching version alone never grants trust.',
           clock:
             'After asynchronous create, provider renderAtFrame/update/dispose are synchronous; core supplies absolute frame timing and animation helpers.',
         },
@@ -3178,6 +3178,22 @@ export function createOGrafToolRecords(
         },
         bindings: {
           operations: ['set_layer_bindings'],
+          imageLookup: {
+            mode: 'embedded-name',
+            label: 'Match by name',
+            targets: ['src', 'items.<itemId>.src'],
+            binding: { fieldKey: 'homeLogo', targetProperty: 'src', imageLookup: 'embedded-name' },
+            ruleAction: {
+              type: 'property',
+              targetProperty: 'src',
+              value: 'Macau.png',
+              imageLookup: 'embedded-name',
+            },
+            behavior:
+              'Optional on image sources in set_layer_bindings and set_layer_visual_rules. A valueMap entry wins first. Otherwise the first exact image name or original filename in the target composition wins. An unknown bare name leaves the source unchanged. Explicit references still work. Omit imageLookup for ordinary sources.',
+            editor:
+              'Properties > Data Bindings > Image lookup changes Test Data when you pick an embedded image. Use Data > Fields for the saved default. In Playout Controls or standalone HTML, Choose image replaces an image field for playback.',
+          },
           dataConnections: {
             operations: ['set_data_connection', 'remove_data_connection'],
             read: 'ograf_get_project include:["dataConnections","dataFields"]',
@@ -3214,6 +3230,8 @@ export function createOGrafToolRecords(
           },
           visualRules: {
             operation: 'set_layer_visual_rules',
+            imageLookup:
+              'Use imageLookup:"embedded-name" on a property action targeting an image source. See bindings.imageLookup.',
             triggers: [
               'data',
               'hover',
@@ -3513,8 +3531,16 @@ export function createOGrafToolRecords(
             scopes: {
               studio: {
                 label: 'OGraf Studio',
-                sections: ['workspace', 'export', 'assistant', 'plugins', 'nodos'],
-                changes: 'immediate-user-preferences',
+                sections: ['workspace', 'network', 'export', 'assistant', 'plugins', 'nodos'],
+                changes: 'immediate-except-network',
+                network: {
+                  entryPoint: 'File > Preferences > Network',
+                  modes: ['localhost', 'auto', 'custom'],
+                  changes: 'staged-until-apply',
+                  storage: 'standalone-user-profile',
+                  detail:
+                    'Standalone Studio with shared playout enabled. Apply saves access and local Dock pairing for this user. Changing address moves playout and refreshes links and QR codes. The editor and MCP stay on loopback. Remote Docks and the full Controller always require pairing. No MCP operation changes network preferences.',
+                },
                 storage: 'browser-origin-profile-or-standalone-user-workspace-profile',
                 detail:
                   'Workspace and export defaults save automatically for this user. The Export section sets the initial scope and file format. These preferences do not enter .ogs source, template undo history or rendered output.',
@@ -4134,6 +4160,7 @@ export function createOGrafToolRecords(
               fieldType: field?.type ?? null,
               targetProperty: binding.targetProperty,
               sourcePath: binding.sourcePath ?? [],
+              ...(binding.imageLookup ? { imageLookup: binding.imageLookup } : {}),
             };
           });
           const tags = layer.semantics.tags.map((tag) => tag.toLocaleLowerCase());

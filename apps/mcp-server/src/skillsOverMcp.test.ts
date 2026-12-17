@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import JSZip from 'jszip';
 import type { AddressInfo } from 'node:net';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -84,19 +86,28 @@ it('discovers and reads the bundled skill while continuing to serve older MCP cl
     const list = await request<{ skills: SkillManifestEntry[] }>(endpoint, 'skills/list');
     expect(list.error).toBeUndefined();
     expect(list.result.skills).toHaveLength(1);
-    const skill = list.result.skills[0];
-    expect(skill?.uri).toBe(skillUri);
-    expect(skill?.frontmatter.name).toBe('ograf-authoring');
+    const skill = list.result.skills[0]!;
+    expect(skill.uri).toBe(skillUri);
+    expect(skill.frontmatter.name).toBe('ograf-authoring');
     const entry = await request<{ skill: SkillManifestEntry }>(endpoint, 'skills/get', {
       uri: skillUri,
     });
     expect(entry.error).toBeUndefined();
     expect(entry.result.skill).toEqual(skill);
 
-    for (const [uri, heading] of [
-      [skillUri, '# OGraf Authoring'],
-      [referenceUri, '# Local editor and MCP setup'],
-    ]) {
+    const archive = await JSZip.loadAsync(
+      await readFile(
+        new URL('../../../skills/ograf-authoring/ograf-authoring.zip', import.meta.url),
+      ),
+      { checkCRC32: true },
+    );
+    const files = Object.values(archive.files).filter((entry) => !entry.dir);
+    const markdown = [];
+    expect(skill.resources.map(({ uri }) => uri).sort()).toEqual(
+      files.map((entry) => 'skill://' + entry.name).sort(),
+    );
+    for (const resource of files) {
+      const uri = 'skill://' + resource.name;
       const read = await request<{ contents: Array<{ uri: string; text: string }> }>(
         endpoint,
         'resources/read',
@@ -106,8 +117,11 @@ it('discovers and reads the bundled skill while continuing to serve older MCP cl
       expect(read.result.contents).toHaveLength(1);
       const file = read.result.contents[0]!;
       expect(file.uri).toBe(uri);
-      expect(file.text).toContain(heading);
-      expect(skill?.resources.find((resource) => resource.uri === uri)).toEqual({
+      expect(file.text).toBe(await resource.async('string'));
+      if (resource.name.endsWith('.md')) markdown.push(file.text);
+      if (uri === skillUri) expect(file.text).toContain('# OGraf Authoring');
+      if (uri === referenceUri) expect(file.text).toContain('# Local editor and MCP setup');
+      expect(skill.resources.find((entry) => entry.uri === uri)).toEqual({
         uri,
         digest: `sha256:${createHash('sha256').update(file.text).digest('hex')}`,
         size: Buffer.byteLength(file.text),
@@ -120,8 +134,23 @@ it('discovers and reads the bundled skill while continuing to serve older MCP cl
     expect(missing.error?.code).toBe(-32602);
 
     await legacy.connect(new StreamableHTTPClientTransport(endpoint));
+    const release = JSON.parse(
+      await readFile(new URL('../../../package.json', import.meta.url), 'utf8'),
+    );
+    expect(legacy.getServerVersion()?.version).toBe(release.version);
+    expect(await archive.file('ograf-authoring/SKILL.md')!.async('string')).toContain(
+      '# OGraf Authoring ' + release.version + '\n',
+    );
     const tools = await legacy.listTools();
     expect(tools.tools.map((tool) => tool.name)).toContain('ograf_get_capabilities');
+    const guide = markdown.join('\n');
+    for (const tool of tools.tools) {
+      expect(guide, `Missing authoring guidance for ${tool.name}`).toMatch(
+        new RegExp('\\b' + tool.name + '\\b'),
+      );
+    }
+    expect(guide).toContain('imageLookup');
+    expect(guide).toContain('Shared Live');
     const capabilities = await legacy.callTool({
       name: 'ograf_get_capabilities',
       arguments: { sections: ['editor'] },

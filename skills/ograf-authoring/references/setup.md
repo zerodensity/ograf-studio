@@ -3,6 +3,9 @@
 Read this reference when the `ograf-editor` MCP dependency is unavailable, the editor bridge is
 disconnected, or a local AI client needs the matching skill and MCP configuration.
 
+For Network preferences, local and LAN addresses, OBS/vMix, pairing and Stream Deck,
+see [Shared Live](./shared-playout.md).
+
 ## Install the bundled skill
 
 In a supported interactive local Claude Code session, connect directly to Studio over HTTP.
@@ -131,17 +134,21 @@ an exposed network server.
 
 ## Assistant context and large results
 
-The built-in assistant pages large tool results rather than cutting serialized JSON. Use
-`ograf_read_result_page` to inspect referenced fields, array items or string chunks. Pages retain
-the original snapshot and revision; they do not execute the source mutation again. Treat expired
-or evicted result IDs as unavailable and read current scene state before editing.
+The built-in assistant pages large results. External MCP calls retain their ordinary response shape.
+Use `ograf_read_result_page` to inspect a snapshot without repeating a change.
 
-External MCP responses keep their existing default shape. The result reader also provides opt-in
-paging for allowed read-only source tools. Studio's **Preferences → OGraf Studio → AI assistant**
-offers optional token budgets for its built-in agent. Automatic planning uses model metadata when
-available, otherwise a reported estimate; explicit overrides do not enlarge an advertised capacity.
-The full server-session conversation remains available when old turns leave the active model
-request. Neither chat history nor these editor preferences is embedded into `.ogs` or OGraf output.
+- Start a paged read with `sourceTool` and `input`, for example
+  `{"sourceTool":"ograf_get_project","input":{"sessionId":"editor","include":["layers"]}}`.
+  Only read-only tools are eligible.
+- Continue with the returned `resultId`, `path` segments and `offset`. Use `limit` or
+  `maxTokens` (128–65,536) to bound a page. A snapshot keeps its original revision.
+  Results expire after at most 30 minutes and may be evicted sooner (64 entries, 128 MiB
+  estimated memory). Reread current state if unavailable. Never replay a mutation for paging.
+
+**Preferences → OGraf Studio → AI assistant** offers optional token budgets. Automatic planning
+uses model metadata or a reported estimate. Overrides cannot enlarge model capacity. Server
+session history remains available beyond the active context. These preferences and chat
+history stay outside projects and exports. Saved authoring prompts are separate metadata.
 
 ## Workspace confinement
 

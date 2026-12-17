@@ -5,6 +5,7 @@ import {
   type SkillCatalog,
 } from '@modelcontextprotocol/server/ext/skills';
 import JSZip from 'jszip';
+import limits from './authoringSkillLimits.json' with { type: 'json' };
 
 const sourceArchive = new URL(
   '../../../skills/ograf-authoring/ograf-authoring.zip',
@@ -12,8 +13,7 @@ const sourceArchive = new URL(
 );
 const skillName = 'ograf-authoring';
 const skillRoot = `${skillName}/`;
-const maxConnectorFileBytes = 100_000;
-const maxConnectorSkillBytes = 400_000;
+const { maxConnectorFileBytes, maxConnectorSkillBytes } = limits;
 
 /** Use the same packaged bytes for MCP resources and the downloadable skill. */
 export async function loadAuthoringSkills(

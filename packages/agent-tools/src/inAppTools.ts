@@ -62,11 +62,11 @@ const IN_APP_DESCRIPTIONS: Record<string, string> = {
   ograf_apply_operations: 'Atomic apply/dry-run/preview/propose(Accept/Reject).',
   ograf_validate_project:
     'Advisory semantic/field/text/broadcast QA; uncertified. check=design: QA+IDs, includeStrip=frames. check=text: browser fit/overflow/clipping of layerId at frame.',
-  ograf_undo: 'Undo agent transaction. direction=redo: redo it.',
+  ograf_undo: 'Undo or redo an agent edit.',
   ograf_get_template_set: 'Set/revision; opt-in projects/usage; IDs/offset/limit.',
   ograf_update_template_set:
     'Set revision; read templateSets capabilities; confirm removal/replacement; UI files.',
-  ograf_read_result_page: 'Retained JSON: resultId/path/offset; Studio owner/budget.',
+  ograf_read_result_page: 'Read retained JSON by resultId/path/offset.',
   ograf_get_playout:
     'Revision/readiness/current/pending/errors/tickers; target:preview=Studio; live(default)=independent.',
   ograf_control_playout:
