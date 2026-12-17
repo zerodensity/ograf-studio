@@ -79,6 +79,46 @@ async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin 
     await send('Page.enable');
     await send('Page.navigate', { url: dockUrl });
     await authorized(dockUrl);
+    await waitFor('the Dock preview and shared controls', () =>
+      evaluate(() => document.querySelectorAll('#dock-transport .deck-row').length === 2),
+    );
+    await evaluate(() => {
+      const select = document.querySelector('#dock-workflow');
+      select.value = 'single';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // CSS can hide the actual Program buttons even when both decks are mounted.
+    for (const width of [960, 578, 960]) {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height: 720,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await waitFor(`Single monitor controls and fields at ${width}px`, () =>
+        evaluate((wide) => {
+          const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+          const preview = rect('#preview-stage');
+          const local = rect('#dock-transport [data-deck="preview"] button');
+          const program = rect('#dock-transport [data-deck="program"] button');
+          const take = rect('#dock-program-take');
+          const fields = rect('#operator-fields');
+          return (
+            preview?.width > 0 &&
+            local?.width > 0 &&
+            program?.width > 0 &&
+            take?.width > 0 &&
+            local.top >= preview.bottom &&
+            program.top > local.top &&
+            take.bottom <= innerHeight &&
+            rect('#stage').width === 0 &&
+            (wide ? fields.left >= preview.right - 1 : fields.top >= take.bottom)
+          );
+        }, width >= 660),
+      );
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
+    console.log('Single monitor keeps Preview and Program controls visible across Dock widths.');
     await waitFor('the local Dock to follow playout before changing its access', () =>
       evaluate(() => !!document.querySelector('#layout[data-revision]')),
     );

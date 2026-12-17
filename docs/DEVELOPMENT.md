@@ -172,6 +172,17 @@ copy of the graphic that the page loads for itself, off air; the **Preview** set
 its commands on that copy only and sends nothing to the server, so no other page sees them. The
 dock therefore runs two copies of the graphic.
 
+Single monitor keeps both control rows available below Preview. The CSS container measures the
+workspace after the Templates pane is laid out. It moves properties into a separate scrollable
+column at 660 CSS pixels without recreating the players or inputs.
+
+A standalone Dock Take with changed fields and a different target step submits one
+`{ kind: "take", goto, data }` command. The server checks the revision, exposed fields and
+journal capacity before accepting either change. It emits the existing `update` and `play`
+entries in order and acknowledges their last revision. A duplicate request reuses that receipt.
+A change on the same step uses only `update`, and a step-only Take uses `play` with `goto`.
+Plain sets use `take-template` and coordinated states use `transition.take` as before.
+
 The fixed operator and dock entry points are `/control/` and `/dock/` on the shared playout
 listener. A Dock browser connecting directly from the Studio computer opens without a code.
 Enable **Require pairing for local Dock** in **File → Preferences → Network** or start Studio

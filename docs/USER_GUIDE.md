@@ -699,10 +699,24 @@ sets:
 - **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
   them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
 
-In the OBS or vMix dock, choose **View → Single monitor** to rehearse in **Preview**. For template
-sets, **Take to Program** puts the selected template on air. Choose **Preview + Program**
-to see both monitors and use the full Program controls. The dock remembers the view in this browser.
-Switching views preserves playback and data drafts on both monitors.
+In the OBS or vMix dock, choose **View → Single monitor** to watch Preview while keeping both
+sets of controls visible. The green **Preview** row rehearses locally. The red **Program** row
+controls the live output. Check the status next to each row before pressing a button.
+
+1. Select a template or press **Take In** in Preview. Edit the properties and use **Preview data**
+   or the Preview lane's **Update** button to inspect the result.
+2. Press **Take to Program** when ready. A standalone graphic goes to the rehearsed step with
+   the edited fields. If Program is already on that step, only the changed fields are sent.
+   Take is disabled when Preview is empty or there is no change to send.
+3. For a set without Transition Logic, Take starts the selected template at its authored entrance.
+   For a coordinated set, Take runs the selected lane's transition. Use the Program row to
+   update the on-air graphic or **Take Out** while keeping Preview available.
+
+When at least 660 pixels remain beside Templates, Preview and both control rows stay on the
+left and **Properties** scrolls independently on the right. In a narrower dock the properties
+move below the controls. Resizing or collapsing Templates changes the layout automatically.
+Choose **Preview + Program** to watch both monitors. The dock remembers the view in this
+browser and preserves playback and field edits when switching views.
 
 **Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
 as changed; **Update data** then sends them to the Live session. In a template set, each lane has
