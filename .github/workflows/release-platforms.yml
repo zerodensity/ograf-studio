@@ -17,7 +17,7 @@ on:
 
 concurrency:
   group: standalone-release-${{ inputs.tag || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -134,7 +134,7 @@ jobs:
       matrix:
         include:
           - { target: macos-x64, runner: macos-15-intel }
-          - { target: macos-arm64, runner: macos-15 }
+          - { target: macos-arm64, runner: macos-26 }
           - { target: linux-x64, runner: ubuntu-24.04 }
           - { target: linux-arm64, runner: ubuntu-24.04-arm }
     steps:
