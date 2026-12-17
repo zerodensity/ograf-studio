@@ -82,6 +82,8 @@ const commandSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('stop') }),
   z.strictObject({ kind: z.literal('update'), data: commandData }),
   z.strictObject({ kind: z.literal('action'), actionId: ID, payload: commandData.optional() }),
+  // A standalone Take is admitted once but replays as the existing update and play commands.
+  z.strictObject({ kind: z.literal('take'), goto: z.int().nonnegative(), data: commandData }),
 ]);
 
 const requestSchema = z.strictObject({
@@ -195,7 +197,8 @@ const takeTemplateSchema = z.strictObject({
   data: commandData.optional(),
 });
 
-type Command = z.infer<typeof commandSchema>;
+type SubmittedCommand = z.infer<typeof commandSchema>;
+type Command = Exclude<SubmittedCommand, { kind: 'take' }>;
 type JournalEntry = { revision: number; command: Command };
 type FeedTarget = z.infer<typeof feedTargetSchema>;
 type FeedEntry = z.infer<typeof feedSchema> & { sequence: number };
@@ -208,6 +211,7 @@ type PreparedPackage = {
   manifestUrl: string;
   studioManifestUrl: string;
   bytes: number;
+  stepCount?: number;
   dataKeys: Set<string>;
   actionIds: Set<string>;
   slotStates: Map<string, Set<string>>;
@@ -219,7 +223,7 @@ type Publication = PreparedPackage & {
   revisionOffset: number;
   manifestRevision?: number;
   commands: JournalEntry[];
-  receipts: Map<string, JournalEntry>;
+  receipts: Map<string, { revision: number; command: SubmittedCommand }>;
   journalBytes: number;
   feeds: Map<string, RetainedFeed>;
   feedSequence: number;
@@ -890,17 +894,32 @@ export function createSharedPlayoutHost(
     if (expectedRevision !== revision)
       throw new PlayoutError(409, 'Playout revision changed.', revision);
     if (
-      (command.kind === 'update' &&
+      ((command.kind === 'update' || command.kind === 'take') &&
         Object.keys(command.data).some((key) => !publication.dataKeys.has(key))) ||
       (command.kind === 'action' && !publication.actionIds.has(command.actionId))
     )
       throw new PlayoutError(400, 'The published graphic does not expose that field or action.');
 
-    const entry = { revision: revision + 1, command };
-    const serialized = JSON.stringify(entry);
-    const bytes = Buffer.byteLength(serialized);
+    const commands: Command[] = [];
+    if (command.kind === 'take') {
+      if (plainSet || (publication.slotStates.size && publication.actionIds.has('transition.take')))
+        throw new PlayoutError(400, 'Use the template or lane Take for a template set.');
+      if (publication.stepCount !== undefined && command.goto >= publication.stepCount)
+        throw new PlayoutError(400, 'The published graphic does not expose that step.');
+      if (Object.keys(command.data).length) commands.push({ kind: 'update', data: command.data });
+      commands.push({ kind: 'play', goto: command.goto });
+    } else commands.push(command);
+
+    // Check the entire request before mutating the journal, feeds or receipts.
+    const lastRevision = revision + commands.length;
+    const entries = commands.map((command, index) => ({ revision: revision + index + 1, command }));
+    const bytes = entries.reduce(
+      (total, entry) => total + Buffer.byteLength(JSON.stringify(entry)),
+      0,
+    );
     if (
-      publication.commands.length >= cap.maxCommands ||
+      !Number.isSafeInteger(lastRevision) ||
+      publication.commands.length + entries.length > cap.maxCommands ||
       publication.journalBytes + bytes > cap.maxJournalBytes
     )
       throw new PlayoutError(
@@ -909,14 +928,16 @@ export function createSharedPlayoutHost(
         revision,
       );
 
-    publication.commands.push(entry);
-    publication.receipts.set(requestId, entry);
+    publication.commands.push(...entries);
+    publication.receipts.set(requestId, { revision: lastRevision, command });
     publication.journalBytes += bytes;
-    invalidateFeeds(publication, command);
-    const event = JSON.stringify({ publicationId, ...entry });
-    for (const subscriber of subscribers.keys())
-      writeToSubscriber(subscriber, `event: command\ndata: ${event}\n\n`);
-    response.json({ revision: entry.revision });
+    for (const entry of entries) invalidateFeeds(publication, entry.command);
+    for (const entry of entries) {
+      const event = JSON.stringify({ publicationId, ...entry });
+      for (const subscriber of subscribers.keys())
+        writeToSubscriber(subscriber, `event: command\ndata: ${event}\n\n`);
+    }
+    response.json({ revision: lastRevision });
   }
 
   function storedPackages(
@@ -1012,6 +1033,7 @@ export function createSharedPlayoutHost(
       manifestUrl: new URL(`/s/${assetToken}/package/${manifestPath}`, base).href,
       studioManifestUrl: `${studioApiPath}/packages/${assetToken}/${manifestPath}`,
       bytes,
+      stepCount: typeof manifest.stepCount === 'number' ? manifest.stepCount : undefined,
       dataKeys: new Set(Object.keys(manifest.schema?.properties ?? {})),
       actionIds: new Set(manifest.customActions?.map(({ id }) => id)),
       slotStates: new Map(

@@ -1378,6 +1378,116 @@ describe('shared playout host', () => {
     expect((await state()).feeds).toEqual([]);
   });
 
+  it('admits a standalone Dock Take once and replays ordinary data and step commands', async () => {
+    const { editor } = await setup(undefined, 0, { requireDockPairing: false });
+    const { publicationId, dockUrl, viewerUrl } = await publish(editor, {
+      ...pkg,
+      manifest: { ...pkg.manifest, stepCount: 3 },
+    });
+    const data = { headline: 'Preview edit' };
+    const request = {
+      publicationId,
+      requestId: 'take',
+      expectedRevision: 1,
+      command: { kind: 'take', goto: 2, data },
+    };
+    const send = (body: unknown) => post(dockUrl + 'command', body, new URL(dockUrl).origin);
+    const state = async () => (await fetch(viewerUrl + 'state')).json();
+    const feed = await post(editor + 'api/shared-playout/feed', {
+      publicationId,
+      target: { kind: 'graphic' },
+      data: { headline: 'Old', subtitle: 'Keep' },
+    });
+    expect(feed.status).toBe(200);
+    const before = await state();
+    for (const command of [
+      { ...request.command, data: { hidden: 'private' } },
+      { ...request.command, goto: -1 },
+      { ...request.command, goto: 3 },
+      { ...request.command, delta: 1 },
+    ])
+      expect((await send({ ...request, command })).status).toBe(400);
+    expect((await send({ ...request, expectedRevision: 0 })).status).toBe(409);
+    expect(await state()).toEqual(before);
+
+    const stream = await openEvents(viewerUrl + 'events');
+    try {
+      expect(await stream.next()).toEqual({ type: 'snapshot', data: before });
+      expect(await (await send(request)).json()).toEqual({ revision: 3 });
+      const entries = [
+        { revision: 2, command: { kind: 'update', data } },
+        { revision: 3, command: { kind: 'play', goto: 2 } },
+      ];
+      for (const entry of entries)
+        expect(await stream.next()).toEqual({ type: 'command', data: { publicationId, ...entry } });
+      expect(await (await send(request)).json()).toEqual({ revision: 3 });
+      expect((await send({ ...request, command: { ...request.command, data: {} } })).status).toBe(
+        409,
+      );
+      const after = await state();
+      expect(after.revision).toBe(3);
+      expect(after.commands).toEqual([autoplay, ...entries]);
+      expect(after.feeds[0].data).toEqual({ subtitle: 'Keep' });
+    } finally {
+      await stream.close();
+    }
+  });
+
+  // Each limit admits the initial play and either one of the two new commands alone.
+  it.each([{ maxCommands: 2 }, { maxJournalBytes: 130 }])(
+    'keeps both halves of a standalone Take out of a full journal (%o)',
+    async (limits) => {
+      const { editor } = await setup(limits);
+      const { publicationId, operatorUrl, viewerUrl } = await publish(editor);
+      const request = {
+        publicationId,
+        requestId: 'take',
+        expectedRevision: 1,
+        command: { kind: 'take', goto: 0, data: { headline: 'Hello' } },
+      };
+      const send = (body: unknown) => post(operatorUrl + 'command', body);
+      const state = async () => (await fetch(viewerUrl + 'state')).json();
+      const feed = await post(editor + 'api/shared-playout/feed', {
+        publicationId,
+        target: { kind: 'graphic' },
+        data: { headline: 'Keep' },
+      });
+      expect(feed.status).toBe(200);
+      const before = await state();
+      expect((await send(request)).status).toBe(409);
+      expect(await state()).toEqual(before);
+      // The failed request has no receipt. An empty patch needs just one entry.
+      expect(
+        await (await send({ ...request, command: { ...request.command, data: {} } })).json(),
+      ).toEqual({ revision: 2 });
+      expect((await state()).commands).toEqual([
+        autoplay,
+        { revision: 2, command: { kind: 'play', goto: 0 } },
+      ]);
+    },
+  );
+
+  it.each([
+    coordinatedPkg,
+    {
+      plainSet: { activeTemplateId: 'first', templates: [{ ...pkg, id: 'first', name: 'First' }] },
+    },
+  ])('keeps standalone Take separate from template and lane routing', async (body) => {
+    const { editor } = await setup();
+    const { publicationId, operatorUrl, viewerUrl } = await publish(editor, body);
+    const request = {
+      publicationId,
+      requestId: 'take',
+      expectedRevision: 1,
+      command: { kind: 'take', goto: 0, data: {} },
+    };
+    expect((await post(operatorUrl + 'command', request)).status).toBe(400);
+    expect(await (await fetch(viewerUrl + 'state')).json()).toMatchObject({
+      revision: 1,
+      commands: [autoplay],
+    });
+  });
+
   it('fans out one ordered journal and makes stale or duplicated commands safe', async () => {
     const { editor } = await setup();
     const { publicationId, viewerUrl, operatorUrl } = await publish(editor);

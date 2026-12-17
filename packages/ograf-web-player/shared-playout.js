@@ -11,6 +11,7 @@ const retryPreview = document.querySelector('#retry-preview');
 const controls = document.querySelector('#controls');
 const dockTransport = document.querySelector('#dock-transport');
 const operatorFields = document.querySelector('#operator-fields');
+const deckRows = new Map();
 const moveControls = document.querySelector('#move-controls');
 const previewStep = document.querySelector('#preview-step');
 const fullscreen = document.querySelector('#fullscreen');
@@ -104,6 +105,9 @@ function singleDockWorkflow() {
 function showDockWorkflow(value) {
   const mode = value === 'single' ? 'single' : 'dual';
   layout.dataset.dockWorkflow = dockWorkflow.value = mode;
+  for (const { group, action, fields } of deckRows.values()) {
+    if (action) (singleDockWorkflow() ? group : fields).append(action);
+  }
   fitStage();
   refreshForms();
   refreshStatus();
@@ -156,6 +160,13 @@ function refreshStatus() {
   if (!controls.hidden && controlsPosition) placeControls(controlsPosition);
   previewStep.textContent = programState.textContent = stepText(player, currentStep);
   previewState.textContent = stepText(preview?.player, preview?.currentStep, 'Showing', 'Empty');
+  for (const [deck, row] of deckRows) {
+    const local = deck === previewDeck;
+    const state = local ? previewState.textContent : programState.textContent;
+    const name = dockInventory && (local ? preview?.player : player)?.manifest.name;
+    row.status.textContent = row.laneStatus?.() ?? (name ? `${name} · ${state}` : state);
+    row.status.title = row.status.textContent;
+  }
   if (preview || nativeCue) layout.dataset.preview = '';
   else delete layout.dataset.preview;
   stage.dataset.switching = String(!player && publicationId !== announcedPublicationId);
@@ -179,6 +190,7 @@ function refreshStatus() {
   ]) {
     button.disabled =
       button.dataset.unavailable === 'true' ||
+      (button.id === 'dock-program-take' && Boolean(preview?.busy)) ||
       (button.dataset.deck === 'preview'
         ? !preview || preview.busy || Boolean(nativeCue) || Boolean(templateTake)
         : !ready ||
@@ -960,6 +972,9 @@ function propertiesFor(schema, values) {
 function publicValue(schema, value) {
   if (Array.isArray(value)) return value.map((item) => publicValue(schema?.items, item));
   if (!value || typeof value !== 'object' || !schema?.properties) return value;
+  // An open object with no declared children carries arbitrary records (for
+  // example ticker items). Projecting it onto an empty key list erases the feed.
+  if (schema.additionalProperties !== false && !Object.keys(schema.properties).length) return value;
   return Object.fromEntries(
     Object.entries(schema.properties)
       .filter(([key]) => Object.hasOwn(value, key))
@@ -1305,6 +1320,7 @@ function dataFields(container, schema, initial, onLaneChange) {
     });
   }
   return {
+    changed: () => [...fields.values()].some((field) => field.changed()),
     read(changesOnly) {
       return Object.fromEntries(
         [...fields]
@@ -1460,6 +1476,12 @@ function deckRow(deck) {
     group.className += ' deck-row';
     group.setAttribute('role', 'group');
     group.setAttribute('aria-label', local ? 'Preview playback' : 'Program playback');
+    const heading = element('div');
+    heading.className = 'dock-deck-heading';
+    const status = element('span');
+    heading.append(element('strong', local ? 'Preview' : 'Program'), status);
+    group.append(heading);
+    deckRows.set(deck, { group, status });
   }
   return group;
 }
@@ -1468,6 +1490,15 @@ function deckButton(deck, label, run) {
   const result = button(label, run);
   if (dock) result.dataset.deck = deck === previewDeck ? 'preview' : 'program';
   return result;
+}
+
+// Keep action parameters with the properties. Move the same trigger with its
+// deck on a layout change, without rebuilding a form or losing an edit.
+function appendAction(fields, deck, run) {
+  const action = deckButton(deck, deck === previewDeck ? 'Preview action' : 'Run action', run);
+  const row = deckRows.get(deck);
+  if (row) Object.assign(row, { action, fields });
+  (row && singleDockWorkflow() ? row.group : fields).append(action);
 }
 
 function mountLaneControls(lanes, actions) {
@@ -1491,10 +1522,19 @@ function mountLaneControls(lanes, actions) {
   const slot = (deck) => deck.slots()?.[lane.select.value];
   const onAir = (deck) => slot(deck)?.incoming ?? slot(deck)?.current;
   const active = () => onAir(programDeck);
+  function laneState(deck) {
+    const selection = onAir(deck);
+    const labels = lanes[lane.select.value]?.properties?.stateId?.gddOptions?.labels;
+    if (!selection) return deck === previewDeck ? 'Empty' : 'Off air';
+    const stateName = labels?.[selection.stateId] ?? selection.stateId;
+    return deck === previewDeck ? `Showing: ${stateName}` : `On air: ${stateName}`;
+  }
   const transports = decks().map((deck) => {
     const buttons = deckRow(deck);
     const programLane = dock && deck === programDeck;
-    if (programLane) buttons.className += ' dock-program-lane';
+    if (dock)
+      deckRows.get(deck).laneStatus = () =>
+        `${lanes[lane.select.value]?.title || lane.select.value} · ${laneState(deck)}`;
     const take = deckButton(deck, 'Take', () => {
       const values = deck.values(form);
       deck.run(
@@ -1559,10 +1599,7 @@ function mountLaneControls(lanes, actions) {
 
   const refresh = () => {
     const selection = active();
-    const labels = lanes[lane.select.value]?.properties?.stateId?.gddOptions?.labels;
-    laneStatus.textContent = selection
-      ? `On air: ${labels?.[selection.stateId] ?? selection.stateId}`
-      : 'Off air';
+    laneStatus.textContent = laneState(programDeck);
     for (const transport of transports) transport.refresh();
     if (selection?.stateId === state.select.value) form.refresh(selection.data ?? {});
     refreshStatus();
@@ -1649,21 +1686,67 @@ function mountSingleControls(schema) {
       },
     };
   });
-  const refreshTransport = () => {
-    for (const { refresh } of transports) refresh();
-  };
-  if (!Object.keys(schema?.properties ?? {}).length) return refreshTransport;
-  const fields = panel('Data');
-  const fieldHost = element('div');
-  fieldHost.className = 'preview-data-form';
-  const form = dataFields(fieldHost, schema, data);
-  fields.append(fieldHost);
-  for (const { deck, buttons } of transports) {
-    (dock ? buttons : fields).append(deckUpdateButton(deck, deck, form));
+  let form;
+  let take;
+  const mayTake = () =>
+    singleDockWorkflow() &&
+    preview?.currentStep !== undefined &&
+    !preview.busy &&
+    (currentStep !== preview.currentStep || form?.changed());
+  function refreshTake() {
+    if (!take) return;
+    take.dataset.unavailable = String(!mayTake());
+    take.title =
+      preview?.currentStep === undefined
+        ? 'Play the graphic in Preview first'
+        : currentStep === preview.currentStep && !form?.changed()
+          ? 'Program is already on this step and no fields have changed'
+          : 'Send the previewed step and edited fields to Program';
+  }
+  if (Object.keys(schema?.properties ?? {}).length) {
+    const fields = panel('Data');
+    const fieldHost = element('div');
+    fieldHost.className = 'preview-data-form';
+    form = dataFields(fieldHost, schema, data);
+    fields.append(fieldHost);
+    for (const { deck, buttons } of transports)
+      (dock ? buttons : fields).append(deckUpdateButton(deck, deck, form));
+    if (dock && preview) {
+      const fieldEdited = () => {
+        if (!singleDockWorkflow() || !take || take.dataset.unavailable === String(!mayTake()))
+          return;
+        refreshTake();
+        refreshStatus();
+      };
+      fieldHost.addEventListener('input', fieldEdited);
+      fieldHost.addEventListener('change', fieldEdited);
+    }
+  }
+
+  // A rehearsal can be on the same step as Program. Advancing with Next
+  // in that case would advance the live graphic or take it off air.
+  if (dock && preview) {
+    take = deckButton(programDeck, 'Take to Program', () => {
+      if (!mayTake()) return;
+      const values = form?.read(true) ?? {};
+      const goto = preview.currentStep;
+      if (!Object.keys(values).length) {
+        if (goto !== currentStep) programDeck.run({ kind: 'play', goto });
+      } else if (goto === currentStep) {
+        programDeck.run({ kind: 'update', data: values }, form);
+      } else {
+        programDeck.run({ kind: 'take', goto, data: values }, form);
+      }
+    });
+    take.id = 'dock-program-take';
   }
   return () => {
-    refreshTransport();
-    form.refresh(data);
+    for (const { refresh } of transports) refresh();
+    form?.refresh(data);
+    if (take && singleDockWorkflow()) {
+      if (!dockTransport.contains(take)) dockTransport.append(take);
+      refreshTake();
+    } else take?.remove();
   };
 }
 
@@ -1691,18 +1774,11 @@ function mountCustomActions(actions) {
     );
   }
   choice.select.addEventListener('change', () => showFields());
-  group.append(
-    choice.field,
-    fieldsHost,
-    ...decks().map((deck) =>
-      deckButton(deck, deck === previewDeck ? 'Preview action' : 'Run action', () => {
-        deck.run(
-          { kind: 'action', actionId: choice.select.value, payload: form.read(false) },
-          form,
-        );
-      }),
-    ),
-  );
+  group.append(choice.field, fieldsHost);
+  for (const deck of decks())
+    appendAction(group, deck, () =>
+      deck.run({ kind: 'action', actionId: choice.select.value, payload: form.read(false) }, form),
+    );
   showFields();
 }
 
@@ -1776,14 +1852,11 @@ function mountNativeDeckControls(kind, copy) {
     const actionFields = element('div');
     actionFields.className = 'dock-native-action-fields';
     actionFields.dataset.deck = kind;
-    actionFields.append(
-      choice.field,
-      actionHost,
-      deckButton(local ? previewDeck : programDeck, local ? 'Preview action' : 'Run action', () =>
-        deck.run(
-          { kind: 'action', actionId: choice.select.value, payload: actionForm.read(false) },
-          actionForm,
-        ),
+    actionFields.append(choice.field, actionHost);
+    appendAction(actionFields, identity, () =>
+      deck.run(
+        { kind: 'action', actionId: choice.select.value, payload: actionForm.read(false) },
+        actionForm,
       ),
     );
     group.append(actionFields);
@@ -1813,6 +1886,7 @@ function mountNativeDockControls() {
 
 function clearOperatorControls() {
   clearDockTemplates();
+  deckRows.clear();
   dockTransport.replaceChildren();
   operatorFields.replaceChildren();
   refreshForms = () => {};
@@ -1876,7 +1950,17 @@ async function sendPreviewCommand(command) {
   refreshStatus();
   try {
     const change = await runCommandOn(copy.player, command, {});
-    if ('currentStep' in change) copy.currentStep = change.currentStep;
+    if ('currentStep' in change) {
+      copy.currentStep = change.currentStep;
+      // The initial plain-set candidate can be rehearsed with Preview Take In
+      // without clicking its already selected card first.
+      if (
+        copy.templateId &&
+        copy.currentStep !== undefined &&
+        copy.templateId === dockInventory?.activeTemplateId
+      )
+        copy.prepared = true;
+    }
     if (change.data) copy.data = { ...copy.data, ...change.data };
   } catch (error) {
     if (preview === copy)

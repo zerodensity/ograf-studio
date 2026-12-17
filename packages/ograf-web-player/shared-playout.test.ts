@@ -55,14 +55,18 @@ class TestNode {
     this.listeners.get(type)?.delete(listener);
   }
   emit(type: string, event: Record<string, unknown> = {}) {
-    const emitted = { preventDefault: vi.fn(), target: this, currentTarget: this, ...event };
+    const emitted = { preventDefault: vi.fn(), target: this, ...event, currentTarget: this };
     for (const listener of this.listeners.get(type) ?? []) listener(emitted);
+    if (type === 'input' || type === 'change') this.parent?.emit(type, emitted);
   }
   click() {
     this.emit('click');
   }
   append(...children: TestNode[]) {
-    for (const child of children) child.parent = this;
+    for (const child of children) {
+      child.remove();
+      child.parent = this;
+    }
     this.children.push(...children);
   }
   remove() {
@@ -2024,6 +2028,171 @@ describe('shared playout startup recovery', () => {
     },
   );
 
+  function switchView(value: 'single' | 'dual') {
+    node('#dock-workflow').value = value;
+    node('#dock-workflow').emit('change');
+  }
+
+  async function mountStandalone(fields: Record<string, unknown> = {}) {
+    dom.documentElement.dataset.dock = '';
+    restoreSingleWorkflow();
+    const program = nativePlayer('title');
+    const local = nativePlayer('title');
+    Object.assign(program.manifest.schema.properties, fields);
+    mountGraphic.mockResolvedValueOnce(program).mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', snapshot('single', [seed], true));
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    const take = transportButton('program', 'Take to Program');
+    expect(take.disabled).toBe(true);
+    transportButton('preview', 'Take In ▶').click();
+    await vi.waitFor(() => expect(node('#preview-state').textContent).toBe('Step 1 of 3'));
+    expect(take.disabled).toBe(true);
+    return { program, local, take, title: node('#operator-fields').querySelectorAll('input')[0]! };
+  }
+
+  it.each([
+    { step: 0, edit: true, command: { kind: 'update', data: { titleText: 'Draft' } } },
+    { step: 1, edit: false, command: { kind: 'play', goto: 1 } },
+    { step: 1, edit: true, command: { kind: 'take', goto: 1, data: { titleText: 'Draft' } } },
+  ])(
+    'takes a standalone Preview to Program once (step $step, edited $edit)',
+    async ({ step, edit, command }) => {
+      // A live feed must be left alone when sending a title override.
+      const { program, local, take, title } = await mountStandalone({
+        score: { type: 'string', default: 'Live' },
+      });
+      if (step) {
+        local.play.mockResolvedValueOnce({ currentStep: step });
+        transportButton('preview', 'Next ⏭').click();
+        await vi.waitFor(() => expect(node('#preview-state').textContent).toBe('Step 2 of 3'));
+      }
+      if (edit) {
+        title.value = 'Draft';
+        title.emit('input');
+        expect(take.disabled).toBe(false);
+        transportButton('preview', 'Preview data').click();
+        await vi.waitFor(() => expect(take.disabled).toBe(false));
+        expect(local.update).toHaveBeenCalledExactlyOnceWith(
+          { titleText: 'Draft', score: 'Live' },
+          {},
+        );
+      }
+      switchView('dual');
+      expect(node('#dock-transport').contains(take)).toBe(false);
+      switchView('single');
+      expect(transportButton('program', 'Take to Program')).toBe(take);
+      expect(take.disabled).toBe(false);
+      expect(program.play).toHaveBeenCalledExactlyOnceWith({ delta: 1, skipAnimation: true });
+      expect(program.update).not.toHaveBeenCalled();
+      expect(fetchState).not.toHaveBeenCalled();
+
+      fetchState.mockResolvedValue({
+        ok: true,
+        json: () => ({ revision: command.kind === 'take' ? 3 : 2 }),
+      });
+      take.click();
+      expect(take.disabled).toBe(true);
+      take.click();
+      expect(fetchState).toHaveBeenCalledOnce();
+      const [path, request] = fetchState.mock.calls[0]!;
+      expect(path).toBe('./command');
+      const body = JSON.parse(request.body);
+      expect(body).toMatchObject({ publicationId: 'single', expectedRevision: 1 });
+      expect(body.command).toEqual(command);
+    },
+  );
+
+  it('keeps open ticker items intact when previewing a title edit and still filters closed items', async () => {
+    const items = [{ id: 'globe', element: { src: 'assets/icon.png', type: 'image' } }];
+    const feed = { type: 'array', items: { type: 'object', properties: {} }, default: items };
+    const { local, title } = await mountStandalone({
+      ticker: feed,
+      closed: { ...feed, items: { ...feed.items, additionalProperties: false } },
+    });
+    title.value = 'New title';
+    title.emit('input');
+    transportButton('preview', 'Preview data').click();
+    await vi.waitFor(() =>
+      expect(local.update).toHaveBeenCalledExactlyOnceWith(
+        { titleText: 'New title', ticker: items, closed: [{}] },
+        {},
+      ),
+    );
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('keeps standalone Take disabled while Preview is busy or Program is reconnecting', async () => {
+    const { local, title, take } = await mountStandalone();
+    source.emit('error', {});
+    title.value = 'Local draft';
+    title.emit('input');
+    expect(take.disabled).toBe(true);
+    take.click();
+    source.emit('snapshot', snapshot('single', [seed], true));
+    await vi.waitFor(() => expect(take.disabled).toBe(false));
+    expect(title.value).toBe('Local draft');
+
+    const pending = Promise.withResolvers<{ currentStep: number }>();
+    local.play.mockReturnValueOnce(pending.promise);
+    transportButton('preview', 'Next ⏭').click();
+    expect(take.disabled).toBe(true);
+    take.click();
+    pending.resolve({ currentStep: 1 });
+    await vi.waitFor(() => expect(take.disabled).toBe(false));
+    expect(fetchState).not.toHaveBeenCalled();
+  });
+
+  it('moves native action buttons with their own drafts when switching Dock views', async () => {
+    dom.documentElement.dataset.dock = '';
+    restoreSingleWorkflow();
+    const program = nativePlayer('red');
+    const local = nativePlayer('blue');
+    program.manifest.customActions[0]!.schema.properties = { redNote: { type: 'string' } };
+    local.manifest.customActions[0]!.schema.properties = { blueNote: { type: 'string' } };
+    mountGraphic
+      .mockResolvedValueOnce(program)
+      .mockResolvedValueOnce(nativePlayer('red'))
+      .mockResolvedValueOnce(local);
+    await import('./shared-playout.js');
+    source.emit('snapshot', nativeSnapshot());
+    await vi.waitFor(() => expect(node('#layout').dataset.revision).toBe('1'));
+    node('#dock-template-list').querySelectorAll('button')[1]!.click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+
+    const rehearse = transportButton('preview', 'Preview action');
+    const run = transportButton('program', 'Run action');
+    for (const deck of ['preview', 'program']) {
+      const input = nativeDeck(deck).querySelectorAll('input')[1]!;
+      input.value = deck;
+      input.emit('input');
+    }
+    for (const mode of ['dual', 'single', 'dual', 'single'] as const) {
+      switchView(mode);
+      if (mode === 'dual') {
+        expect(nativeDeck('preview').querySelectorAll('button')).toEqual([rehearse]);
+        expect(nativeDeck('program').querySelectorAll('button')).toEqual([run]);
+      } else {
+        expect(node('#operator-fields').querySelectorAll('button')).toEqual([]);
+        expect(transportButton('preview', 'Preview action')).toBe(rehearse);
+        expect(transportButton('program', 'Run action')).toBe(run);
+      }
+    }
+    rehearse.click();
+    await vi.waitFor(() => expect(rehearse.disabled).toBe(false));
+    expect(local.action).toHaveBeenCalledExactlyOnceWith('blue-only', { blueNote: 'preview' }, {});
+    expect(program.action).not.toHaveBeenCalled();
+    expect(fetchState).not.toHaveBeenCalled();
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    run.click();
+    expect(fetchState).toHaveBeenCalledOnce();
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body).command).toEqual({
+      kind: 'action',
+      actionId: 'red-only',
+      payload: { redNote: 'program' },
+    });
+  });
+
   it('applies Single Preview edits locally and only sends Program edits on explicit Update', async () => {
     restoreSingleWorkflow();
     const { program, local, preview, programFields } = await mountFieldDecks({
@@ -2060,6 +2229,22 @@ describe('shared playout startup recovery', () => {
     );
     expect(local.update).toHaveBeenCalledOnce();
     expect(previewInput.value).toBe('Local only');
+  });
+
+  it('can take the initially selected plain template after rehearsing with the local controls', async () => {
+    restoreSingleWorkflow();
+    const { local, program } = await mountFieldDecks({ title: { type: 'string' } });
+    expect(nativeTake().disabled).toBe(true);
+    transportButton('preview', 'Take In ▶').click();
+    await vi.waitFor(() => expect(nativeTake().disabled).toBe(false));
+    expect(local.play).toHaveBeenCalledOnce();
+    expect(program.play).toHaveBeenCalledOnce();
+    expect(fetchState).not.toHaveBeenCalled();
+    fetchState.mockResolvedValue({ ok: true, json: () => ({ revision: 2 }) });
+    nativeTake().click();
+    await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
+    expect(fetchState.mock.calls[0]![0]).toBe('./take-template');
+    expect(JSON.parse(fetchState.mock.calls[0]![1].body)).toMatchObject({ templateId: 'red' });
   });
 
   it('rehearses a native Single-mode selection locally and only changes Program on explicit Take', async () => {
@@ -2160,6 +2345,13 @@ describe('shared playout startup recovery', () => {
     );
     expect(program.copy.action).not.toHaveBeenCalled();
     expect(fetchState).not.toHaveBeenCalled();
+    const previewUpdate = transportButton('preview', 'Update');
+    const programUpdate = transportButton('program', 'Update on air');
+    expect(previewUpdate.disabled).toBe(false);
+    expect(programUpdate.disabled).toBe(true);
+    expect(transportButton('program', 'Take Out').disabled).toBe(false);
+    expect(previewUpdate.parent!.querySelectorAll('span')[0]!.textContent).toContain('breaking');
+    expect(programUpdate.parent!.querySelectorAll('span')[0]!.textContent).toContain('standard');
     transportButton('program', 'Take to Program').click();
     await vi.waitFor(() => expect(fetchState).toHaveBeenCalledOnce());
     expect(JSON.parse(fetchState.mock.calls[0]![1].body).command).toEqual({
