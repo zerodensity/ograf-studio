@@ -1,4 +1,5 @@
-import { request, type Server } from 'node:http';
+import { once } from 'node:events';
+import { createServer, request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -802,8 +803,8 @@ describe('Stream Deck transport over Shared Live', () => {
   });
 });
 
-async function openEvents(url: string) {
-  const response = await fetch(url);
+async function openEvents(url: string, cookie?: string) {
+  const response = await fetch(url, cookie ? { headers: { Cookie: cookie } } : {});
   expect(response.headers.get('content-type')).toMatch(/text\/event-stream/);
   const reader = response.body!.getReader();
   const decoder = new TextDecoder();
@@ -826,6 +827,80 @@ async function openEvents(url: string) {
     close: () => reader.cancel(),
   };
 }
+
+describe('shared playout listener changes', () => {
+  const loopback = { host: '127.0.0.1', requireDockPairing: true };
+
+  it('keeps the old publication live on bind or preference failure, without exposing the candidate', async () => {
+    const { editor, lan, host } = await setup(undefined, 0, { requireDockPairing: false });
+    const { dockUrl, publicationId } = await publish(editor);
+    const persist = vi.fn(async () => {});
+    await expect(
+      host.reconfigure({ ...loopback, port: Number(new URL(editor).port) }, persist),
+    ).rejects.toMatchObject({ code: 'EADDRINUSE' });
+    expect(persist).not.toHaveBeenCalled();
+
+    const probe = createServer();
+    const pending = new URL(await listen(probe));
+    await new Promise<void>((resolve) => probe.close(() => resolve()));
+    const next = { ...loopback, port: Number(pending.port) };
+    await expect(
+      host.reconfigure(next, async () => {
+        expect((await fetch(new URL('/preview/state', pending))).status).toBe(503);
+        expect((await fetch(dockUrl + 'state')).status).toBe(200);
+        throw new Error('Read-only preferences');
+      }),
+    ).rejects.toThrow('Read-only preferences');
+    expect(host.origin().href).toBe(lan);
+    expect(await (await fetch(dockUrl + 'state')).json()).toMatchObject({ publicationId });
+    await host.reconfigure(next, persist);
+    servers.push(host.httpServer);
+    expect(host.origin().href).toBe(pending.href);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks Dock access again when a write finishes after pairing was enabled', async () => {
+    const { host, lan } = await setup(undefined, 0, { requireDockPairing: false });
+    const arrived = once(host.httpServer, 'request');
+    const write = request(lan + 'dock/mode', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: new URL(lan).origin },
+    });
+    write.write('{');
+    await arrived;
+    await host.reconfigure({ ...loopback, port: Number(new URL(lan).port) }, async () => {});
+    const result = once(write, 'response');
+    write.end('"syncViewers":false}');
+    const [response] = await result;
+    response.resume();
+    expect(response.statusCode).toBe(401);
+    expect(host.readStudioState().syncViewers).toBe(true);
+  });
+
+  it('revokes unpaired local Dock access immediately without interrupting paired or output streams', async () => {
+    const { editor, lan, host } = await setup(undefined, 0, { requireDockPairing: false });
+    const { dockUrl, outputUrl } = await publish(editor);
+    const { cookie } = await pairBrowser(editor, dockUrl);
+    const local = await openEvents(dockUrl + 'events');
+    const paired = await openEvents(dockUrl + 'events', cookie);
+    const output = await openEvents(outputUrl + 'events');
+    const next = { ...loopback, port: Number(new URL(lan).port) };
+    try {
+      await Promise.all([local.next(), paired.next(), output.next()]);
+      await host.reconfigure(next, async () => {});
+      await expect(local.next()).rejects.toThrow('The event stream closed');
+      expect((await fetch(dockUrl + 'state')).status).toBe(401);
+      expect(await (await fetch(dockUrl)).text()).toBe('shared-playout-pair.html');
+      const { publicationId } = await publish(editor, secondPkg);
+      for (const stream of [paired, output])
+        expect(await stream.next()).toMatchObject({ type: 'snapshot', data: { publicationId } });
+      await host.reconfigure({ ...next, requireDockPairing: false }, async () => {});
+      expect((await fetch(dockUrl + 'state')).status).toBe(200);
+    } finally {
+      await Promise.all([paired.close(), output.close()]);
+    }
+  });
+});
 
 describe('shared playout host', () => {
   it('shares the same journal between native Studio and LAN with same-origin Studio assets', async () => {

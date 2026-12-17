@@ -114,6 +114,23 @@ describe('terminal QR selector', () => {
     expect(output.listenerCount('resize')).toBe(0);
   });
 
+  it('keeps shortcuts and Ctrl+C working after a live address change', () => {
+    const { input, frames, start, shutdown } = terminal();
+    start()?.(true);
+    expect(frames.at(-1)).toContain('\x1b[J');
+    const next = { ...links, viewerUrl: 'http://10.0.0.7:4320/preview/' };
+    const close = start(next);
+    try {
+      input.write(' ');
+      expect(frames.at(-1)).toContain(next.viewerUrl);
+      input.write('\x03');
+      expect(shutdown).toHaveBeenCalledOnce();
+    } finally {
+      close?.();
+    }
+    expect(input.listenerCount('keypress')).toBe(0);
+  });
+
   it('keeps the four original direct shortcuts without changing the two primary choices', () => {
     const { input, frames, start } = terminal();
     const close = start();
@@ -157,11 +174,13 @@ describe('terminal QR selector', () => {
   it('keeps a static Output code and lists alternate addresses when stdin is redirected', () => {
     const { input, frames, start, summary } = terminal();
     input.isTTY = false;
-    expect(start()).toBeUndefined();
+    const clear = start();
     expect(summary()).toContain(links.viewerUrl);
     expect(summary()).toContain(links.dockUrl);
     expect(frames[0]).toContain(links.outputUrl);
     expect(frames[0]).not.toContain('Arrows');
+    clear?.(true);
+    expect(frames.at(-1)).toContain('\x1b[J');
     expect(input.setRawMode).not.toHaveBeenCalled();
   });
 

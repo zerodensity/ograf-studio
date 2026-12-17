@@ -48,7 +48,7 @@ it.each(['127.0.0.1', '127.0.0.2', '[::1]', 'localhost'])(
   (host) => {
     playout.host = host;
     const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
-    expect(html).toContain('--playout-host');
+    expect(html).toContain('File → Preferences → Network');
     expect(html).toContain(`href="http://${host}:4320/output/"`);
     expect(html).not.toContain('<img');
     expect(html).toContain('aria-label="Select Output"');

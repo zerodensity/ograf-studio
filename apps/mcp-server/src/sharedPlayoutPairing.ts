@@ -22,6 +22,9 @@ export function createSharedPlayoutPairing(operatorKey: string, origin: () => UR
       .digest('base64url');
 
   return {
+    invalidateCode() {
+      pending = undefined;
+    },
     issueCode() {
       const code = String(randomInt(100_000_000)).padStart(8, '0');
       const expiresAt = Date.now() + CODE_LIFETIME_MS;
