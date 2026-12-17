@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { writeProfiles } from './packageProfiles.mjs';
 import manifest from './plugin/manifest.json' with { type: 'json' };
 
 const fromHere = (path) => fileURLToPath(new URL(path, import.meta.url));
@@ -17,6 +18,7 @@ const staging = await mkdtemp(join(tmpdir(), 'ograf-stream-deck-'));
 try {
   const plugin = join(staging, 'com.zerodensity.ograf-studio.sdPlugin');
   await cp(fromHere('./plugin/'), plugin, { recursive: true });
+  await writeProfiles(plugin, manifest);
   await copyFile(
     fromHere('../editor/public/apple-touch-icon.png'),
     join(plugin, 'icons', 'plugin.png'),

@@ -7,13 +7,29 @@
   "Author": "Zero Density",
   "Description": "Control OGraf Studio Shared Live graphics and Transition Logic lanes from Stream Deck.",
   "Icon": "icons/plugin",
-  "Version": "0.3.7.0",
+  "Version": "0.3.8.0",
   "CodePath": "plugin.js",
   "PropertyInspectorPath": "settings.html",
   "SDKVersion": 3,
   "Software": { "MinimumVersion": "7.1" },
   "Nodejs": { "Version": "24" },
   "OS": [{ "Platform": "windows", "MinimumVersion": "10" }],
+  "Profiles": [
+    {
+      "Name": "profiles/ograf-studio-plus",
+      "DeviceType": 7,
+      "AutoInstall": true,
+      "DontAutoSwitchWhenInstalled": true,
+      "Readonly": false
+    },
+    {
+      "Name": "profiles/ograf-studio-plus-xl",
+      "DeviceType": 13,
+      "AutoInstall": true,
+      "DontAutoSwitchWhenInstalled": true,
+      "Readonly": false
+    }
+  ],
   "Actions": [
     {
       "UUID": "com.zerodensity.ograf-studio.next",
