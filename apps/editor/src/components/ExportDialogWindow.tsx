@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { awaitExportOperation } from '../state/exportAbort';
 import { downloadExportFiles, saveExportFilesInFolder } from '../state/exportFolderSave';
 import type { ExportFile } from '../state/offlinePreviewPackage';
 import {
@@ -18,9 +19,14 @@ type ExportError = {
   action?: { label: string; run: () => void };
 };
 type ReportProgress = (message: string, fraction?: number) => void;
+type ExportReview = { content: ReactNode; proceed: () => void };
 type ExportDelivery =
   | {
-      prepare: (signal: AbortSignal, reportProgress: ReportProgress) => Promise<ExportFile[]>;
+      prepare: (
+        signal: AbortSignal,
+        reportProgress: ReportProgress,
+        requestReview: (content: ReactNode) => Promise<void>,
+      ) => Promise<ExportFile[]>;
       saveInFolder?: never;
     }
   | {
@@ -72,6 +78,7 @@ export function ExportDialogWindow({
   const [progressFraction, setProgressFraction] = useState<number | null>(null);
   const [folderName, setFolderName] = useState<string | null>(null);
   const [error, setError] = useState<ExportError | null>(null);
+  const [review, setReview] = useState<ExportReview | null>(null);
   const [completion, setCompletion] = useState<ExportCompletion | null>(null);
   const operation = useRef<AbortController | null>(null);
   const dialogRef = useRef<HTMLElement>(null);
@@ -94,7 +101,7 @@ export function ExportDialogWindow({
   }, [owner, trigger]);
   useEffect(() => {
     if (activity === 'preparing') cancelRef.current?.focus({ preventScroll: true });
-  }, [activity]);
+  }, [activity, review]);
   useEffect(() => {
     if (completion) closeRef.current?.focus({ preventScroll: true });
   }, [completion]);
@@ -104,6 +111,7 @@ export function ExportDialogWindow({
     if (operation.current) {
       setActivity('cancelling');
       operation.current.abort();
+      if (review) close();
     } else {
       close();
     }
@@ -145,7 +153,15 @@ export function ExportDialogWindow({
         if (!folder) throw new Error('Choose a folder to save the export.');
         result = { delivery: 'saved', names: await saveInFolder(folder, signal, reportProgress) };
       } else {
-        files = await prepare(signal, reportProgress);
+        files = await prepare(signal, reportProgress, async (content) => {
+          signal.throwIfAborted();
+          const decision = new Promise<void>((proceed) => setReview({ content, proceed }));
+          try {
+            await awaitExportOperation(decision, signal);
+          } finally {
+            setReview(null);
+          }
+        });
         signal.throwIfAborted();
         setActivity('saving');
         if (folder) {
@@ -185,7 +201,7 @@ export function ExportDialogWindow({
           if (event.key !== 'Tab') return;
           const controls = Array.from(
             dialogRef.current?.querySelectorAll<HTMLElement>(
-              'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [data-movable-dialog-handle]',
+              'button:not(:disabled), input:not(:disabled), select:not(:disabled), summary, [data-movable-dialog-handle], [data-export-review]',
             ) ?? [],
           ).filter((element) => element.getClientRects().length > 0);
           const index = controls.indexOf(owner.document.activeElement as HTMLElement);
@@ -201,8 +217,19 @@ export function ExportDialogWindow({
             <p>{subject}</p>
           </div>
         </header>
-        <div className="workspace-dialog-content studio-export-content">
-          {!completion && <fieldset disabled={busy}>{children({ busy, clearError })}</fieldset>}
+        <div
+          key={review ? 'review' : 'options'}
+          className="workspace-dialog-content studio-export-content"
+          {...(review ? { 'data-export-review': true, tabIndex: 0 } : {})}
+        >
+          {!completion && !review && (
+            <fieldset disabled={busy}>{children({ busy, clearError })}</fieldset>
+          )}
+          {review && (
+            <div className="studio-export-review" role="alert">
+              {review.content}
+            </div>
+          )}
           {completion?.delivery === 'saved' && (
             <p role="status" className="studio-export-completion">
               {folderName
@@ -237,7 +264,7 @@ export function ExportDialogWindow({
               </ul>
             </div>
           )}
-          {activity && activity !== 'choosing' && (
+          {activity && activity !== 'choosing' && !review && (
             <div className="studio-export-progress">
               {folderName && (
                 <p className="studio-export-destination" aria-live="polite">
@@ -275,6 +302,15 @@ export function ExportDialogWindow({
             >
               Close
             </button>
+          ) : review ? (
+            <>
+              <button type="button" ref={cancelRef} onClick={cancel}>
+                Cancel
+              </button>
+              <button type="button" className="workspace-primary-action" onClick={review.proceed}>
+                Continue export
+              </button>
+            </>
           ) : (
             <>
               <button type="button" ref={cancelRef} onClick={cancel} disabled={!canCancel}>

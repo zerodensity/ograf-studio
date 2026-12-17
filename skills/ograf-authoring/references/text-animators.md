@@ -38,13 +38,21 @@ Word Reveal can use non-color animators. A narrowly verified Word Reveal subset 
 single-script Arabic with explicit RTL or Devanagari with LTR/auto, using solid fill and no enabled
 animators, styled runs, digits or punctuation. Check font availability on the target system.
 Other RTL/contextual-shaping combinations remain guarded. The current contract also excludes clocks
-and crawls, squeeze, shrink-to-fit and fit-to-width, negative tracking, other animator properties, shader strokes,
+and crawls, legacy squeeze, shrink-to-fit and fit-to-width, negative tracking, other animator properties, shader strokes,
 multiline, capitalize and non-ASCII case transforms, and more than 512 graphemes or 4,096 code units.
-Validation reports unsupported combinations before export.
+Path placement bypasses Horizontal Fit. Validation reports unsupported combinations before export.
 
 # Color sampling
 
 The system eyedropper is preferred. If unavailable, Studio samples a preserved, origin-clean shader canvas using a one-shot live-stage capture. It cancels pending samples on project, composition, selection or control changes; video/live media, restricted canvases and external images are explicitly rejected. Do not replace those errors with a silently blank or reconstructed frame, and never add a continuous per-frame readback for the picker.
+
+## Staggered word entrance
+
+Set `update_element.patch.textAnimation` to
+`{"type":"word-reveal","durationFrames":5,"wordSlide":{"delayFrames":3,"staggerFrames":2,"x":40,"easing":"ease-out"}}`
+for word starts at frames 3, 5 and 7. Fit the whole line once and keep the content binding
+on one layer. Set `replayOnUpdate` when data changes should replay the entrance. Test both
+a single word and a longer replacement at the intended hold.
 
 ## Text clipping margins
 

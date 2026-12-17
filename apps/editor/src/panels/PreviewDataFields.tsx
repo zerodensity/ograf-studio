@@ -4,6 +4,8 @@ import type { TestValue } from '../state/testDataStore';
 import { resolvePreviewFormValue } from '../state/previewData';
 import { PropertyRow } from '../components/PropertyRow';
 import { ColorInput } from '../components/ColorInput';
+import { PlayoutImageInput } from '../components/PlayoutImageInput';
+import { playoutImageValueBudget } from '../components/playoutImageRequest';
 
 function StructuredPreviewValue({
   fieldKey,
@@ -65,25 +67,40 @@ export function PreviewDataFields({
   values,
   onChange,
   changeHint = 'update the preview automatically without changing its saved default',
+  scopeKey = '',
+  disabled = false,
+  maxDataBytes,
 }: {
   fields: FieldDefinition[];
   values: Record<string, TestValue>;
   onChange: (key: string, value: TestValue) => void;
   changeHint?: string;
+  scopeKey?: string;
+  disabled?: boolean;
+  maxDataBytes?: number;
 }) {
   return (
     <div className="preview-data-form">
       {fields.map((field) => (
         <PropertyRow
           help={`${field.description ? field.description + ' ' : ''}Changes to ${field.key} ${changeHint}.`}
-          key={field.id}
+          key={JSON.stringify([scopeKey, field.id])}
           className="preview-data-row"
         >
           <span>{field.label || field.key}</span>
-          {field.type === 'array' ||
-          field.type === 'object' ||
-          field.type === 'gradient' ||
-          field.type === 'select-multiple' ? (
+          {field.type === 'image-url' ? (
+            <PlayoutImageInput
+              label={field.label || field.key}
+              value={String(values[field.key] ?? field.defaultValue ?? '')}
+              scopeKey={JSON.stringify([scopeKey, field.id, field.key])}
+              disabled={disabled}
+              maxDataBytes={playoutImageValueBudget(values, field.key, maxDataBytes)}
+              onChange={(value) => onChange(field.key, value)}
+            />
+          ) : field.type === 'array' ||
+            field.type === 'object' ||
+            field.type === 'gradient' ||
+            field.type === 'select-multiple' ? (
             <StructuredPreviewValue
               fieldKey={field.key}
               type={field.type === 'array' || field.type === 'select-multiple' ? 'array' : 'object'}

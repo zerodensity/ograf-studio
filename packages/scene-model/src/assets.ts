@@ -9,6 +9,28 @@ export function assetReference(assetId: string): string {
   return `${ASSET_PREFIX}${assetId}`;
 }
 
+/** Names are exact and the first image in saved asset order claims each alias. */
+export function buildEmbeddedImageNameSources(assets: readonly Asset[]): Record<string, string> {
+  const sources: Record<string, string> = Object.create(null);
+  for (const asset of assets) {
+    if (asset.kind !== 'image') continue;
+    for (const name of [asset.name, asset.originalFileName]) {
+      if (name?.trim() && !Object.hasOwn(sources, name)) sources[name] = assetReference(asset.id);
+    }
+  }
+  return sources;
+}
+
+/** Retain explicit image references. Bare names with no embedded match leave the source alone. */
+export function resolveEmbeddedImageNameSource(
+  value: unknown,
+  sources: Readonly<Record<string, string>>,
+): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  if (Object.hasOwn(sources, value)) return sources[value];
+  return /^[a-z][a-z\d+.-]*:/i.test(value) || value.includes('/') ? value : undefined;
+}
+
 export function resolveAssetValue(value: string, assets: Asset[]): string {
   if (!value.startsWith(ASSET_PREFIX)) return value;
   const id = value.slice(ASSET_PREFIX.length);

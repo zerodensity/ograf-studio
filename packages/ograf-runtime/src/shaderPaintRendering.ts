@@ -7,6 +7,7 @@ import {
   type ShaderPaintSlot,
 } from '@ograf-editor/scene-model';
 import { createShaderPaintMask } from './shaderPaintMask';
+import type { DecodedImage } from './decodedImage';
 import type { ImageSequenceFrameOptions } from './imageSequencePlayback';
 import { textClipPadding } from './textClipMargins';
 import { renderTextAnimationAtFrame } from './textAnimationRendering';
@@ -25,6 +26,7 @@ interface RenderOptions {
   shaderStrokePadding?: number;
   lottieBackingSize?: { width: number; height: number };
   requiresImageAlpha?: boolean;
+  stagedImage?: DecodedImage | undefined;
   frameRate?: number;
 }
 interface NativeContent {

@@ -1,5 +1,8 @@
 import {
   getPaintAtFrame,
+  getTrackValueAtFrame,
+  DEFAULT_REVEAL_THRESHOLD,
+  type LayerTransform,
   patternRows,
   patternRowOffset,
   tilingSvgContent,
@@ -14,6 +17,7 @@ const mounted = new WeakMap<
     element: PatternElement;
     id: string;
     paint: string;
+    pose?: LayerTransform;
     elapsed: number;
     rows: ReturnType<typeof patternRows>;
   }
@@ -60,13 +64,30 @@ export function applyPatternPaint(
   container: HTMLElement,
   tracks: LayerAnimationTracks,
   frame: number,
+  pose?: LayerTransform,
 ): boolean {
   const entry = mounted.get(host(container));
   if (!entry) return false;
-  const fill = getPaintAtFrame(entry.element.fill, tracks, frame),
-    serialized = JSON.stringify(fill);
+  const fill = getPaintAtFrame(entry.element.fill, tracks, frame);
+  const cells = entry.element.definition?.cellReveal;
+  if (cells?.coordinates === 'composition' && pose) entry.pose = pose;
+  const threshold = cells
+    ? getTrackValueAtFrame(
+        tracks.revealThreshold ?? [],
+        frame,
+        entry.element.revealThreshold ?? DEFAULT_REVEAL_THRESHOLD,
+      )
+    : undefined;
+  const serialized = cells ? JSON.stringify([fill, threshold, entry.pose]) : JSON.stringify(fill);
   if (serialized !== entry.paint) {
-    entry.svg.innerHTML = tilingSvgContent({ ...entry.element, fill }, entry.id, entry.elapsed);
+    entry.svg.innerHTML = tilingSvgContent(
+      { ...entry.element, fill },
+      entry.id,
+      entry.elapsed,
+      false,
+      threshold,
+      entry.pose,
+    );
     entry.paint = serialized;
   }
   return true;

@@ -6,6 +6,8 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { Chrome } from './lib/chromeCdp.mjs';
 
 const viewport = { width: 1280, height: 720 };
@@ -45,6 +47,138 @@ async function unusedPorts() {
 async function readEndpoint(url) {
   const result = await fetch(url, { signal: AbortSignal.timeout(2000) }).catch(() => null);
   return result?.ok ? result.json() : null;
+}
+
+async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin }) {
+  assert.equal(new URL(dockUrl).pathname, '/dock/');
+  assert.equal(new URL(operatorUrl).pathname, '/control/');
+  const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' });
+  try {
+    const { sessionId } = await chrome.send('Target.attachToTarget', { targetId, flatten: true });
+    const send = (method, params) => chrome.send(method, params, sessionId);
+    const evaluate = async (fn, ...args) => {
+      const response = await send('Runtime.evaluate', {
+        expression: `(${fn.toString()})(${args.map((arg) => JSON.stringify(arg)).join(',')})`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (response.exceptionDetails)
+        throw new Error(
+          response.exceptionDetails.exception?.description ?? response.exceptionDetails.text,
+        );
+      return response.result.value;
+    };
+    const authorized = (entry) =>
+      waitFor(`the authorized ${new URL(entry).pathname} view`, () =>
+        evaluate(async (expected) => {
+          if (location.href !== expected || !document.querySelector('#layout')) return false;
+          const response = await fetch('./state');
+          return response.ok && (await response.json()).canControl === true;
+        }, entry).catch(() => false),
+      );
+    await send('Page.enable');
+    await send('Page.navigate', { url: dockUrl });
+    await authorized(dockUrl);
+    await waitFor('the Dock preview and shared controls', () =>
+      evaluate(() => document.querySelectorAll('#dock-transport .deck-row').length === 2),
+    );
+    await evaluate(() => {
+      const select = document.querySelector('#dock-workflow');
+      select.value = 'single';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    // CSS can hide the actual Program buttons even when both decks are mounted.
+    for (const width of [960, 578, 960]) {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height: 720,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await waitFor(`Single monitor controls and fields at ${width}px`, () =>
+        evaluate((wide) => {
+          const rect = (selector) => document.querySelector(selector)?.getBoundingClientRect();
+          const preview = rect('#preview-stage');
+          const local = rect('#dock-transport [data-deck="preview"] button');
+          const program = rect('#dock-transport [data-deck="program"] button');
+          const take = rect('#dock-program-take');
+          const fields = rect('#operator-fields');
+          return (
+            preview?.width > 0 &&
+            local?.width > 0 &&
+            program?.width > 0 &&
+            take?.width > 0 &&
+            local.top >= preview.bottom &&
+            program.top > local.top &&
+            take.bottom <= innerHeight &&
+            rect('#stage').width === 0 &&
+            (wide ? fields.left >= preview.right - 1 : fields.top >= take.bottom)
+          );
+        }, width >= 660),
+      );
+    }
+    await send('Emulation.clearDeviceMetricsOverride');
+    console.log('Single monitor keeps Preview and Program controls visible across Dock widths.');
+    await waitFor('the local Dock to follow playout before changing its access', () =>
+      evaluate(() => !!document.querySelector('#layout[data-revision]')),
+    );
+    const requirePairing = async (requireDockPairing) => {
+      const applied = await fetch(origin + '/api/studio/network', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-OGraf-Network-Preferences': '1',
+          Origin: origin,
+        },
+        body: JSON.stringify({ mode: 'localhost', requireDockPairing }),
+      });
+      assert.equal(applied.status, 200);
+      assert.equal((await applied.json()).activeHost, '127.0.0.1');
+    };
+    await requirePairing(true);
+    await waitFor('the open local Dock to switch to the pairing form', () =>
+      evaluate(
+        () => location.pathname === '/dock/' && !!document.querySelector('form #code'),
+      ).catch(() => false),
+    );
+    await requirePairing(false);
+    await send('Page.reload');
+    await authorized(dockUrl);
+    await send('Page.navigate', { url: operatorUrl });
+    await waitFor('the fixed Operator pairing form', () =>
+      evaluate(
+        () => location.pathname === '/control/' && !!document.querySelector('form #code'),
+      ).catch(() => false),
+    );
+    assert.equal(
+      await evaluate(async () => (await fetch('./state')).status),
+      401,
+      'The new browser was already authorized before pairing',
+    );
+    await evaluate((value) => {
+      const input = document.querySelector('#code');
+      input.value = value;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.form.requestSubmit();
+    }, code);
+    await authorized(operatorUrl);
+    const beforeReload = (await send('Page.getFrameTree')).frameTree.frame.loaderId;
+    await send('Page.reload');
+    await waitFor('the Operator document to reload', async () => {
+      const frame = (await send('Page.getFrameTree')).frameTree.frame;
+      return frame.url === operatorUrl && frame.loaderId !== beforeReload;
+    });
+    await authorized(operatorUrl);
+    for (const entry of [dockUrl, operatorUrl]) {
+      const parsed = new URL(entry);
+      assert.equal(parsed.search, '', 'A fixed browser link exposed a query capability');
+      assert.equal(parsed.hash, '', 'A fixed browser link exposed a fragment capability');
+      assert(!entry.includes(code), 'A fixed browser link exposed the pairing code');
+    }
+    console.log('Local Dock opened directly and fixed Operator pairing survived refresh.');
+  } finally {
+    await chrome.send('Target.closeTarget', { targetId });
+  }
 }
 
 async function checkPreview(chrome, origin) {
@@ -205,6 +339,207 @@ async function checkPreview(chrome, origin) {
     return sample && sample.ellipse >= sample.pixels * 0.95;
   });
   console.log('Preview rendered the second edit without a reload.');
+
+  await exitPreview();
+  const stageCenter = await evaluate(() => {
+    const stage = document.querySelector('.canvas-stage-frame');
+    const { x, y, width, height } = stage.getBoundingClientRect();
+    return { x: (x + width / 2) / innerWidth, y: (y + height / 2) / innerHeight };
+  });
+  const captureClient = new Client({ name: 'standalone-preview-smoke', version: '1' });
+  try {
+    await captureClient.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin)));
+    const capture = await captureClient.callTool({
+      name: 'ograf_capture',
+      arguments: { target: 'viewport', maxDimension: 640, enableBase64Response: true },
+    });
+    const picture = capture.content.find(({ type }) => type === 'image');
+    assert(picture && picture.mimeType === 'image/png', 'Viewport capture must return a PNG');
+    const viewportSample = await evaluate(
+      async ({ png, point }) => {
+        const bytes = Uint8Array.from(atob(png), (byte) => byte.charCodeAt(0));
+        const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const context = canvas.getContext('2d');
+        context.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        const { width, height } = canvas;
+        const { data } = context.getImageData(
+          Math.floor(point.x * width) - 8,
+          Math.floor(point.y * height) - 8,
+          17,
+          17,
+        );
+        let ellipse = 0;
+        for (let i = 0; i < data.length; i += 4) {
+          if (
+            Math.abs(data[i] - 59) <= 2 &&
+            Math.abs(data[i + 1] - 63) <= 2 &&
+            Math.abs(data[i + 2] - 74) <= 2
+          )
+            ellipse++;
+        }
+        return { width, height, ellipse };
+      },
+      { png: picture.data, point: stageCenter },
+    );
+    assert.deepEqual([viewportSample.width, viewportSample.height], [640, 360]);
+    assert(
+      viewportSample.ellipse > 20,
+      `Viewport capture missed the ellipse inside the scrolled Studio canvas (${viewportSample.ellipse} matching pixels)`,
+    );
+  } finally {
+    await captureClient.close();
+  }
+  console.log('Viewport capture retained the scrolled Studio canvas.');
+
+  const playback = 'select[aria-label="Playback mode"]';
+  const sharedLive = 'input[aria-label="Shared Live"]';
+  const panelButton = '.preview-export-panel .preview-controls-row button';
+  const sharedEndpoint = `${origin}/api/shared-playout`;
+  const readShared = () => readEndpoint(`${sharedEndpoint}/state`);
+  const publication = await readShared();
+  assert(publication?.publicationId);
+  const readToggle = () =>
+    evaluate((selector) => {
+      const toggle = document.querySelector(selector);
+      return toggle && { checked: toggle.checked, disabled: toggle.disabled };
+    }, sharedLive);
+  const setPlayback = (value) =>
+    evaluate(
+      (selector, mode) => {
+        const select = document.querySelector(selector);
+        select.value = mode;
+        select.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      playback,
+      value,
+    );
+
+  assert.deepEqual(
+    await evaluate(
+      (selector) => Array.from(document.querySelector(selector).options, (option) => option.text),
+      playback,
+    ),
+    ['Live', 'Rendered'],
+  );
+  assert.deepEqual(await readToggle(), { checked: false, disabled: false });
+  await click(panelButton, 'Take Out');
+  await click(panelButton, 'Take In ▶');
+  await waitFor('local take in', () =>
+    evaluate(() =>
+      [...document.querySelectorAll('.preview-export-panel .preview-step-indicator')].some((node) =>
+        node.textContent.startsWith('On air'),
+      ),
+    ),
+  );
+  assert.equal((await readShared()).revision, publication.revision, 'Local Live sent a cue on air');
+
+  await click(sharedLive);
+  assert.deepEqual(await readToggle(), { checked: true, disabled: false });
+  await click(panelButton, 'Take Out');
+  const stopped = await waitFor('the shared Take Out', async () => {
+    const state = await readShared();
+    return state?.commands.at(-1)?.command.kind === 'stop' && state;
+  });
+  assert.equal(stopped.revision, publication.revision + 1);
+
+  await setPlayback('non-realtime');
+  await waitFor('Rendered to disarm Shared Live', async () => {
+    const toggle = await readToggle();
+    return toggle?.disabled && !toggle.checked;
+  });
+  const cue = await fetch(`${sharedEndpoint}/command`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      publicationId: stopped.publicationId,
+      expectedRevision: stopped.revision,
+      requestId: crypto.randomUUID(),
+      command: { kind: 'play', delta: 1 },
+    }),
+  });
+  assert(cue.ok, 'The external Stream Deck transport failed with the pane toggle off');
+  assert.equal((await readShared()).revision, stopped.revision + 1);
+  await setPlayback('realtime');
+  await waitFor('Live to stay local after returning from Rendered', async () => {
+    const toggle = await readToggle();
+    return toggle && !toggle.checked && !toggle.disabled;
+  });
+  console.log('Playback mode, Shared Live controls, and independent external transport verified.');
+  const playoutLinks = 'section[aria-label="Shared LAN playout"]';
+  const checkOutput = async () => {
+    const clean = await evaluate((selector) => {
+      const section = document.querySelector(selector);
+      return (
+        section?.querySelector('[aria-label="Select Output"]')?.checked &&
+        !section.querySelector('[aria-label="Browser pairing code"]') &&
+        !/pairing|copy code|enter the code/i.test(section.textContent)
+      );
+    }, playoutLinks);
+    assert(clean, 'Output should be selected without any pairing controls');
+  };
+  await waitFor('the Controller selector', () =>
+    evaluate((selector) => {
+      const section = document.querySelector(selector);
+      if (!section?.querySelector('[aria-label="Select Controller"]')) return false;
+      const details = section.closest('details');
+      if (details && !details.open) details.querySelector('summary')?.click();
+      return true;
+    }, playoutLinks),
+  );
+  await checkOutput();
+  await click(`${playoutLinks} [aria-label="Select Controller"]`);
+  await click(`${playoutLinks} button`, 'Create pairing code');
+  const { code, operatorUrl, outputUrl, dockUrl } = await waitFor(
+    'the pairing code and default links in Studio',
+    () =>
+      evaluate((selector) => {
+        const section = document.querySelector(selector);
+        const code = section?.querySelector('[aria-label="Browser pairing code"]')?.textContent;
+        if (!code) return null;
+        const links = Array.from(section.querySelectorAll('a'));
+        const outputUrl = links.find((link) => link.textContent.trim() === 'Output')?.href;
+        const operatorUrl = links.find((link) => link.textContent.trim() === 'Controller')?.href;
+        const dockUrl = links.find((link) => link.textContent.trim() === 'Dock')?.href;
+        return links.length === 3 && outputUrl && operatorUrl && dockUrl
+          ? { code, outputUrl, operatorUrl, dockUrl }
+          : null;
+      }, playoutLinks),
+  );
+  assert.equal(new URL(outputUrl).pathname, '/output/');
+  assert.equal(new URL(operatorUrl).pathname, '/control/');
+  assert.equal(new URL(dockUrl).pathname, '/dock/');
+  const togglePreview = async (path) => {
+    await click(`${playoutLinks} input[type="checkbox"]`);
+    return waitFor(path, () =>
+      evaluate(
+        (selector, pathname) => {
+          const links = Array.from(document.querySelectorAll(`${selector} a`));
+          return links.find((link) => link.pathname === pathname)?.href;
+        },
+        playoutLinks,
+        path,
+      ),
+    );
+  };
+  await togglePreview('/preview/');
+  await checkOutput();
+  await click(`${playoutLinks} [aria-label="Select Dock"]`);
+  const sameCode = () =>
+    evaluate(
+      (selector, expected) =>
+        document.querySelector(`${selector} [aria-label="Browser pairing code"]`)?.textContent ===
+        expected,
+      playoutLinks,
+      code,
+    );
+  assert(await sameCode(), 'Dock should retain the active Controller code');
+  assert.equal(await togglePreview('/output/'), outputUrl);
+  await checkOutput();
+  await click(`${playoutLinks} [aria-label="Select Controller"]`);
+  assert(await sameCode(), 'Returning to Controller should restore its unexpired code');
+  await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin });
 }
 
 const executable = process.argv[2];
@@ -228,13 +563,24 @@ try {
       workspace,
       '--no-open',
     ],
-    { stdio: 'ignore', windowsHide: true },
+    {
+      // Start outside the checkout and preserve startup errors in the test log.
+      cwd: workspace,
+      stdio: ['ignore', 'ignore', 'inherit'],
+      windowsHide: true,
+      // Apply writes per-user preferences. Never touch the developer's own Studio profile.
+      env: { ...process.env, HOME: workspace, XDG_CONFIG_HOME: workspace, LOCALAPPDATA: workspace },
+    },
   );
   let spawnError;
   server.on('error', (error) => (spawnError = error));
   await waitFor('the packaged Studio server', async () => {
     if (spawnError) throw spawnError;
-    if (server.exitCode !== null) throw new Error(`Studio exited with status ${server.exitCode}`);
+    if (server.exitCode !== null || server.signalCode !== null) {
+      throw new Error(
+        `Studio exited before /health was ready (${server.signalCode ?? server.exitCode})`,
+      );
+    }
     return (await readEndpoint(`${origin}/health`))?.ok;
   });
   chrome = await Chrome.launch(viewport);

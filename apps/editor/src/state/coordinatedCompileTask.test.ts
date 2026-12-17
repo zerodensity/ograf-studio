@@ -6,7 +6,10 @@ import { createProjectSet } from './projectSet';
 
 const compile = vi.hoisted(() => vi.fn());
 vi.mock('./coordinatedCompile', () => ({ buildCoordinatedProjectSetArtifacts: compile }));
-import { buildCoordinatedProjectSetArtifactsTask } from './coordinatedCompileTask';
+import {
+  buildCoordinatedProjectSetArtifactsTask,
+  buildCoordinatedFileArtifactsTask,
+} from './coordinatedCompileTask';
 
 class CompileWorker {
   static instances: CompileWorker[] = [];
@@ -62,6 +65,25 @@ afterEach(() => {
 });
 
 describe('responsive coordinated compilation task', () => {
+  it('opts in to font resolution only for a file request and carries its report back to Studio', async () => {
+    vi.stubGlobal('Worker', CompileWorker);
+    const source = fixture();
+    const task = buildCoordinatedFileArtifactsTask(source, dualProfile);
+    const worker = CompileWorker.instances[0]!;
+    expect(worker.postMessage).toHaveBeenCalledWith({
+      set: source,
+      profile: dualProfile,
+      forExport: true,
+    });
+    const report = {
+      artifacts,
+      fontWarnings: ['Missing'],
+      thumbnailFonts: new Map([['child', []]]),
+    };
+    worker.emit({ type: 'complete', ...report });
+    await expect(task).resolves.toMatchObject(report);
+  });
+
   it('passes trusted installed matching versions to the worker', async () => {
     vi.stubGlobal('Worker', CompileWorker);
     const source = fixture();

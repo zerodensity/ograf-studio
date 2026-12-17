@@ -1,4 +1,5 @@
 import type { LayerTransform } from './types';
+import { type FrameTransform, relativeTransformMatrix } from './masking';
 import { clampCornerRadii, type CornerRadiiInput } from './cornerRadii';
 
 export const MAX_TEXT_CLIP_MARGIN = 512;
@@ -12,7 +13,11 @@ const EPSILON = 0.000001;
 const rounded = (value: number) => Math.round(value * 1000) / 1000;
 const pointText = (point: GeometryPoint) => `${rounded(point.x)} ${rounded(point.y)}`;
 
-function localToWorld(point: GeometryPoint, transform: LayerTransform): GeometryPoint {
+function localToWorld(point: GeometryPoint, transform: FrameTransform): GeometryPoint {
+  if (transform.worldMatrix) {
+    const [a, b, c, d, e, f] = transform.worldMatrix;
+    return { x: a * point.x + c * point.y + e, y: b * point.x + d * point.y + f };
+  }
   const originX = transform.transformOriginX * transform.width;
   const originY = transform.transformOriginY * transform.height;
   const radians = (transform.rotation * Math.PI) / 180;
@@ -51,9 +56,13 @@ export function transformBoundsPolygon(transform: LayerTransform): GeometryPoint
 
 function parentPointInChild(
   point: GeometryPoint,
-  child: LayerTransform,
-  parent: LayerTransform,
+  child: FrameTransform,
+  parent: FrameTransform,
 ): GeometryPoint {
+  if (child.worldMatrix || parent.worldMatrix) {
+    const [a, b, c, d, e, f] = relativeTransformMatrix(parent, child);
+    return { x: a * point.x + c * point.y + e, y: b * point.x + d * point.y + f };
+  }
   return worldToLocal(localToWorld(point, parent), child);
 }
 

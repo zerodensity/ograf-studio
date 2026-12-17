@@ -60,6 +60,7 @@ describe('coordinated export snapshot admission', () => {
     const set = useProjectSetStore.getState().projectSet!;
     htmlMock.mockResolvedValue({
       blob: new Blob([html], { type: 'text/html' }),
+      fontWarnings: ['Example unavailable'],
       artifacts: { transitionDescriptor: { templates: [set.templates[0]] } },
       compatibility: { valid: true },
     });
@@ -69,7 +70,11 @@ describe('coordinated export snapshot admission', () => {
       profile: 'realtime',
       format: 'html',
     });
-    expect(result).toMatchObject({ outcome: 'certified', format: 'html' });
+    expect(result).toMatchObject({
+      outcome: 'certified',
+      format: 'html',
+      fontWarnings: ['Example unavailable'],
+    });
     expect(Buffer.from(result.archiveBase64 as string, 'base64').toString('utf8')).toBe(html);
     expect(packageMock).not.toHaveBeenCalled();
   });

@@ -393,6 +393,32 @@ describe('canonical OGraf validation', () => {
     expect(validateProject(project).errors).toEqual([]);
   });
 
+  it('requires a listed Nodos slot for every routed cue source, including inactive choices', () => {
+    const project = createProject();
+    project.supportsNonRealTime = false;
+    const c = project.compositions[0]!;
+    const cue = createMediaCue({
+      sources: [
+        { kind: 'live', name: 'Camera', id: 'a', inputType: 'other', tag: 'Camera 1 İstanbul' },
+        { kind: 'live', name: 'Legacy', id: 'b', tag: 'custom-camera' },
+        { kind: 'live', name: 'Nodos', id: 'c', inputType: 'nodos', tag: 'TextureInput16' },
+      ],
+      activeSourceId: 'a',
+    });
+    c.mediaCues.push(cue);
+    expect(validateProject(project).errors).toEqual([]);
+    const slot = cue.sources[2]!;
+    if (slot.kind !== 'live') throw new Error('Expected live source');
+    slot.tag = 'TextureInput17';
+    expect(validateProject(project).errors.join(' ')).toMatch(
+      /Nodos.*TextureInput1.*TextureInput16/,
+    );
+    slot.inputType = 'other';
+    expect(validateProject(project).errors).toEqual([]);
+    slot.tag = ' ';
+    expect(validateProject(project).errors.join(' ')).toMatch(/live source name/);
+  });
+
   it('validates first-class audio assets, trim ranges, and realtime-only playback', () => {
     const project = createProject();
     const composition = project.compositions[0]!;
@@ -710,7 +736,7 @@ describe('project validation', () => {
     const errors = validateProject(project).errors.join(' ');
     expect(errors).toMatch(/text layer "Text" stroke width must be finite and non-negative/);
     expect(errors).toMatch(/property "strokeWidth" values must be non-negative/);
-    expect(errors).toMatch(/cannot animate text stroke width on a image element/);
+    expect(errors).toMatch(/cannot animate stroke width on image elements/);
   });
 
   it('accepts fit-to-width and squeeze while rejecting unknown text sizing modes', () => {

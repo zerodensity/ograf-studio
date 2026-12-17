@@ -4,7 +4,6 @@ import { useActiveComposition } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
 import {
   canUseLiveMediaInput,
-  defaultLiveMediaInput,
   liveMediaInputNames,
   routeLiveMediaInputToLayer,
 } from '../state/liveMediaInputs';
@@ -21,12 +20,15 @@ export function SelectedLiveInputControls() {
   const paint = target ? getElementMediaPaint(target.element) : undefined;
   return (
     <LiveInputControls
-      inputNames={liveMediaInputNames(composition)}
-      initialName={defaultLiveMediaInput(composition)}
-      {...(paint?.source.kind === 'live' ? { currentName: paint.source.tag } : {})}
+      key={target?.id}
+      inputNames={liveMediaInputNames(composition, 'other')}
+      {...(paint?.source.kind === 'live' ? { current: paint.source } : {})}
       {...(target ? { destination: target.name } : {})}
       disabled={!target}
-      onUse={(name) => !!target && routeLiveMediaInputToLayer(target.id, name)}
+      onUse={(input) =>
+        !!target &&
+        routeLiveMediaInputToLayer(target.id, input.tag, input.inputType, input.studioLabel)
+      }
     />
   );
 }

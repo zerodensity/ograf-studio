@@ -112,7 +112,7 @@ const DATA_TABS: Array<{ id: DataTab; label: string; intro: string }> = [
     id: 'nodos-inputs',
     label: 'Nodos inputs',
     intro:
-      'Choose which operator fields become data input pins in Nodos. Live textures use their source tags.',
+      'Choose which operator fields become Nodos data pins. Labels set display names. Keys stay unchanged. Assign texture pins in Live input type → Nodos input. Other sources create no pin.',
   },
   {
     id: 'lists',

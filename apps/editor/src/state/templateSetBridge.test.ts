@@ -4,6 +4,7 @@ import {
   createLayerKeyframe,
   createLayerOfKind,
   createAsset,
+  createMediaPaint,
   createProject,
   type DesignSystem,
   type Project,
@@ -109,6 +110,56 @@ function stateSnapshot() {
 }
 
 describe('Template Set MCP creation provenance', () => {
+  it('reports shared Nodos labels once on the set, including when projects are omitted', () => {
+    fixture();
+    const set = useProjectSetStore.getState().projectSet!;
+    const labels = { TextureInput1: 'Studio camera' };
+    useProjectSetStore.setState({ projectSet: { ...set, nodosTextureSlotLabels: labels } });
+    expect(read().templateSet).toMatchObject({ nodosTextureSlotLabels: labels });
+    const full = read(true).templateSet;
+    expect(full).toMatchObject({ nodosTextureSlotLabels: labels });
+    for (const { project } of full.templates)
+      expect(project).not.toHaveProperty('nodosTextureSlotLabels');
+  });
+
+  it('keeps explicit live routes and validates new background paints and shared styles before mutation', () => {
+    fixture();
+    const fill = createMediaPaint({
+      source: { kind: 'live', tag: 'TextureInput4', inputType: 'other', studioLabel: 'Local' },
+    });
+    command({ type: 'set_background_paint', paint: fill });
+    expect(activeComposition().backgroundPaint).toEqual(fill);
+    command({
+      type: 'set_background_paint',
+      paint: { ...fill, source: { kind: 'live', tag: 'TextureInput4' } },
+    });
+    expect(activeComposition().backgroundPaint).toEqual(fill);
+    const invalid = { ...fill, source: { kind: 'live', inputType: 'nodos', tag: 'WebcamMain' } };
+    const revision = read().revision;
+    expect(() => command({ type: 'set_background_paint', paint: invalid })).toThrow(/Nodos/);
+    expect(read().revision).toBe(revision);
+    const style = {
+      id: 'live',
+      name: 'Live',
+      paint: createMediaPaint({ source: { kind: 'live', tag: 'Preview' } }),
+    };
+    const result = command({
+      type: 'set_brand_kit',
+      brandKit: { ...sharedKit, backgrounds: [style] },
+    });
+    expect(result.templateSet.brandKit?.backgrounds?.[0]?.paint).toMatchObject({
+      source: { tag: 'Preview', inputType: 'other' },
+    });
+    expect(() =>
+      command({
+        type: 'upsert_brand_style',
+        kind: 'background',
+        style: { ...style, paint: invalid },
+      }),
+    ).toThrow(/Nodos/);
+    expect(read().revision).toBe(result.revision);
+  });
+
   it('stores the exact external prompt on a new template and appends it only to copied templates', () => {
     const sourcePrompt = { id: 'original-news', text: 'Make a news panel.' };
     const source = createProject({ name: 'News', authoringPrompts: [sourcePrompt] });

@@ -1,4 +1,80 @@
-import type { ProjectSetSceneNode } from './projectSet';
+import type { Project } from '@ograf-editor/scene-model';
+import {
+  buildProjectSetSceneTree,
+  buildTemplateSceneTree,
+  type ProjectSetDocument,
+  type ProjectSetSceneNode,
+} from './projectSet';
+
+/** Scope the tree before searching, using the editor's latest unsaved template. */
+export function buildOutlinerTree(
+  set: ProjectSetDocument,
+  activeTemplateId: string,
+  activeProject: Project,
+  templateOnly: boolean,
+): ProjectSetSceneNode {
+  const active = set.templates.find((template) => template.id === activeTemplateId);
+  if (templateOnly && active) return buildTemplateSceneTree({ ...active, project: activeProject });
+  return buildProjectSetSceneTree({
+    ...set,
+    activeTemplateId,
+    templates: set.templates.map((template) =>
+      template === active ? { ...template, project: activeProject } : template,
+    ),
+  });
+}
+
+/** Start a template switch with the same composition folders visible as in a standalone file. */
+export function activeSceneTreeBranch(root: ProjectSetSceneNode, activeTemplateId: string) {
+  const active =
+    root.kind === 'template'
+      ? root
+      : root.children.find(
+          (node) => node.kind === 'template' && node.templateId === activeTemplateId,
+        );
+  const expanded = new Set([root.id]);
+  if (active) {
+    expanded.add(active.id);
+    for (const child of active.children) expanded.add(child.id);
+  }
+  return { expanded, selectedId: active?.id ?? root.id };
+}
+
+/** Keep local tree navigation until a corresponding saved group disclosure changes. */
+export function sceneGroupDisclosures(root: ProjectSetSceneNode) {
+  const values = new Map<string, boolean>();
+  function collect(node: ProjectSetSceneNode) {
+    if (node.layerGroup) values.set(node.id, !node.layerGroup.collapsed);
+    if (
+      node.kind === 'set' ||
+      node.kind === 'template' ||
+      node.kind === 'composition' ||
+      node.kind === 'layers' ||
+      node.kind === 'layer-group'
+    )
+      node.children.forEach(collect);
+  }
+  collect(root);
+  return values;
+}
+
+export function reconcileSceneGroupDisclosures(
+  current: Set<string>,
+  previous: ReadonlyMap<string, boolean>,
+  next: ReadonlyMap<string, boolean>,
+): Set<string> {
+  let changed: Set<string> | undefined;
+  for (const id of previous.keys()) {
+    if (!next.has(id) && current.has(id)) (changed ??= new Set(current)).delete(id);
+  }
+  for (const [id, open] of next) {
+    if (previous.get(id) === open || current.has(id) === open) continue;
+    changed ??= new Set(current);
+    if (open) changed.add(id);
+    else changed.delete(id);
+  }
+  return changed ?? current;
+}
 
 export interface VisibleSceneTreeNode {
   node: ProjectSetSceneNode;

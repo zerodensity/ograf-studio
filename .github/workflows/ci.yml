@@ -24,6 +24,18 @@ jobs:
           if [ "$BASE_BRANCH" = stable ] && [ "$HEAD_BRANCH" = dev ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then exit 0; fi
           echo '::error::Please target dev. Only promotions from the repository dev branch should target stable.'
           exit 1
+  stream-deck:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --workspace @ograf-editor/stream-deck --include-workspace-root
+      - run: npm run package --workspace @ograf-editor/stream-deck
+      - run: npm run test:package --workspace @ograf-editor/stream-deck
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,6 +50,9 @@ jobs:
           bun-version: 1.3.11
       - run: npm ci
       - run: npm run verify
+      - name: Check ticker pacing in Chrome
+        # The runner has no GPU, so lost frames are counted but not judged.
+        run: npm run ticker:pacing -- --positions-only
       - name: Build Linux standalone for Preview check
         env:
           OGRAF_STANDALONE_TARGET: bun-linux-x64

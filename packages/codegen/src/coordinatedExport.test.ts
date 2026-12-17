@@ -31,6 +31,7 @@ import {
   type CoordinatedExportInput,
 } from './buildCoordinatedExportArtifacts';
 import { EXPORTED_RESOURCE_URLS_KEY, validatePackageLayout } from './buildExportArtifacts';
+import { buildOfflinePreviewHtml } from './offlinePreview';
 import { BUILT_IN_EXPORT_PROFILES, NLE_EXPORT_PROFILE } from './exportProfiles';
 import { buildPackageDiscoveryCatalog, discoveryModuleErrors } from './discovery';
 import {
@@ -378,19 +379,74 @@ describe('static manifest discovery', () => {
 describe('coordinated news export', () => {
   it('declares root controls and live textures in ordinary coordinated HTML exports', () => {
     const input = newsInput();
+    input.templates[0]!.project.nodosTextureSlotLabels = { TextureInput1: 'Child label' };
+    input.nodosTextureSlotLabels = {
+      TextureInput1: 'Studio Camera',
+      TextureInput2: 'Spare camera',
+    };
     const composition = firstComposition(input);
     const layer = createLayerOfKind('rectangle');
     if (!('fill' in layer.element)) throw new Error('Expected fill');
     layer.element.fill = createMediaPaint({ source: { kind: 'live', tag: 'TextureInput1' } });
     composition.layers.push(layer);
     const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);
-    expect(result.nodosInputContract).toMatchObject({
-      inputs: [
-        { name: 'slots', type: 'nos.Dict' },
-        { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture' },
-      ],
-    });
+    expect(result.nodosInputContract).toHaveProperty('inputs', [
+      { name: 'slots', type: 'nos.Dict' },
+      { name: 'TextureInput1', type: 'nos.sys.vulkan.Texture', displayName: 'Studio Camera' },
+    ]);
   });
+  it('filters Other sources across coordinated children by route, including a shared tag', () => {
+    const input = newsInput();
+    const native = firstComposition(input);
+    const sibling = input.templates[1]!.project;
+    const other = sibling.compositions.find((c) => c.id === sibling.mainCompositionId)!;
+    native.backgroundPaint = createMediaPaint({
+      source: { kind: 'live', inputType: 'nodos', tag: 'TextureInput16' },
+    });
+    other.backgroundPaint = createMediaPaint({
+      source: {
+        kind: 'live',
+        inputType: 'other',
+        tag: 'TextureInput16',
+        studioLabel: 'Private slot alias',
+      },
+    });
+    const custom = createLayerOfKind('rectangle');
+    custom.keyframes = [createLayerKeyframe(0, defaultTransformFor('rectangle'))];
+    if (custom.element.type !== 'rectangle') throw new Error('Expected rectangle');
+    custom.element.fill = createMediaPaint({
+      source: {
+        kind: 'live',
+        inputType: 'other',
+        tag: 'Webcam desktop',
+        studioLabel: 'Private camera alias',
+      },
+    });
+    other.layers.push(custom);
+    const result = buildCoordinatedExportArtifactsWithRuntime(
+      input,
+      runtimeStub,
+      BUILT_IN_EXPORT_PROFILES.find((profile) => profile.id === 'realtime')!,
+    );
+    expect(result.valid, result.errors.join('\n')).toBe(true);
+    const expected = [
+      { name: 'slots', type: 'nos.Dict' },
+      { name: 'TextureInput16', type: 'nos.sys.vulkan.Texture' },
+    ];
+    expect(result.nodosInputContract).toHaveProperty('inputs', expected);
+    const html = buildOfflinePreviewHtml(result);
+    expect(
+      JSON.parse(
+        html.match(/<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/)![1]!,
+      ),
+    ).toEqual(expected);
+    expect(result.mainJs).toContain('Webcam desktop');
+    expect(result.mainJs).toContain('"inputType":"other"');
+    expect(result.mainJs).toContain('"inputType":"nodos"');
+    expect(html).not.toContain('Private camera alias');
+    expect(html).not.toContain('Private slot alias');
+  });
+
   it('includes one unmodified Studio runtime license for the entire multi-template package', () => {
     const result = buildCoordinatedExportArtifactsWithRuntime(newsInput(), runtimeStub);
     expect(result.valid, result.errors.join('\n')).toBe(true);
@@ -764,6 +820,86 @@ describe('coordinated news export', () => {
     ).toBe(false);
     expect(input).toEqual(before);
     expect(buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub)).toEqual(result);
+  });
+
+  it('keeps retained image binding overrides scoped to their authored templates', () => {
+    const input = newsInput();
+    const source = input.componentAssets.find(({ id }) => id === 'news-brand-asset')!;
+    const canonical = source.layers.find(({ id }) => id === 'news-brand-tile')!;
+    const image = createImageLayer().element;
+    if (image.type !== 'image') throw new Error('Expected image');
+    const alias = 'Home.png';
+    const makeLogo = (id: string, data: string) =>
+      createAsset({
+        id,
+        name: alias,
+        mimeType: 'image/png',
+        dataUri: `data:image/png;base64,${data}`,
+      });
+    const componentLogo = makeLogo('component-logo', 'Qmx1ZQ==');
+    source.resources = [...(source.resources ?? []), componentLogo];
+    image.src = `asset:${componentLogo.id}`;
+    canonical.element = image;
+    const sourceLogo = createFieldDefinition('image-url', {
+      key: 'sourceLogo',
+      defaultValue: alias,
+    });
+    source.dataFields.push(sourceLogo);
+    canonical.bindings = [
+      { fieldId: sourceLogo.id, targetProperty: 'src', imageLookup: 'embedded-name' },
+    ];
+
+    let placementIndex = 0;
+    const placements = input.templates.flatMap((template, index) => {
+      const composition = template.project.compositions.find(
+        ({ id }) => id === template.project.mainCompositionId,
+      )!;
+      const layer = composition.layers.find(
+        (layer) => layer.componentLink?.sourceLayerId === canonical.id,
+      );
+      if (!layer) return [];
+      const inherited = placementIndex++ === 2;
+      const logo = makeLogo(
+        `placement-logo-${index}`,
+        Buffer.from(`logo ${index}`).toString('base64'),
+      );
+      composition.assets.push(logo);
+      layer.element = { ...image, src: `asset:${logo.id}` };
+      const field = createFieldDefinition('image-url', { key: 'homeLogo', defaultValue: alias });
+      composition.dataFields.push(field);
+      if (inherited)
+        layer.componentLink!.fieldIds = {
+          ...layer.componentLink!.fieldIds,
+          [sourceLogo.id]: field.id,
+        };
+      layer.bindings = [{ fieldId: field.id, targetProperty: 'src', imageLookup: 'embedded-name' }];
+      return [
+        {
+          templateId: template.id,
+          logoPath: `templates/${index}/assets/${logo.id}.png`,
+          inherited,
+        },
+      ];
+    });
+    expect(placements).toHaveLength(3);
+    const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);
+    expect(result.errors).toEqual([]);
+    const Graphic = evaluateResourceWrapper(result.mainJs, 'https://renderer.example/main.js');
+    const instance = Graphic.transitionDescriptor.sharedInstances.find(
+      ({ id }) => id === 'news-brand-asset-on-air',
+    )!;
+    const retainedLayer = instance.descriptor.layers.find(({ id }) => id === canonical.id)!;
+    expect(instance.descriptor.imageNameSources?.[alias]).toContain('/assets/component-logo.png');
+    expect(
+      retainedLayer.bindings.map(({ imageLookupTemplateId }) => imageLookupTemplateId),
+    ).toEqual(placements.map(({ inherited, templateId }) => (inherited ? undefined : templateId)));
+    for (const { templateId, logoPath } of placements) {
+      const template = Graphic.transitionDescriptor.templates.find(({ id }) => id === templateId)!;
+      expect(template.descriptor.imageNameSources?.[alias]).toBe(
+        `https://renderer.example/${logoPath}`,
+      );
+      expect(template.dataDefaults?.homeLogo).toBe(alias);
+    }
   });
 
   it('retains shader parameter instance bindings without creating public transport controls', () => {
@@ -1389,6 +1525,104 @@ describe('coordinated news export', () => {
 });
 
 describe('coordinated package resources', () => {
+  it('keeps the same image-name field scoped to its template through Take presets', () => {
+    const input = newsInput();
+    input.definition.version = 4;
+    const templates = input.templates.slice(0, 2);
+    const alias = 'Shared.png';
+    const collision = 'templates/0/images/home-logo.png';
+    const expected = templates.map((template, index) => {
+      const bytes = index ? 'UmVk' : 'Qmx1ZQ==';
+      const composition = template.project.compositions.find(
+        (item) => item.id === template.project.mainCompositionId,
+      )!;
+      const picked = createAsset({
+        id: `first-logo-${index}`,
+        name: alias,
+        originalFileName: collision,
+        mimeType: 'image/png',
+        dataUri: `data:image/png;base64,${bytes}`,
+      });
+      const duplicate = createAsset({
+        id: `duplicate-logo-${index}`,
+        name: alias,
+        packagePath: 'images/home-logo.png',
+        mimeType: 'image/png',
+        dataUri: `data:image/png;base64,${index ? 'WWVsbG93' : 'R3JlZW4='}`,
+      });
+      composition.assets.push(picked, duplicate);
+      const homeLogo = createFieldDefinition('image-url', { key: 'homeLogo', defaultValue: alias });
+      const legacy = createFieldDefinition('image-url', {
+        key: 'legacyLogo',
+        defaultValue: `asset:${duplicate.id}`,
+      });
+      composition.dataFields.push(homeLogo, legacy);
+      for (const field of [homeLogo, legacy]) {
+        const layer = createImageLayer();
+        if (layer.element.type !== 'image') throw new Error('Expected image');
+        layer.element.src = `asset:${duplicate.id}`;
+        layer.keyframes = [createLayerKeyframe(0, defaultTransformFor('image'))];
+        layer.bindings = [
+          {
+            fieldId: field.id,
+            targetProperty: 'src',
+            ...(field === homeLogo ? { imageLookup: 'embedded-name' } : {}),
+          },
+        ];
+        composition.layers.push(layer);
+      }
+      const state = input.definition.states.find((entry) => entry.templateId === template.id)!;
+      state.dataDefaults = { ...state.dataDefaults, homeLogo: collision };
+      return {
+        template,
+        state,
+        path: `templates/${index}/assets/${picked.id}.png`,
+        fallback: `templates/${index}/images/home-logo.png`,
+        bytes,
+      };
+    });
+
+    const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);
+    expect(result.errors).toEqual([]);
+    const httpBase = 'https://renderer.example/';
+    const blobBase = 'blob:https://renderer.example/';
+    vi.stubGlobal(EXPORTED_RESOURCE_URLS_KEY, {
+      [`${blobBase}main.js`]: Object.fromEntries(
+        result.resources.map(({ path }) => [path, `${blobBase}${path}`]),
+      ),
+    });
+    for (const { template, state, path, fallback, bytes } of expected) {
+      expect(result.resources).toContainEqual({
+        path,
+        data: bytes,
+        mimeType: 'image/png',
+        base64: true,
+      });
+      for (const base of [httpBase, blobBase]) {
+        const Graphic = evaluateResourceWrapper(result.mainJs, `${base}main.js`);
+        const compiled = Graphic.transitionDescriptor.templates.find(
+          ({ id }) => id === template.id,
+        )!;
+        expect(compiled.descriptor.imageNameSources).toEqual({
+          [alias]: `${base}${path}`,
+          [collision]: `${base}${path}`,
+        });
+        expect(compiled.dataDefaults?.homeLogo).toBe(alias);
+        expect(compiled.dataDefaults?.legacyLogo).toBe(`${base}${fallback}`);
+        expect(
+          Graphic.transitionDescriptor.definition.states.find(({ id }) => id === state.id)
+            ?.dataDefaults?.homeLogo,
+        ).toBe(collision);
+        expect(
+          new Graphic().resolveTemplateData(template.id, {
+            homeLogo: collision,
+            legacyLogo: fallback,
+          }),
+        ).toEqual({ homeLogo: collision, legacyLogo: `${base}${fallback}` });
+      }
+    }
+  });
+
   it('packages exact image bytes and nested image defaults with template namespaces', () => {
     const { input, svg, path } = resourcesInput();
     const result = buildCoordinatedExportArtifactsWithRuntime(input, runtimeStub);

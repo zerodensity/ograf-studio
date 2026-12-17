@@ -1,7 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { LiveInputType } from '@ograf-editor/scene-model';
 import { useEditorWindow } from '../layout/EditorWindow';
 import {
   getWebcamPreviewState,
+  matchesWebcamSource,
   startWebcamPreview,
   startWebcamPresentation,
   stopLiveWebcamPreview,
@@ -13,11 +15,13 @@ import { WebcamCameraSettingsDialog } from './WebcamCameraSettingsDialog';
 
 export function WebcamPreviewControls({
   tag,
+  inputType,
   presentation = false,
   disabled = false,
   onBeforeStart,
 }: {
   tag?: string;
+  inputType?: LiveInputType | undefined;
   presentation?: boolean;
   disabled?: boolean;
   /** Commit an output selection before asynchronous capture begins. */
@@ -30,7 +34,9 @@ export function WebcamPreviewControls({
   useEffect(() => setDeviceId(webcam.deviceId), [webcam.deviceId]);
   const activeHere =
     webcam.status === 'running' &&
-    (presentation ? webcam.presentation : webcam.tag === (tag ?? '').trim());
+    (presentation
+      ? webcam.presentation
+      : matchesWebcamSource(webcam, (tag ?? '').trim(), inputType));
   const canStop = activeHere && webcam.deviceId === deviceId;
   const settingsBusy = webcam.cameraSettings.status === 'applying';
   const cameraName =
@@ -73,7 +79,7 @@ export function WebcamPreviewControls({
               else stopLiveWebcamPreview();
             } else if (onBeforeStart?.() !== false) {
               if (presentation) void startWebcamPresentation(deviceId, window);
-              else void startWebcamPreview(tag ?? '', deviceId, window);
+              else void startWebcamPreview(tag ?? '', deviceId, window, inputType);
             }
           }}
         >

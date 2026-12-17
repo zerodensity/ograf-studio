@@ -3,7 +3,7 @@ import {
   editablePathBounds,
   getPaintAtFrame,
   pathStretchSlices,
-  getTrackValueAtFrame,
+  getStrokeWidthAtFrame,
   cornerRadiiToCss,
   hasElementShaderPaint,
   textPathCompatibilityErrors,
@@ -14,6 +14,7 @@ import {
   paintToCss,
   type Element,
   type LayerAnimationTracks,
+  type LayerTransform,
   type Paint,
   type CompiledChartMarkAnimations,
   type LayerEffects,
@@ -25,6 +26,7 @@ import {
   type RuntimeVisualRuleEffect,
 } from './runtimeVisualRules';
 import { resolveLayerBindingEffects, resolveLayerBindingElement } from './runtimeBindings';
+import type { RuntimeImageNameSources } from './runtimeImageNames';
 import lottie, { type AnimationItem } from 'lottie-web/build/player/lottie_light_canvas.js';
 import { mountPattern, applyPatternPaint } from './patternRendering';
 import { disposeLayerEffects, waitForLayerEffectsReady, type GpuWork } from './effectCompositing';
@@ -53,6 +55,7 @@ import {
 } from './shaderAnimationRendering';
 import {
   disposeMediaPaintContent,
+  mediaPaintBaseHost,
   mountMediaPaintContent,
   renderMediaPaintAtTime,
   updateMediaPaintContent,
@@ -88,8 +91,15 @@ import {
   setTextAnimationPrevious,
 } from './textAnimationRendering';
 import { applyTextClipMargins, getTextClipMargins } from './textClipMargins';
+import {
+  applyTextSizing,
+  notifyTextFitStatus,
+  textLayoutSize,
+  usesTextSizing,
+} from './textFitting';
 import { rememberBackdropElement } from './backdropEffectRendering';
 import { prepareModifierTextElement } from './modifierTextRendering';
+import type { DecodedImage } from './decodedImage';
 import {
   disposeTextCrawl,
   mountTextCrawl,
@@ -113,6 +123,7 @@ import {
 } from './clockTimerRuntime';
 
 interface MountedTextFit {
+  content?: HTMLElement;
   observer?: ResizeObserver;
   fontSet?: FontFaceSet;
   onFontsLoaded?: () => void;
@@ -180,7 +191,7 @@ export interface ElementContentRenderOptions {
   rendererPlugins?: readonly RuntimeRendererPluginSnapshot[] | undefined;
   chartMarkAnimations?: CompiledChartMarkAnimations | undefined;
   /** An image already loaded and decoded for this source, used instead of fetching it again. */
-  stagedImage?: { src: string; image: HTMLImageElement } | undefined;
+  stagedImage?: DecodedImage | undefined;
 }
 
 export function compiledLayerContentOptions(
@@ -565,6 +576,8 @@ export function disposeElementContent(container: HTMLElement): void {
   }
   lottieAnimations.delete(container);
   const mountedFit = textFits.get(container);
+  if (mountedFit?.content?.dataset.ografFitOverflow === 'true')
+    queueMicrotask(() => notifyTextFitStatus(container));
   mountedFit?.observer?.disconnect();
   if (mountedFit?.fontSet && mountedFit.onFontsLoaded) {
     mountedFit.fontSet.removeEventListener('loadingdone', mountedFit.onFontsLoaded);
@@ -581,20 +594,23 @@ function rememberPaint(container: HTMLElement, paint: Paint): void {
   container.dataset.ografBasePaint = JSON.stringify(paint);
 }
 
-/** Re-evaluates gradient-stop tracks against the currently rendered authored/data-bound paint. */
+const pathStrokes = new WeakMap<HTMLElement, { nodes: SVGPathElement[]; color: string }>();
+
+/** Re-evaluates paint and stroke tracks against the current authored/data-bound element. */
 export function applyAnimatedPaint(
   container: HTMLElement,
   tracks: LayerAnimationTracks,
   frame: number,
   fitLayoutChanged = true,
+  transform?: LayerTransform,
 ): void {
   const directChild = container.firstElementChild as HTMLElement | null;
   const outerHost = directChild?.classList?.contains('layer-content-host')
     ? directChild
     : container;
   applyShaderPaintTracks(outerHost, tracks, frame);
-  if (applyPatternPaint(container, tracks, frame)) return;
-  const renderHost = shaderPaintBaseHost(outerHost) ?? outerHost;
+  if (applyPatternPaint(container, tracks, frame, transform)) return;
+  const renderHost = shaderPaintBaseHost(outerHost) ?? mediaPaintBaseHost(outerHost) ?? outerHost;
   if (applyChartPaintTracks(renderHost, tracks, frame)) return;
   const serialized = renderHost.dataset?.ografBasePaint;
   const content = renderHost.firstElementChild as HTMLElement | null;
@@ -627,7 +643,18 @@ export function applyAnimatedPaint(
   const strokeTrack = tracks.strokeWidth ?? [];
   if (strokeTrack.length > 0) {
     const fallback = strokeTrack[0]?.value ?? 0;
-    const strokeWidth = `${Math.max(0, getTrackValueAtFrame(strokeTrack, frame, fallback))}px`;
+    const width = getStrokeWidthAtFrame(strokeTrack, frame, fallback);
+    const pathStroke = pathStrokes.get(content);
+    if (pathStroke) {
+      const value = String(width);
+      for (const path of pathStroke.nodes) {
+        if (path.getAttribute('stroke-width') === value) continue;
+        path.setAttribute('stroke', width > 0 ? pathStroke.color : 'none');
+        path.setAttribute('stroke-width', value);
+      }
+      return;
+    }
+    const strokeWidth = `${width}px`;
     const strokeChanged = content.style.webkitTextStrokeWidth !== strokeWidth;
     if (strokeChanged) content.style.webkitTextStrokeWidth = strokeWidth;
     if (content.style.paintOrder !== 'stroke fill') content.style.paintOrder = 'stroke fill';
@@ -823,22 +850,25 @@ export function renderElementContent(
         content.style.textTransform = element.textTransform;
         content.dir = element.direction;
         if (element.language.trim()) content.lang = element.language.trim();
-        const squeeze = element.autoFit === 'squeeze' && !element.crawl;
+        const sizing = usesTextSizing(element);
+        const fitMode = sizing ? 'text-sizing' : element.autoFit;
+        const intrinsic = sizing || (fitMode === 'squeeze' && !element.crawl);
         const clipMargins = getTextClipMargins(element);
-        content.style.display = squeeze ? 'block' : 'flex';
-        content.style.flexDirection = squeeze ? '' : 'column';
-        content.style.justifyContent = squeeze
+        content.style.display = intrinsic ? 'block' : 'flex';
+        content.style.flexDirection = intrinsic ? '' : 'column';
+        content.style.justifyContent = intrinsic
           ? ''
           : element.verticalAlign === 'middle'
             ? 'center'
             : element.verticalAlign === 'bottom'
               ? 'flex-end'
               : 'flex-start';
-        content.style.transform = squeeze ? 'none' : `translateY(${element.baselineShift}px)`;
-        content.style.whiteSpace =
-          element.autoFit === 'auto-size' ||
-          element.autoFit === 'fit-to-width' ||
-          element.autoFit === 'squeeze'
+        content.style.transform = intrinsic ? 'none' : `translateY(${element.baselineShift}px)`;
+        content.style.whiteSpace = sizing
+          ? element.autoFit === 'shrink-to-fit' && element.textSizing?.wrap
+            ? 'pre-wrap'
+            : 'pre'
+          : fitMode === 'auto-size' || fitMode === 'fit-to-width' || fitMode === 'squeeze'
             ? 'pre'
             : element.overflowPolicy === 'ellipsis'
               ? 'nowrap'
@@ -847,7 +877,7 @@ export function renderElementContent(
         // pixels prevents subsequent lines/baselines from moving vertically as longer data forces a
         // smaller fitted font. Other modes retain normal proportional line-height behavior.
         content.style.lineHeight =
-          element.autoFit === 'shrink-to-fit'
+          fitMode === 'shrink-to-fit'
             ? `${element.fontSize * element.lineHeight}px`
             : String(element.lineHeight);
         content.style.overflow =
@@ -857,15 +887,16 @@ export function renderElementContent(
           element.overflowPolicy !== 'visible'
             ? 'hidden'
             : 'visible';
-        content.style.textOverflow = element.overflowPolicy === 'ellipsis' ? 'ellipsis' : 'clip';
-        if (squeeze) {
+        content.style.textOverflow =
+          !sizing && element.overflowPolicy === 'ellipsis' ? 'ellipsis' : 'clip';
+        if (intrinsic) {
           Object.assign(content.style, {
             position: 'absolute',
             left: '0',
             top: '0',
             width: 'max-content',
             height: 'max-content',
-            minWidth: '1px',
+            minWidth: sizing ? 'min-content' : '1px',
             minHeight: '1px',
             maxWidth: 'none',
             maxHeight: 'none',
@@ -904,12 +935,12 @@ export function renderElementContent(
         }
         if (
           !element.crawl &&
-          (element.autoFit === 'shrink-to-fit' ||
-            element.autoFit === 'fit-to-width' ||
-            element.autoFit === 'squeeze')
+          (fitMode === 'text-sizing' ||
+            fitMode === 'shrink-to-fit' ||
+            fitMode === 'fit-to-width' ||
+            fitMode === 'squeeze')
         ) {
-          const fitMode = element.autoFit;
-          const mounted: MountedTextFit = {};
+          const mounted: MountedTextFit = sizing ? { content } : {};
           if (fitMode === 'fit-to-width') {
             const probe = content.cloneNode(true) as HTMLElement;
             // Font fitting uses the completed layout, independent of the sampled entrance frame.
@@ -933,9 +964,10 @@ export function renderElementContent(
           }
           const fit = () => {
             if (textFitCallbacks.get(container) !== fit) return;
-            const boxWidth = container.clientWidth,
-              boxHeight = container.clientHeight;
-            if (boxWidth <= 0 || boxHeight <= 0) return;
+            const { width: boxWidth, height: boxHeight } = sizing
+              ? textLayoutSize(container)
+              : { width: container.clientWidth, height: container.clientHeight };
+            if (!sizing && (boxWidth <= 0 || boxHeight <= 0)) return;
             const currentStrokeWidth = Number.parseFloat(content.style.webkitTextStrokeWidth);
             const strokeExpansion = Math.max(
               0,
@@ -962,6 +994,16 @@ export function renderElementContent(
               previous.fontStatus === inputs.fontStatus
             )
               return;
+            if (fitMode === 'text-sizing') {
+              applyTextSizing(
+                content,
+                element,
+                { width: boxWidth, height: boxHeight },
+                strokeExpansion,
+              );
+              mounted.inputs = inputs;
+              return;
+            }
             if (element.content.length === 0) {
               content.style.fontSize = `${element.fontSize}px`;
               content.style.transform = 'none';
@@ -1046,14 +1088,15 @@ export function renderElementContent(
             observer.observe(container);
             mounted.observer = observer;
           }
-          if (typeof document !== 'undefined' && document.fonts) {
+          const fonts = container.ownerDocument.fonts;
+          if (fonts) {
             const onFontsLoaded = () => {
               delete mounted.inputs;
               fit();
             };
-            document.fonts.addEventListener('loadingdone', onFontsLoaded);
-            void document.fonts.ready.then(onFontsLoaded);
-            mounted.fontSet = document.fonts;
+            fonts.addEventListener('loadingdone', onFontsLoaded);
+            void fonts.ready.then(onFontsLoaded);
+            mounted.fontSet = fonts;
             mounted.onFontsLoaded = onFontsLoaded;
           }
         }
@@ -1098,6 +1141,8 @@ export function renderElementContent(
         if (element.stretchInsets && typeof element.fill === 'string') {
           const slices = pathStretchSlices(element);
           const root = document.createElement('div');
+          const nodes: SVGPathElement[] = [];
+          pathStrokes.set(root, { nodes, color: element.strokeColor });
           applyContentBaseStyle(root);
           Object.assign(root.style, {
             display: 'grid',
@@ -1124,6 +1169,7 @@ export function renderElementContent(
             path.setAttribute('stroke', element.strokeWidth > 0 ? element.strokeColor : 'none');
             path.setAttribute('stroke-width', String(element.strokeWidth));
             path.setAttribute('vector-effect', 'non-scaling-stroke');
+            nodes.push(path);
             svg.appendChild(path);
             root.appendChild(svg);
           }
@@ -1161,6 +1207,7 @@ export function renderElementContent(
         path.setAttribute('fill-rule', element.fillRule ?? 'nonzero');
         path.setAttribute('stroke', element.strokeWidth > 0 ? element.strokeColor : 'none');
         path.setAttribute('stroke-width', String(element.strokeWidth));
+        pathStrokes.set(root, { nodes: [path], color: element.strokeColor });
         svg.appendChild(path);
         if (typeof element.fill === 'string') {
           root.appendChild(svg);
@@ -1526,10 +1573,18 @@ export function resolveBoundElement(
   layer: CompiledLayer,
   data: Record<string, unknown>,
   effect?: RuntimeVisualRuleEffect | null,
+  imageNameSources?: RuntimeImageNameSources,
 ): Element {
   const resolved = prepareModifierTextElement(
-    resolveVisualRuleElement(layer, data, resolveLayerBindingElement(layer, data), effect),
+    resolveVisualRuleElement(
+      layer,
+      data,
+      resolveLayerBindingElement(layer, data, imageNameSources),
+      effect,
+      imageNameSources,
+    ),
     layer.modifiers,
+    !!layer.textPath,
   );
   if (layer.textPath && resolved.type === 'text') {
     const length = resolved.runs.length

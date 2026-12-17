@@ -7,15 +7,20 @@ import { parseWorkspaceState } from '@ograf-editor/ui-kit/workspace-model';
 
 const MAX_BYTES = 2 * 1024 * 1024;
 
-/** UI workspaces belong to the operating-system user, independently of template folders. */
-export function studioWorkspacePreferencesPath(): string {
+/** Studio's settings folder of the operating-system user, independent of template folders. */
+export function studioUserSettingsDirectory(): string {
   const root =
     process.platform === 'win32'
       ? process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local')
       : process.platform === 'darwin'
         ? join(homedir(), 'Library', 'Application Support')
         : process.env.XDG_CONFIG_HOME || join(homedir(), '.config');
-  return join(root, 'OGrafStudio', 'workspaces.json');
+  return join(root, 'OGrafStudio');
+}
+
+/** UI workspaces belong to the operating-system user, independently of template folders. */
+export function studioWorkspacePreferencesPath(): string {
+  return join(studioUserSettingsDirectory(), 'workspaces.json');
 }
 
 function sameOrigin(request: Request): boolean {

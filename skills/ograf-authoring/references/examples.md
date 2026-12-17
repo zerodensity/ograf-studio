@@ -31,7 +31,7 @@ Double all speeds without touching keys: `set_tiling_pattern` with `patternName:
 Use `rowOverrides: [{row: 1, cycles: 0, blur: 2}]` to pause only row two; this replaces the override
 array, so include existing overrides you want to retain. Omitted patch fields remain unchanged.
 
-# Example: illuminated path and independent matte
+# Example: illuminated donut and independent matte
 
 Use ordinary `ograf_apply_operations` operations. The path carries its own paint; the ellipse is
 only needed when a separate moving reveal is intended. Assign semantics as appropriate afterward.
@@ -40,14 +40,11 @@ only needed when a separate moving reveal is intended. Assign semantics as appro
 [
   {
     "type": "add_layer",
-    "kind": "path",
+    "kind": "donut",
     "name": "Letter O",
     "transform": { "x": 200, "y": 200, "width": 240, "height": 240 },
     "element": {
-      "d": "M50 0 A50 50 0 1 1 49.99 0 Z M50 25 A25 25 0 1 1 49.99 25 Z",
-      "viewBoxWidth": 100,
-      "viewBoxHeight": 100,
-      "fillRule": "evenodd",
+      "parametricShape": { "kind": "donut", "holeRatio": 0.5 },
       "fill": {
         "type": "linear",
         "angle": 90,
@@ -80,6 +77,11 @@ Black paint remains opaque in alpha mode. Animate `Reveal matte` independently f
 window; animate the O's `fill.stops[1].offset` for a light sweep. Use `mode: "path"` for a hard
 geometric matte, or `inverted: true` for a cutout. Read `mask`, `isMaskOnly`, and `maskConsumers`
 from scene queries before changing or deleting a shared source.
+
+For a star use `{kind:"star",points:5,innerRatio:0.5}` or for a polygon use
+`{kind:"polygon",sides:6}`. Ratios range from 0.01 to 0.99 and counts from 3 to 64.
+Set the complete descriptor in `element.parametricShape` on add or `patch.parametricShape` with
+`update_element`. Use `edit_path` with `action:"convert"` before editing individual vertices.
 
 # Example: animated lower third
 
@@ -165,4 +167,91 @@ certification.
    confirm `goToTime` returns the same pixels for the same scheduled timestamp.
 
 The entrance Promise resolves normally while the loop continues. The loop never advances the
-Graphic to another Step; the controller remains responsible for the next action.
+Graphic to another Step. The controller remains responsible for the next action.
+
+## Matching embedded images
+
+Start with an image layer, an operator field keyed `homeLogo` and embedded images named
+`Macau.png` and `Fallback.png`. Replace example IDs with inspected IDs. Both operations
+replace lists, so retain any other bindings and Rules. The Rule watches the existing
+`homeLogo` field by ID and overrides the image when its value is `fallback`.
+
+```json
+[
+  {
+    "type": "set_layer_bindings",
+    "layerId": "logoLayer",
+    "bindings": [
+      {
+        "fieldKey": "homeLogo",
+        "targetProperty": "src",
+        "imageLookup": "embedded-name",
+        "valueMap": { "MAC": "asset:macauImage" }
+      }
+    ]
+  },
+  {
+    "type": "set_layer_visual_rules",
+    "layerId": "logoLayer",
+    "rules": [
+      {
+        "id": "useFallback",
+        "name": "Fallback logo",
+        "enabled": true,
+        "fieldId": "logoField",
+        "operator": "equals",
+        "value": "fallback",
+        "actions": [
+          {
+            "type": "property",
+            "targetProperty": "src",
+            "value": "Fallback.png",
+            "imageLookup": "embedded-name"
+          }
+        ]
+      }
+    ]
+  }
+]
+```
+
+A binding may use `fieldId` instead of `fieldKey`. Keep explicit maps for aliases such as
+`MAC` above. A mapped value wins before name matching. Try `{"homeLogo":"Macau.png"}`,
+then `MAC`, then `fallback`. Verify the visible image for each value in Preview and export.
+Match is exact, including case. Each template checks its own saved image order, including
+original filenames. The first match wins silently. An unknown bare name supplies no replacement.
+Omit `imageLookup` to keep ordinary URL or asset behavior.
+
+In **Properties → Data Bindings → Image lookup**, select **Match by name**.
+**Test with an embedded image** sets Test Data. Use **Data → Fields** to change the saved
+default. In Playout Controls and exported HTML, use **Choose image…** on an image field
+for a local file or paste a URL. The current picture remains while decoding and on failure.
+Apply staged lane edits with Take or Update. Server command limits still apply.
+
+## Image sequence timing
+
+For an existing sequence of three images, delay automatic playback to composition frame 12.
+Image 1 holds until then. In Studio use the sequence start marker or **Auto start frame**.
+
+```json
+{ "type": "update_element", "layerId": "sequence", "patch": { "startFrame": 12 } }
+```
+
+For manual playback instead, key **Source Frame**. These keys reverse from image 3 to 1
+over eight timeline frames. A second equal value holds the first image.
+
+```json
+{
+  "type": "set_property_track",
+  "layerId": "sequence",
+  "property": "sourceFrame",
+  "keys": [
+    { "frame": 0, "value": 3 },
+    { "frame": 8, "value": 1, "easing": "linear" },
+    { "frame": 12, "value": 1 }
+  ]
+}
+```
+
+Seek frames 0, 4, 8, 12 and 4 again. Expect images 3, 2, 1, 1 and 2. Deleting all
+`sourceFrame` keys restores the sequence's automatic start, FPS and Loop settings.

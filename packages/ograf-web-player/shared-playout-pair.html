@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Pair with OGraf Studio</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font:
+          14px / 1.5 system-ui,
+          sans-serif;
+        color: #eee;
+        background: #252525;
+      }
+      body {
+        display: grid;
+        place-items: center;
+        min-height: 100dvh;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 16px;
+      }
+      main {
+        width: min(100%, 320px);
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+      }
+      p {
+        margin: 0 0 16px;
+      }
+      form {
+        display: grid;
+        gap: 8px;
+      }
+      input,
+      button {
+        min-height: 36px;
+        box-sizing: border-box;
+        border: 1px solid #656565;
+        border-radius: 4px;
+        padding: 4px 8px;
+        font: inherit;
+      }
+      input {
+        width: 100%;
+        background: #171717;
+        color: inherit;
+        font-variant-numeric: tabular-nums;
+      }
+      button {
+        background: #126b97;
+        color: #fff;
+      }
+      :focus-visible {
+        outline: 2px solid #75d3fe;
+        outline-offset: 2px;
+      }
+      #message {
+        min-height: 1.5em;
+        margin: 4px 0 0;
+        color: #ffc2b2;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Pair with OGraf Studio</h1>
+      <p>In Studio, open Preview &amp; Export and choose Create pairing code under Export.</p>
+      <form>
+        <label for="code">Eight-digit pairing code</label>
+        <input
+          id="code"
+          inputmode="numeric"
+          autocomplete="one-time-code"
+          pattern="[0-9]{8}"
+          required
+        />
+        <button type="submit">Pair browser</button>
+        <p id="message" role="alert"></p>
+      </form>
+    </main>
+    <script>
+      const form = document.querySelector('form');
+      const input = document.querySelector('#code');
+      const button = form.querySelector('button');
+      const message = document.querySelector('#message');
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        button.disabled = true;
+        message.textContent = '';
+        try {
+          const response = await fetch('./pair', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: input.value }),
+          });
+          if (response.ok) {
+            location.reload();
+            return;
+          }
+          const result = await response.json();
+          message.textContent = result.error || 'Could not pair this browser.';
+        } catch {
+          message.textContent = 'Could not reach Studio. Try again while Studio is running.';
+        }
+        button.disabled = false;
+        input.select();
+      });
+    </script>
+  </body>
+</html>

@@ -1,6 +1,10 @@
 import { isGradientPaint } from './paint';
 import { readColor } from './stylePackColorLinks';
-import { normalizeTextPropertyAnimator, textPropertyAnimatorErrors } from './textAnimators';
+import {
+  normalizeTextPropertyAnimator,
+  textAnimatorEasedProgress,
+  textPropertyAnimatorErrors,
+} from './textAnimators';
 import type { TextAnimation, TextElement } from './types';
 
 export interface TextAnimationSegment {
@@ -65,6 +69,21 @@ export function textAnimationSplit(animation: TextAnimation): TextAnimation['spl
   return animation.type === 'word-reveal' ? 'word' : animation.split;
 }
 
+type WordSlide = NonNullable<TextAnimation['wordSlide']>;
+
+function isWordSlide(value: unknown): value is WordSlide {
+  if (!value || typeof value !== 'object') return false;
+  const slide = value as WordSlide;
+  return (
+    Number.isSafeInteger(slide.delayFrames) &&
+    slide.delayFrames >= 0 &&
+    Number.isSafeInteger(slide.staggerFrames) &&
+    slide.staggerFrames >= 0 &&
+    Number.isFinite(slide.x) &&
+    ['linear', 'ease-in', 'ease-out', 'ease-in-out'].includes(slide.easing)
+  );
+}
+
 export function normalizeTextAnimation(
   animation: Partial<TextAnimation> | null | undefined,
 ): TextAnimation {
@@ -86,6 +105,9 @@ export function normalizeTextAnimation(
       Number.isFinite(cursorBlinkFrames) && cursorBlinkFrames >= 1
         ? Math.max(1, Math.round(cursorBlinkFrames))
         : DEFAULT_TEXT_ANIMATION.cursorBlinkFrames,
+    ...(animation?.type === 'word-reveal' && isWordSlide(animation.wordSlide)
+      ? { wordSlide: { ...animation.wordSlide } }
+      : {}),
     replayOnUpdate: animation?.replayOnUpdate === true,
     customActionId:
       typeof animation?.customActionId === 'string' && animation.customActionId.trim()
@@ -118,10 +140,46 @@ export function hasTextAnimationSettings(
 export function hasTextAnimation(element: TextElement): boolean {
   return hasTextAnimationSettings(element.textAnimation);
 }
-export function textAnimationTotalFrames(value: Partial<TextAnimation> | null | undefined): number {
+export function retimeTextAnimation(animation: TextAnimation, ratio: number): void {
+  animation.durationFrames = Math.max(1, Math.round(animation.durationFrames * ratio));
+  animation.cursorBlinkFrames = Math.max(1, Math.round(animation.cursorBlinkFrames * ratio));
+  if (animation.wordSlide) {
+    animation.wordSlide.delayFrames = Math.max(
+      0,
+      Math.round(animation.wordSlide.delayFrames * ratio),
+    );
+    animation.wordSlide.staggerFrames = Math.max(
+      0,
+      Math.round(animation.wordSlide.staggerFrames * ratio),
+    );
+  }
+}
+
+export function wordRevealEndFrame(animation: TextAnimation, wordCount: number): number {
+  const slide = animation.wordSlide;
+  if (!slide) return animation.durationFrames;
+  return (
+    slide.delayFrames + Math.max(0, wordCount - 1) * slide.staggerFrames + animation.durationFrames
+  );
+}
+
+export function textAnimationTotalFrames(
+  value: Partial<TextAnimation> | null | undefined,
+  element?: Pick<TextElement, 'content' | 'runs' | 'language'>,
+): number {
   const animation = normalizeTextAnimation(value);
+  let duration = animation.type !== 'none' ? animation.durationFrames : 0;
+  if (animation.wordSlide && element) {
+    const source = element.runs.length
+      ? element.runs.map((run) => run.text).join('')
+      : element.content;
+    const count = segmentTextAnimationUnits(source, 'word', element.language).filter((record) =>
+      isAnimatedTextSegment(record, 'word'),
+    ).length;
+    duration = wordRevealEndFrame(animation, count);
+  }
   return Math.max(
-    animation.type !== 'none' ? animation.durationFrames : 0,
+    duration,
     ...(animation.animators ?? [])
       .filter((a) => a.enabled)
       .map((a) => Math.max(a.durationFrames, ...a.offsetKeyframes.map((k) => k.frame))),
@@ -203,6 +261,10 @@ export function textAnimationErrors(animation: unknown): string[] {
     value.countRoll !== 'down'
   )
     errors.push('Text animation countRoll must be none, up or down.');
+  if (value.wordSlide != null && !isWordSlide(value.wordSlide))
+    errors.push(
+      'Word slide requires nonnegative whole-frame delay and stagger, a finite X offset and a supported easing.',
+    );
   errors.push(...textPropertyAnimatorErrors(value.animators));
   return errors;
 }
@@ -523,8 +585,14 @@ export function textAnimationSegmentProgress(
   total: number,
   frame: number,
   durationFrames: number,
+  wordSlide?: TextAnimation['wordSlide'],
 ): number {
   const duration = Math.max(1, durationFrames);
+  if (wordSlide) {
+    const start = wordSlide.delayFrames + index * wordSlide.staggerFrames;
+    const progress = Math.max(0, Math.min(1, (frame - start) / duration));
+    return textAnimatorEasedProgress(progress, wordSlide.easing);
+  }
   const entrance = total <= 1 ? duration : Math.max(1, duration * 0.4);
   const lastStart = Math.max(0, duration - entrance);
   const start = total <= 1 ? 0 : (Math.max(0, index) / (total - 1)) * lastStart;
@@ -658,7 +726,13 @@ export function textAnimationVisibleText(element: TextElement, frame: number): s
     animation.type === 'typewriter'
       ? visibleTextAnimationSegmentCount(total, frame, animation.durationFrames)
       : Array.from({ length: total }, (_, index) =>
-          textAnimationSegmentProgress(index, total, frame, animation.durationFrames),
+          textAnimationSegmentProgress(
+            index,
+            total,
+            frame,
+            animation.durationFrames,
+            animation.wordSlide,
+          ),
         ).filter((progress) => progress >= 0.5).length;
   let consumed = 0;
   let result = '';

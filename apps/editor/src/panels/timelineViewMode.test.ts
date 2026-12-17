@@ -33,6 +33,11 @@ describe('Timeline view retention', () => {
     );
   });
 
+  it('keeps Keys when a key on another animated channel becomes primary', () => {
+    const other = { ...selected, channelId: 'rectangle:opacity', hasSelectedKeyframe: true };
+    expect(timelineViewAfterSelectionChange('keys', selected, other)).toBe('keys');
+  });
+
   it('uses the new document selection when changing projects or compositions', () => {
     const other = { ...selected, contextId: 'another-project:composition' };
     expect(timelineViewAfterSelectionChange('keys', selected, other)).toBe('graph');

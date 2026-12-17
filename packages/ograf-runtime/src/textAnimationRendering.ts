@@ -19,6 +19,7 @@ import {
   textAnimationSplit,
   usesShapedTextMotion,
   visibleTextAnimationSegmentCount,
+  wordRevealEndFrame,
   type TextAnimation,
   type TextElement,
   type TextRun,
@@ -101,7 +102,7 @@ interface ShapedTypewriter {
 const shapedTypewriters = new WeakMap<HTMLElement, ShapedTypewriter>();
 const shapedWordAnimations = new WeakMap<
   HTMLElement,
-  { parent: HTMLElement; words: Node[]; settled: HTMLElement; complete: boolean }
+  { parent: HTMLElement; words: Node[]; settled: HTMLElement; complete: boolean; wordCount: number }
 >();
 // A font or viewport resize can add copies while playback is paused. Keep the logical update
 // predecessor and sampled frame on the track so new copies can reproduce the current pose.
@@ -129,6 +130,9 @@ export function measureTextAnimationLayout<T>(content: HTMLElement, measure: () 
     ),
   ];
   const transforms = glyphs.map((glyph) => glyph.style.transform);
+  const offsets = glyphs
+    .filter((glyph) => glyph.dataset.ografInlineWordReveal && glyph.style.left)
+    .map((glyph) => ({ glyph, left: glyph.style.left }));
   const counts = [
     ...content.querySelectorAll<HTMLElement>(
       '[data-ograf-text-count-value], [data-ograf-text-roll-value], [data-ograf-typewriter-value]',
@@ -136,11 +140,13 @@ export function measureTextAnimationLayout<T>(content: HTMLElement, measure: () 
   ];
   const displays = counts.map((count) => count.style.display);
   for (const glyph of glyphs) glyph.style.transform = 'none';
+  for (const { glyph } of offsets) glyph.style.left = '';
   // The hidden authored text determines fitting and wrapping. Intermediate digits never do.
   for (const count of counts) count.style.display = 'none';
   try {
     return measure();
   } finally {
+    for (const { glyph, left } of offsets) glyph.style.left = left;
     glyphs.forEach((glyph, index) => {
       glyph.style.transform = transforms[index]!;
     });
@@ -1039,7 +1045,7 @@ export function mountTextAnimationContent(
     mountTextPropertyAnimators(content, element);
     return;
   }
-  const inlineWords = animation.type === 'word-reveal' && shapedReveal;
+  const inlineWords = animation.type === 'word-reveal' && (shapedReveal || !!animation.wordSlide);
   const split = textAnimationSplit(animation);
   const shapedWordMotion =
     shapedReveal && split === 'word' && !inlineWords && animation.type !== 'none';
@@ -1116,6 +1122,7 @@ export function mountTextAnimationContent(
     shapedWordAnimations.set(flow, {
       parent,
       words: [...parent.childNodes],
+      wordCount: animationIndex,
       settled,
       complete: false,
     });
@@ -1165,7 +1172,7 @@ function renderPresetTextAnimationAtFrame(
   }
   const shapedWords = shapedWordAnimations.get(flow);
   if (shapedWords) {
-    const complete = frame >= animation.durationFrames;
+    const complete = frame >= wordRevealEndFrame(animation, shapedWords.wordCount);
     if (complete !== shapedWords.complete) {
       // Even ordinary inline boundaries can nudge native font positions by a fraction of a pixel.
       // At rest, use the same continuous text as the unanimated layer.
@@ -1200,9 +1207,10 @@ function renderPresetTextAnimationAtFrame(
         segments.length,
         frame,
         animation.durationFrames,
+        animation.wordSlide,
       );
       const visual = textAnimationSegmentVisual(animation.type, progress);
-      segment.style.opacity = String(visual.opacity);
+      segment.style.opacity = String(animation.wordSlide ? progress : visual.opacity);
       // Every sample clears transient state, including when seeking backwards after completion.
       segment.style.visibility = SHOWN;
       segment.style.transform = '';
@@ -1211,7 +1219,9 @@ function renderPresetTextAnimationAtFrame(
       segment.style.backfaceVisibility = '';
       if (animation.type === 'word-reveal') {
         const inner = segment.querySelector<HTMLElement>('[data-ograf-text-segment-inner]');
-        if (inner?.dataset.ografInlineWordReveal === 'true') {
+        if (inner && animation.wordSlide) {
+          inner.style.left = progress < 1 ? `${(1 - progress) * animation.wordSlide.x}px` : '';
+        } else if (inner?.dataset.ografInlineWordReveal === 'true') {
           inner.style.top = progress < 1 ? `${visual.translateYEm}em` : '';
           inner.style.clipPath =
             progress > 0 && progress < 1 ? `inset(-1em -1em ${visual.translateYEm}em)` : '';

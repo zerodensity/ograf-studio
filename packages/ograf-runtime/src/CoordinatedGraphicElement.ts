@@ -23,6 +23,8 @@ import type {
 import { filterExposedData } from './dataExposure';
 import { getTickerUpdateStatuses, setTickerOutputActive } from './tickerRendering';
 import { resolveBoundElement } from './renderElement';
+import { observeAutoSizeFonts } from './textFitting';
+import { associateRuntimeImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
 import {
   bindRuntimeKeyboard,
   hasRuntimeKeyboardRules,
@@ -281,6 +283,7 @@ function freezeCopy<T>(value: T): T {
 export abstract class CoordinatedGraphicElement extends HTMLElement implements Graphic {
   static transitionDescriptor: CompiledTransitionLogicDescriptor;
   #descriptor: CompiledTransitionLogicDescriptor | null = null;
+  #templateImageNames = new Map<string, RuntimeImageNameSources>();
   #definition: TransitionLogicDefinition | null = null;
   #session: TransitionLogicSession | null = null;
   #surface: HTMLDivElement | null = null;
@@ -558,6 +561,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     this.#probeReleases.clear();
     this.#cancelStartupPlay();
     this.#player?.setClockOwner(this.ownerDocument.defaultView);
+    if (this.#paused) this.#watchPausedText();
     const generation = this.#generation;
     void Promise.all(
       [
@@ -666,12 +670,27 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     };
   }
 
+  #disposeAutoSizeFonts: (() => void) | undefined;
+
+  #watchPausedText(): void {
+    this.#disposeAutoSizeFonts?.();
+    const descriptor = this.transitionDescriptor;
+    this.#disposeAutoSizeFonts = observeAutoSizeFonts(
+      this.ownerDocument,
+      [...descriptor.templates, ...descriptor.sharedInstances].map(({ descriptor }) => descriptor),
+      () => {
+        if (this.#loaded && this.#paused && !this.#renderError) this.#render(this.#frame);
+      },
+    );
+  }
+
   pausePlayout(): void {
     this.#assertLive();
     if (this.#renderType !== 'realtime') return;
     this.#paused = true;
     this.#player?.pause();
     this.#render(this.#frame);
+    this.#watchPausedText();
     this.#publish(true);
   }
 
@@ -679,6 +698,8 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     this.#assertLive();
     if (this.#renderType !== 'realtime') return;
     this.#paused = false;
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#render(this.#frame);
     this.#player?.play();
     this.#publish(true);
@@ -777,6 +798,8 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
   }
 
   #reset(): void {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#disposeKeyboard?.();
     this.#disposeKeyboard = null;
     this.#cancelWarmup();
@@ -813,6 +836,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     this.#session = null;
     this.#definition = null;
     this.#descriptor = null;
+    this.#templateImageNames.clear();
     this.#frame = 0;
     this.#currentStep = undefined;
     this.#renderError = null;
@@ -2074,6 +2098,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           ? mountTransitionLogicComposition({
               parent: this.#surface!,
               descriptor: candidate.descriptor,
+              templateImageNames: this.#templateImageNames,
               data: candidate.data,
               startFrame: this.#frame,
               ...this.#clockOptions(),
@@ -2391,6 +2416,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           mountTransitionLogicComposition({
             parent: this.#surface!,
             descriptor: source.descriptor,
+            templateImageNames: this.#templateImageNames,
             data: values,
             startFrame: 0,
             ...this.#clockOptions(),
@@ -3398,7 +3424,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
         ...descriptor.layers,
         ...(descriptor.collections ?? []).flatMap((collection) => collection.prototypeLayers),
       ])
-        resolveBoundElement(layer, values);
+        resolveBoundElement(layer, values, undefined, descriptor.imageNameSources);
     };
     validate(this.#template(selection.templateId).descriptor, data);
     for (const { instanceId, values } of this.#laneSharedData(slotId, selection, data))
@@ -3564,6 +3590,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       mount = mountTransitionLogicComposition({
         parent: surface,
         descriptor: source.descriptor,
+        templateImageNames: this.#templateImageNames,
         data: source.dataDefaults ?? {},
         startFrame: 0,
         ...this.#clockOptions(),
@@ -3614,6 +3641,11 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
         this.#descriptor.frameRate <= 0
       )
         throw new Error('Invalid coordinated graphic descriptor.');
+      for (const template of this.#descriptor.templates)
+        if (template.descriptor.imageNameSources)
+          this.#templateImageNames.set(template.id, template.descriptor.imageNameSources);
+      for (const instance of this.#descriptor.sharedInstances)
+        associateRuntimeImageNames(instance.descriptor, this.#templateImageNames);
       this.#definition = prepareTransitionLogicDefinition(this.#descriptor.definition);
       for (const state of this.#definition.states) this.#template(state.templateId);
       this.#controls = this.#mergeControls(this.#defaultControls(), params.data, true);

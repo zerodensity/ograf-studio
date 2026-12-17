@@ -4,6 +4,7 @@ import { CollapsibleSection } from '../components/CollapsibleSection';
 import { OgrafLogo } from '../components/OgrafLogo';
 import { PresentationBackground } from '../components/PresentationBackground';
 import { ProgramGuides } from '../components/ProgramGuides';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { PreviewFpsControls, PreviewFpsOverlay } from '../components/PreviewFpsOverlay';
 import { getCompositionOutputRect } from '@ograf-editor/scene-model';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -79,8 +80,11 @@ import {
   useBehaviorPreviewStore,
 } from '../state/behaviorPreviewStore';
 import { measureAgentText } from '../state/agentCapture';
+import { useSelectionStore } from '../state/selectionStore';
+import { useTextQaOverlay, type TextQaOverlay } from '../state/textQaOverlay';
 import { Panel } from './Panel';
 import { PreviewDataFields } from './PreviewDataFields';
+import { MAX_PLAYOUT_DATA_BYTES } from '@ograf-editor/agent-tools/playout';
 import { PreviewPlayoutControls } from './PreviewPlayoutControls';
 import { SyncViewersControl } from './SyncViewersControl';
 import { FrameCueLog, type FrameCueLogEntry } from './FrameCueLog';
@@ -102,10 +106,12 @@ import { SharedPlayoutLinks } from './SharedPlayoutLinks';
 import {
   hasSharedPlayoutContent,
   setSharedPlayoutLiveSnapshot,
+  sharedPlayoutSetId,
   sharedPlayoutTargetKey,
   useSharedPlayoutEditor,
 } from '../state/sharedPlayoutEditor';
 import { useSharedLivePreview } from '../state/sharedLivePreview';
+import { plainSharedPlayoutSource } from '../state/sharedPlayoutPublish';
 import { usePreviewPresentationSuspended } from './usePreviewPresentationSuspended';
 import { useTickerUpdateStatuses } from './useTickerUpdateStatuses';
 import { resolveSourceOverlayGeometry } from './sourceOverlay';
@@ -185,80 +191,35 @@ export function SingleTemplatePreviewExportPanel() {
   const sharedPreparationError = useSharedPlayoutEditor((state) => state.error);
   const targetKey = sharedPlayoutTargetKey(
     documentLoadRevision,
-    projectSet?.transitionLogic ? projectSet.id : undefined,
+    sharedPlayoutSetId(projectSet),
     activeTemplateId,
     project.id,
     composition.id,
   );
   const availableSharedPublication = targetKey === publicationKey ? publishedId : null;
-  const viewingPublishedCopy =
-    availableSharedPublication !== null &&
-    requestedSharedPublication === availableSharedPublication;
   const publishedSet = publishedSource && 'set' in publishedSource ? publishedSource.set : null;
+  const publishedPlainSource =
+    publishedSource && 'plainSet' in publishedSource ? publishedSource : null;
+  const publishedPlainSet = Boolean(publishedPlainSource);
   const sharedTemplate = publishedSet?.templates.find(
     (template) => template.id === activeTemplateId,
   );
-  const sharedSourceMatches = publishedSet
-    ? Boolean(sharedTemplate)
-    : Boolean(
-        publishedSource &&
-        'composition' in publishedSource &&
-        publishedSource.composition === composition,
-      );
-  // Standalone edits and new set members use the current composition. The operator can still
-  // monitor and control the published copy from Shared Live.
   const sharedPlaybackAllowed =
     availableSharedPublication !== null &&
     !syncEditorPreview &&
     !behaviorActive &&
     renderType === 'realtime';
-  const sharedLiveEnabled = sharedPlaybackAllowed && (viewingPublishedCopy || sharedSourceMatches);
+  // Bind the toggle to one publication so opening a different graphic disarms it.
+  const sharedLiveEnabled =
+    sharedPlaybackAllowed && requestedSharedPublication === availableSharedPublication;
   // A coordinated publication still supplies lane state for live data while a new child is edited.
   const mountedSharedPublication =
-    sharedPlaybackAllowed && (sharedLiveEnabled || publishedSet)
+    sharedPlaybackAllowed && (sharedLiveEnabled || publishedSet || publishedPlainSet)
       ? availableSharedPublication
       : null;
   const localPreviewHasContent = hasSharedPlayoutContent(composition);
   const sharedSet = sharedLiveEnabled ? publishedSet : null;
   const sharedDefinition = sharedSet?.transitionLogic;
-  const previewComposition =
-    sharedLiveEnabled && publishedSource && 'composition' in publishedSource
-      ? publishedSource.composition
-      : (sharedLiveEnabled &&
-          sharedTemplate?.project.compositions.find((entry) => entry.id === composition.id)) ||
-        composition;
-  const output =
-    syncEditorPreview && matchingEditorSource
-      ? matchingEditorSource.output
-      : behaviorActive
-        ? { width: behavior.width, height: behavior.height }
-        : getCompositionOutputRect(previewComposition);
-  const testValues = useTestDataStore((s) => s.values);
-  const functionOutputs = useMemo(
-    () => new Set((previewComposition.functions ?? []).flatMap((fn) => Object.values(fn.outputs))),
-    [previewComposition.functions],
-  );
-  const previewFields = useMemo(
-    () =>
-      behaviorActive
-        ? behavior.dataFields
-        : previewComposition.dataFields.filter((field) => !functionOutputs.has(field.id)),
-    [behaviorActive, behavior.dataFields, previewComposition.dataFields, functionOutputs],
-  );
-  const previewDefaults = useMemo(
-    () =>
-      behaviorActive
-        ? Object.fromEntries(
-            previewFields.map((field) => [
-              field.id,
-              behavior.data[field.key] ?? field.defaultValue,
-            ]),
-          )
-        : sharedLiveEnabled
-          ? Object.fromEntries(previewFields.map((field) => [field.key, field.defaultValue]))
-          : testValues,
-    [behaviorActive, previewFields, behavior.data, sharedLiveEnabled, testValues],
-  );
   const pluginPolicyRevision = useRendererPluginSettingsStore((state) => state.revision);
   const installedPlugins = useRendererPluginSettingsStore((state) => state.installed);
 
@@ -315,9 +276,80 @@ export function SingleTemplatePreviewExportPanel() {
   const sharedError = sharedLiveEnabled ? sharedPreparationError || sharedLive.error : '';
   const livePublicationId =
     mountedSharedPublication === sharedLive.publicationId ? mountedSharedPublication : null;
+  const sharedDataScope = sharedLiveEnabled
+    ? JSON.stringify([livePublicationId, sharedLive.manifestRevision, sharedLive.activeTemplateId])
+    : null;
+  const currentSharedDataScope = useRef(sharedDataScope);
+  currentSharedDataScope.current = sharedDataScope;
+  const programPlainSource = useMemo(() => {
+    if (!sharedLiveEnabled || !publishedPlainSource) return null;
+    const templateId = sharedLive.activeTemplateId ?? publishedPlainSource.templateId;
+    if (!publishedPlainSource.plainSet.templates.some(({ id }) => id === templateId)) return null;
+    return plainSharedPlayoutSource(publishedPlainSource.plainSet, templateId);
+  }, [sharedLiveEnabled, publishedPlainSource, sharedLive.activeTemplateId]);
+  const dataTemplateId = programPlainSource?.templateId ?? activeTemplateId;
+  const dataTemplateName = programPlainSource
+    ? (programPlainSource.plainSet.templates.find(({ id }) => id === programPlainSource.templateId)
+        ?.name ?? programPlainSource.project.name)
+    : (projectSet?.templates.find((template) => template.id === behavior.sourceTemplateId)?.name ??
+      project.name);
+  const previewComposition =
+    programPlainSource?.composition ??
+    (sharedLiveEnabled && publishedSource && 'composition' in publishedSource
+      ? publishedSource.composition
+      : (sharedLiveEnabled &&
+          sharedTemplate?.project.compositions.find((entry) => entry.id === composition.id)) ||
+        composition);
+  const programDescriptor = useMemo(
+    () => (programPlainSource ? compileDescriptor(programPlainSource.composition) : null),
+    [programPlainSource],
+  );
+  const output =
+    syncEditorPreview && matchingEditorSource
+      ? matchingEditorSource.output
+      : behaviorActive
+        ? { width: behavior.width, height: behavior.height }
+        : getCompositionOutputRect(previewComposition);
+  const testValues = useTestDataStore((s) => s.values);
+  const functionOutputs = useMemo(
+    () => new Set((previewComposition.functions ?? []).flatMap((fn) => Object.values(fn.outputs))),
+    [previewComposition.functions],
+  );
+  const previewFields = useMemo(
+    () =>
+      behaviorActive
+        ? behavior.dataFields
+        : previewComposition.dataFields.filter((field) => !functionOutputs.has(field.id)),
+    [behaviorActive, behavior.dataFields, previewComposition.dataFields, functionOutputs],
+  );
+  const previewDefaults = useMemo(
+    () =>
+      behaviorActive
+        ? Object.fromEntries(
+            previewFields.map((field) => [
+              field.id,
+              behavior.data[field.key] ?? field.defaultValue,
+            ]),
+          )
+        : sharedLiveEnabled
+          ? Object.fromEntries(previewFields.map((field) => [field.key, field.defaultValue]))
+          : testValues,
+    [behaviorActive, previewFields, behavior.data, sharedLiveEnabled, testValues],
+  );
   useEffect(() => {
-    if (livePublicationId) setSharedPlayoutLiveSnapshot(livePublicationId, sharedLive.snapshot);
-  }, [livePublicationId, sharedLive.snapshot]);
+    if (livePublicationId)
+      setSharedPlayoutLiveSnapshot(
+        livePublicationId,
+        sharedLive.snapshot,
+        sharedLive.activeTemplateId,
+        sharedLive.manifestRevision,
+      );
+  }, [
+    livePublicationId,
+    sharedLive.snapshot,
+    sharedLive.activeTemplateId,
+    sharedLive.manifestRevision,
+  ]);
   useEffect(
     () => () => {
       if (livePublicationId) setSharedPlayoutLiveSnapshot(livePublicationId, null);
@@ -365,7 +397,9 @@ export function SingleTemplatePreviewExportPanel() {
   const canControlPreview =
     isPreviewLoaded &&
     (!behaviorActive || !behavior.busy) &&
-    (!sharedLiveEnabled || Boolean(livePublicationId));
+    (!sharedLiveEnabled ||
+      (Boolean(livePublicationId) &&
+        (!publishedPlainSet || programPlainSource?.templateId === sharedLive.activeTemplateId)));
   const selectedSharedSlot =
     livePublicationId && sharedDefinition
       ? Object.values(sharedLive.snapshot?.slots ?? {}).find(
@@ -386,12 +420,14 @@ export function SingleTemplatePreviewExportPanel() {
   const [sharedEdits, setSharedEdits] = useState<{
     publicationId: typeof sharedLive.publicationId;
     templateId: string | null;
+    scopeKey: typeof sharedDataScope;
     values: Record<string, TestValue>;
   } | null>(null);
   const activeSharedEdits =
     livePublicationId &&
     sharedEdits?.publicationId === livePublicationId &&
-    sharedEdits.templateId === activeTemplateId
+    sharedEdits.templateId === dataTemplateId &&
+    sharedEdits.scopeKey === sharedDataScope
       ? sharedEdits
       : null;
   const dataSessionKey = JSON.stringify([
@@ -400,6 +436,7 @@ export function SingleTemplatePreviewExportPanel() {
     composition.id,
     behavior.requestId,
     behavior.dataSyncRevision,
+    sharedDataScope,
   ]);
   const [dataSession, setDataSession] = useState<PreviewDataFormSession | null>(null);
   const resolvedDataSession = resolvePreviewDataFormSession(
@@ -449,16 +486,19 @@ export function SingleTemplatePreviewExportPanel() {
   const updateDataField = useCallback(
     (key: string, value: TestValue) => {
       if (sharedLiveEnabled) {
+        if (currentSharedDataScope.current !== sharedDataScope || !canControlPreview) return;
         const publicationId = livePublicationId;
         if (!publicationId) return;
         if (sharedSet && sharedDefinition && selectedSharedState)
           stageSharedPreviewSlotField(sharedSet, sharedDefinition, selectedSharedState, key, value);
         setSharedEdits((previous) => ({
           publicationId,
-          templateId: activeTemplateId,
+          templateId: dataTemplateId,
+          scopeKey: sharedDataScope,
           values: {
             ...(previous?.publicationId === publicationId &&
-            previous.templateId === activeTemplateId
+            previous.templateId === dataTemplateId &&
+            previous.scopeKey === sharedDataScope
               ? previous.values
               : undefined),
             [key]: value,
@@ -491,7 +531,9 @@ export function SingleTemplatePreviewExportPanel() {
       sharedSet,
       sharedDefinition,
       selectedSharedState,
-      activeTemplateId,
+      dataTemplateId,
+      sharedDataScope,
+      canControlPreview,
       syncEditorPreview,
       composition,
       dataSessionKey,
@@ -533,8 +575,20 @@ export function SingleTemplatePreviewExportPanel() {
       ),
     [composition, exportProfile.mode],
   );
-  const [qaIssues, setQaIssues] = useState<BroadcastQaIssue[] | null>(null);
+  type QaIssue = BroadcastQaIssue & { sample?: TextQaOverlay };
+  const [qaIssues, setQaIssues] = useState<QaIssue[] | null>(null);
+  const showingBounds = useTextQaOverlay((state) => !!state.sample);
+  const qaRun = useRef(0);
   const [isRunningQa, setIsRunningQa] = useState(false);
+  const clearQa = useCallback(() => {
+    qaRun.current++;
+    useTextQaOverlay.setState({ sample: null });
+  }, []);
+  useEffect(() => {
+    setQaIssues(null);
+    setIsRunningQa(false);
+    return clearQa;
+  }, [composition.id, documentLoadRevision, clearQa]);
   const [interlacedQa, setInterlacedQa] = useState(false);
   const [comparisonAssetId, setComparisonAssetId] = useState('');
   const [comparisonOpacity, setComparisonOpacity] = useState(0.5);
@@ -576,7 +630,15 @@ export function SingleTemplatePreviewExportPanel() {
     () => compileDescriptor(resolveStudioRendererComposition(composition, installedPlugins)),
     [composition, installedPlugins],
   );
-  const previewStepCount = behaviorActive ? 1 : descriptor.stepCount;
+  const sharedStepCount = sharedLive.manifest?.stepCount;
+  const previewStepCount = behaviorActive
+    ? 1
+    : sharedLiveEnabled
+      ? typeof sharedStepCount === 'number' && Number.isFinite(sharedStepCount)
+        ? sharedStepCount
+        : (programDescriptor?.stepCount ?? descriptor.stepCount)
+      : descriptor.stepCount;
+  const previewCustomActions = programDescriptor?.customActions ?? descriptor.customActions;
   const previewDescriptorRef = useRef({
     latest: descriptor,
     mounted: descriptor,
@@ -611,18 +673,17 @@ export function SingleTemplatePreviewExportPanel() {
     previewDescriptorRef.current.keyframes = composition.keyframes;
   }
   const previewDescriptor = previewDescriptorRef.current.mounted;
-  const tickerUpdates = useTickerUpdateStatuses(
-    syncEditorPreview
-      ? (matchingEditorSource?.root ?? null)
-      : sharedLiveEnabled
-        ? sharedContainerRef
-        : containerRef,
-    sharedLiveEnabled
-      ? sharedLive.graphic
-      : behaviorActive
-        ? behavior.requestId
-        : previewDescriptor,
-  );
+  const previewTarget = syncEditorPreview
+    ? (matchingEditorSource?.root ?? null)
+    : sharedLiveEnabled
+      ? sharedContainerRef
+      : containerRef;
+  const previewSession = sharedLiveEnabled
+    ? sharedLive.graphic
+    : behaviorActive
+      ? behavior.requestId
+      : previewDescriptor;
+  const tickerUpdates = useTickerUpdateStatuses(previewTarget, previewSession);
   const previewData = useMemo(
     () => resolvePreviewDataRecord({ ...previewComposition, dataFields: previewFields }, dataForm),
     [previewComposition, previewFields, dataForm],
@@ -659,6 +720,8 @@ export function SingleTemplatePreviewExportPanel() {
 
   const callShared = useCallback(
     async (method: string, command: Parameters<typeof sendSharedCommand>[0]) => {
+      if (currentSharedDataScope.current !== sharedDataScope)
+        return { statusCode: 409, statusMessage: 'The published graphic changed.' };
       try {
         setFullscreenError('');
         const result = await sendSharedCommand(command);
@@ -671,7 +734,7 @@ export function SingleTemplatePreviewExportPanel() {
         return { statusCode: 550, statusMessage: message };
       }
     },
-    [appendLog, sendSharedCommand],
+    [appendLog, sendSharedCommand, sharedDataScope],
   );
 
   const sendSharedData = useCallback(
@@ -705,7 +768,8 @@ export function SingleTemplatePreviewExportPanel() {
         setSharedEdits((edits) => {
           if (
             edits?.publicationId !== pending.publicationId ||
-            edits.templateId !== pending.templateId
+            edits.templateId !== pending.templateId ||
+            edits.scopeKey !== pending.scopeKey
           )
             return edits;
           const remaining = Object.fromEntries(
@@ -796,7 +860,11 @@ export function SingleTemplatePreviewExportPanel() {
       if (message) setFullscreenError(message);
     };
     container.addEventListener('ograf-function-error', failed);
-    return () => container.removeEventListener('ograf-function-error', failed);
+    container.addEventListener('ograf-content-error', failed);
+    return () => {
+      container.removeEventListener('ograf-function-error', failed);
+      container.removeEventListener('ograf-content-error', failed);
+    };
   }, [ownerDocument, sharedLiveEnabled]);
 
   useLayoutEffect(() => {
@@ -1532,7 +1600,9 @@ export function SingleTemplatePreviewExportPanel() {
       : undefined,
     tickerUpdates,
     editorSynchronized: syncEditorPreview,
-    templateName: projectSet?.templates[templateIndex]?.name ?? project.name,
+    templateName: programPlainSource
+      ? dataTemplateName
+      : (projectSet?.templates[templateIndex]?.name ?? project.name),
     templateIndex,
     templateCount,
     currentStep,
@@ -1544,17 +1614,18 @@ export function SingleTemplatePreviewExportPanel() {
     behaviorLabel: behavior.label ?? '',
     projectSet,
     activeTemplateId,
-    dataTemplateId: behaviorActive ? behavior.sourceTemplateId : activeTemplateId,
-    dataTemplateName:
-      projectSet?.templates.find((template) => template.id === behavior.sourceTemplateId)?.name ??
-      project.name,
+    dataTemplateId: behaviorActive ? behavior.sourceTemplateId : dataTemplateId,
+    dataTemplateName,
     data: previewData,
     fields: previewFields,
     values: dataForm,
-    customActions: syncEditorPreview ? [] : descriptor.customActions,
+    imageDataLimit: sharedLiveEnabled ? MAX_PLAYOUT_DATA_BYTES : undefined,
+    imageScopeKey: JSON.stringify([dataSessionKey, livePublicationId, syncEditorPreview]),
+    customActions: syncEditorPreview ? [] : previewCustomActions,
     sharedTransition:
       sharedSet && livePublicationId
         ? {
+            imageScopeKey: JSON.stringify([dataSessionKey, livePublicationId]),
             source: sharedSet,
             snapshot: sharedLive.snapshot,
             manifest: sharedLive.manifest,
@@ -1651,7 +1722,9 @@ export function SingleTemplatePreviewExportPanel() {
 
   const handleBroadcastQa = async () => {
     setIsRunningQa(true);
-    const issues = runBroadcastQa(project, { interlacedOutput: interlacedQa });
+    const run = ++qaRun.current;
+    useTextQaOverlay.setState({ sample: null });
+    const issues: QaIssue[] = runBroadcastQa(project, { interlacedOutput: interlacedQa });
     const lifecycle = computeKeyframeFrames(composition);
     const stepIds = new Set(
       composition.keyframes
@@ -1661,6 +1734,7 @@ export function SingleTemplatePreviewExportPanel() {
     const frame =
       lifecycle.find((item) => stepIds.has(item.keyframeId))?.frame ?? lifecycle[0]?.frame ?? 0;
     const stressSamples = [
+      undefined,
       'BREAKING NEWS — REPRESENTATIVE LONG REPLACEMENT TEXT 00:00',
       'İstanbul İzmir Şampiyonluk gündemi — العربية 1234567890',
     ];
@@ -1669,21 +1743,42 @@ export function SingleTemplatePreviewExportPanel() {
         (candidate) => candidate.isVisible && candidate.element.type === 'text',
       )) {
         for (const text of stressSamples) {
+          if (run !== qaRun.current) return;
           const result = await measureAgentText({
             project,
             compositionId: composition.id,
             layerId: layer.id,
-            text,
+            ...(text !== undefined ? { text } : {}),
             frame,
           });
-          if (result.overflowsParent || result.degenerate) {
+          const location = { compositionId: composition.id, layerId: layer.id, frame };
+          const stress = text === undefined ? 'with current text' : `with stress value “${text}”`;
+          if (result.measurementStatus !== 'measured') {
             issues.push({
+              ...location,
               severity: 'warning',
               category: 'typography',
-              compositionId: composition.id,
-              layerId: layer.id,
-              frame,
-              message: `${layer.name} ${result.degenerate ? 'hits its minimum font-size floor' : 'overflows its authored box'} with stress value “${text}”.`,
+              message: `${layer.name} unmeasured ${stress}. ${result.measurementError ?? 'Run QA again to retry.'}`,
+            });
+            continue;
+          }
+          const sample: TextQaOverlay = { ...result, ...location, measurementStatus: 'measured' };
+          if (result.inkClipped || result.layoutOverflow || result.degenerate) {
+            const edges = result.clippedEdges?.join(', ') || 'interior';
+            const finding = result.inkClipped
+              ? `loses ink at ${edges} (${result.clippingOwners?.join(', ')})`
+              : result.degenerate
+                ? 'hits its minimum font-size floor'
+                : 'has a larger line box with no detected ink loss';
+            issues.push({
+              ...location,
+              sample,
+              severity:
+                (result.inkClipped && !result.transitionClipping) || result.degenerate
+                  ? 'warning'
+                  : 'info',
+              category: 'typography',
+              message: `${layer.name} ${finding} ${stress} at frame ${frame}.`,
             });
           }
           if (result.resolvedFont.requestedFamily !== result.resolvedFont.resolvedFamily) {
@@ -1698,24 +1793,29 @@ export function SingleTemplatePreviewExportPanel() {
           }
         }
       }
+      if (run !== qaRun.current) return;
       setQaIssues(
         issues.filter(
           (issue, index) =>
-            issues.findIndex((candidate) => candidate.message === issue.message) === index,
+            issues.findIndex(
+              (candidate) =>
+                candidate.layerId === issue.layerId && candidate.message === issue.message,
+            ) === index,
         ),
       );
     } catch (error) {
+      if (run !== qaRun.current) return;
       setQaIssues([
         ...issues,
         {
           severity: 'warning',
           category: 'typography',
           compositionId: composition.id,
-          message: `Browser text stress test failed: ${error instanceof Error ? error.message : String(error)}`,
+          message: `QA incomplete. Remaining text is unmeasured. Run QA again to retry. ${error instanceof Error ? error.message : String(error)}`,
         },
       ]);
     } finally {
-      setIsRunningQa(false);
+      if (run === qaRun.current) setIsRunningQa(false);
     }
   };
 
@@ -1804,6 +1904,7 @@ export function SingleTemplatePreviewExportPanel() {
                 />
               )}
             </div>
+            <TextFitNotice target={previewTarget} session={previewSession} />
             <PreviewFpsOverlay targetRef={viewportRef} active={!presentationSuspended} />
             <aside
               ref={fullscreenControlsRef}
@@ -1953,25 +2054,42 @@ export function SingleTemplatePreviewExportPanel() {
                   </button>
                   <select
                     aria-label="Playback mode"
-                    title="Live previews the current template. Shared Live controls the published viewer session. Rendered steps through time exactly."
-                    value={
-                      behaviorActive ? 'realtime' : viewingPublishedCopy ? 'shared' : renderType
-                    }
+                    title="Live plays in real time. Rendered steps through time exactly."
+                    value={behaviorActive ? 'realtime' : renderType}
                     disabled={behaviorActive}
                     onChange={(e) => {
-                      const mode = e.target.value;
-                      setRequestedSharedPublication(
-                        mode === 'shared' ? availableSharedPublication : null,
-                      );
-                      setRenderType(mode === 'non-realtime' ? 'non-realtime' : 'realtime');
+                      const nextRenderType =
+                        e.target.value === 'non-realtime' ? 'non-realtime' : 'realtime';
+                      if (nextRenderType === 'non-realtime') {
+                        setRequestedSharedPublication(null);
+                        setSharedEdits(null);
+                      }
+                      setRenderType(nextRenderType);
                     }}
                   >
                     <option value="realtime">Live</option>
-                    {availableSharedPublication && <option value="shared">Shared Live</option>}
                     <option value="non-realtime" disabled={usesMediaPaint}>
                       Rendered
                     </option>
                   </select>
+                  <label
+                    className="preview-shared-live-toggle"
+                    title="Control the published session from this pane while in Live mode."
+                  >
+                    <input
+                      type="checkbox"
+                      aria-label="Shared Live"
+                      checked={sharedLiveEnabled}
+                      disabled={!sharedPlaybackAllowed}
+                      onChange={(event) => {
+                        setRequestedSharedPublication(
+                          event.target.checked ? availableSharedPublication : null,
+                        );
+                        if (!event.target.checked) setSharedEdits(null);
+                      }}
+                    />
+                    Shared Live
+                  </label>
                   <button
                     type="button"
                     onClick={() => handlePlayAction({ delta: -1 })}
@@ -2079,15 +2197,22 @@ export function SingleTemplatePreviewExportPanel() {
 
                 {previewFields.length > 0 && (
                   <PreviewDataFields
+                    scopeKey={JSON.stringify([
+                      dataSessionKey,
+                      livePublicationId,
+                      syncEditorPreview,
+                    ])}
+                    disabled={!canControlPreview}
+                    maxDataBytes={sharedLiveEnabled ? MAX_PLAYOUT_DATA_BYTES : undefined}
                     fields={previewFields}
                     values={dataForm}
                     onChange={updateDataField}
                   />
                 )}
 
-                {!behaviorActive && descriptor.customActions.length > 0 && (
+                {!behaviorActive && previewCustomActions.length > 0 && (
                   <div className="preview-controls-row">
-                    {descriptor.customActions.map((action) => (
+                    {previewCustomActions.map((action) => (
                       <button
                         key={action.id}
                         type="button"
@@ -2205,6 +2330,16 @@ export function SingleTemplatePreviewExportPanel() {
             interlaced rules, and long Latin/Turkish/Arabic replacement text in the real browser
             renderer. QA is advisory and does not replace OGraf certification.
           </p>
+          {showingBounds && (
+            <p className="panel-placeholder">
+              <span style={{ color: '#60afff' }}>Layout</span> ·{' '}
+              <span style={{ color: '#ffc14a' }}>Ink</span> ·{' '}
+              <span style={{ color: '#38da91' }}>Visible</span>{' '}
+              <button type="button" onClick={() => useTextQaOverlay.setState({ sample: null })}>
+                Hide bounds
+              </button>
+            </p>
+          )}
           {qaIssues && (
             <ul className="preview-qa-results">
               {qaIssues.length === 0 ? (
@@ -2213,6 +2348,19 @@ export function SingleTemplatePreviewExportPanel() {
                 qaIssues.map((issue, index) => (
                   <li key={`${issue.message}-${index}`} className={issue.severity}>
                     {issue.severity === 'warning' ? '⚠' : 'ℹ'} [{issue.category}] {issue.message}
+                    {issue.sample && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const sample = issue.sample!;
+                          useSelectionStore.getState().select(sample.layerId);
+                          useTimelineStore.getState().controller?.seek(sample.frame);
+                          useTextQaOverlay.setState({ sample });
+                        }}
+                      >
+                        Show bounds
+                      </button>
+                    )}
                   </li>
                 ))
               )}

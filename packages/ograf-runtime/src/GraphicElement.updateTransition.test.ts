@@ -8,6 +8,7 @@ import {
   createChartElement,
   createDefaultTransform,
   createLayerEffects,
+  createImageLayer,
   createRectangleLayer,
   createShaderPaint,
   createTextElement,
@@ -21,6 +22,8 @@ import {
 } from '@ograf-editor/scene-model';
 
 const mock = vi.hoisted(() => {
+  const images: Host[] = [];
+  const adoptedImages = new Map<string, { src: string; image: Host }>();
   const frames: FrameRequestCallback[] = [];
   const animations: Array<{
     layerId: string;
@@ -48,7 +51,20 @@ const mock = vi.hoisted(() => {
     children: Host[] = [];
     firstElementChild: Host | null = null;
     shadowRoot: Host | null = null;
-    ownerDocument = {};
+    ownerDocument = {
+      createElement(tag: string) {
+        const child = new Host();
+        if (tag === 'img') images.push(child);
+        return child;
+      },
+    };
+    src = '';
+    complete = false;
+    naturalWidth = 0;
+    naturalHeight = 0;
+    crossOrigin = '';
+    decodeReady = Promise.resolve();
+    imageListeners = new Map<string, () => void>();
     layerId = '';
     /** As in a browser, `fill: 'forwards'` keeps a finished animation in force until cancelled. */
     inForce: FadeAnimation[] = [];
@@ -65,7 +81,21 @@ const mock = vi.hoisted(() => {
       this.children.push(child);
       return child;
     }
-    addEventListener() {}
+    addEventListener(name: string, callback: () => void) {
+      this.imageListeners.set(name, callback);
+    }
+    removeEventListener(name: string, callback: () => void) {
+      if (this.imageListeners.get(name) === callback) this.imageListeners.delete(name);
+    }
+    decode() {
+      return this.decodeReady;
+    }
+    finishImage(success = true) {
+      this.complete = true;
+      this.naturalWidth = success ? 640 : 0;
+      this.naturalHeight = success ? 360 : 0;
+      this.imageListeners.get(success ? 'load' : 'error')?.();
+    }
     animate(keyframes: Array<{ opacity: number }>, options: { duration: number; fill?: string }) {
       // A zero-length animation only holds re-rendered content hidden between the two halves.
       const holdOnly = options.duration === 0;
@@ -116,6 +146,8 @@ const mock = vi.hoisted(() => {
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   return {
     Host,
+    images,
+    adoptedImages,
     frames,
     animations,
     fades,
@@ -164,8 +196,15 @@ vi.mock('lottie-web/build/player/lottie_light_canvas.js', () => ({ default: {} }
 vi.mock('./maskRendering', () => ({ applyCompiledMasks: () => {} }));
 vi.mock('./renderElement', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./renderElement')>()),
-  renderElementContent: (host: Host, element: Element) => {
+  renderElementContent: (
+    host: Host,
+    element: Element,
+    _frame: number,
+    options?: { stagedImage?: { src: string; image: Host } },
+  ) => {
     host.dataset.ografRenderedElement = JSON.stringify(element);
+    if (options?.stagedImage)
+      mock.adoptedImages.set(host.dataset.ografLayerId!, options.stagedImage);
     // Every layer keeps one content element here, as charts, tickers and shader or media paints do.
     if (!host.firstElementChild) {
       host.firstElementChild = new mock.Host();
@@ -350,11 +389,242 @@ const finishFades = async () => {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mock.images.length = 0;
+  mock.adoptedImages.clear();
   mock.frames.length = 0;
   mock.animations.length = 0;
   mock.fades.held = false;
   mock.fades.running.length = 0;
   mock.fades.contentReady = Promise.resolve();
+});
+
+describe('standalone image update preparation', () => {
+  const imageData = { photo: 'old.png', caption: 'Old caption' };
+  const imageSource = (mode: 'queue' | 'replace' = 'queue', fill?: unknown) => {
+    const image = createImageLayer().element;
+    if (image.type !== 'image') throw Error('Expected an image');
+    image.src = 'old.png';
+    if (fill) image.fill = fill as never;
+    return {
+      ...compiled([
+        compiledLayer('photo', image, [{ dataKey: 'photo', targetProperty: 'src' }]),
+        compiledLayer('caption', createTextElement({ content: 'Old caption' }), [
+          { dataKey: 'caption', targetProperty: 'content' },
+        ]),
+      ]),
+      updateInterruption: mode,
+    };
+  };
+  const photo = (graphic: GraphicElement, id = 'photo') =>
+    (rendered(graphic, id) as { src: string }).src;
+  const pendingImage = (src: string) => {
+    const image = [...mock.images].reverse().find((entry) => entry.src === src);
+    if (!image) throw Error(`Image ${src} was not prepared`);
+    return image;
+  };
+  const deferred = () => {
+    let resolve!: () => void;
+    let reject!: (reason: unknown) => void;
+    const promise = new Promise<void>((done, fail) => {
+      resolve = done;
+      reject = fail;
+    });
+    return { promise, resolve, reject };
+  };
+
+  it.each(['queue', 'replace'] as const)(
+    'keeps image and data on air until loading AND decoding succeed (%s)',
+    async (mode) => {
+      const graphic = await loaded(imageSource(mode), 'realtime', imageData);
+      const decoding = deferred();
+      const update = graphic.updateAction({ data: { photo: 'new.png', caption: 'New caption' } });
+      await settle();
+      const staged = pendingImage('new.png');
+      staged.decodeReady = decoding.promise;
+      staged.finishImage();
+      await settle();
+      expect(photo(graphic)).toBe('old.png');
+      expect(rendered(graphic, 'caption').content).toBe('Old caption');
+      expect(mock.animations).toEqual([]);
+      decoding.resolve();
+      expect(await update).toMatchObject({ statusCode: 200 });
+      expect(photo(graphic)).toBe('new.png');
+      expect(rendered(graphic, 'caption').content).toBe('New caption');
+      expect(mock.adoptedImages.get('photo')).toMatchObject({ src: 'new.png', image: staged });
+      await graphic.dispose();
+    },
+  );
+
+  it.each(['queue', 'replace'] as const)(
+    'retains old image/data on failure and accepts a later valid update (%s)',
+    async (mode) => {
+      const graphic = await loaded(imageSource(mode), 'realtime', imageData);
+      const broken = graphic.updateAction({ data: { photo: 'broken.png', caption: 'Wrong' } });
+      await settle();
+      pendingImage('broken.png').finishImage(false);
+      expect(await broken).toMatchObject({ statusCode: 550 });
+      expect(photo(graphic)).toBe('old.png');
+      expect(rendered(graphic, 'caption').content).toBe('Old caption');
+      expect(mock.animations).toEqual([]);
+      const corrected = graphic.updateAction({ data: { photo: 'good.png' } });
+      await settle();
+      pendingImage('good.png').finishImage();
+      expect(await corrected).toMatchObject({ statusCode: 200 });
+      expect(photo(graphic)).toBe('good.png');
+      expect(rendered(graphic, 'caption').content).toBe('Old caption');
+      await graphic.dispose();
+    },
+  );
+
+  it('does not commit any member of a multi-image batch when one image fails', async () => {
+    const source = imageSource();
+    const logo = createImageLayer().element;
+    if (logo.type !== 'image') throw Error('Expected an image');
+    logo.src = 'logo-old.png';
+    source.layers.push(compiledLayer('logo', logo, [{ dataKey: 'logo', targetProperty: 'src' }]));
+    const graphic = await loaded(source, 'realtime', { ...imageData, logo: 'logo-old.png' });
+    const update = graphic.updateAction({
+      data: { photo: 'new.png', logo: 'logo-broken.png', caption: 'Wrong' },
+    });
+    await settle();
+    pendingImage('new.png').finishImage();
+    pendingImage('logo-broken.png').finishImage(false);
+    expect(await update).toMatchObject({ statusCode: 550 });
+    expect(photo(graphic)).toBe('old.png');
+    expect(photo(graphic, 'logo')).toBe('logo-old.png');
+    expect(rendered(graphic, 'caption').content).toBe('Old caption');
+    expect(mock.adoptedImages.size).toBe(0);
+    await graphic.dispose();
+  });
+
+  it('still prepares an image when skipAnimation is requested', async () => {
+    const graphic = await loaded(imageSource(), 'realtime', imageData);
+    const update = graphic.updateAction({ data: { photo: 'new.png' }, skipAnimation: true });
+    await settle();
+    expect(photo(graphic)).toBe('old.png');
+    pendingImage('new.png').finishImage();
+    expect(await update).toMatchObject({ statusCode: 200 });
+    expect(photo(graphic)).toBe('new.png');
+    expect(mock.animations).toEqual([]);
+    await graphic.dispose();
+  });
+
+  it('keeps a later queued text update behind the prepared image', async () => {
+    const graphic = await loaded(imageSource(), 'realtime', imageData);
+    const first = graphic.updateAction({ data: { photo: 'new.png', caption: 'One' } });
+    const later = graphic.updateAction({ data: { caption: 'Two' } });
+    await settle();
+    expect(rendered(graphic, 'caption').content).toBe('Old caption');
+    pendingImage('new.png').finishImage();
+    await Promise.all([first, later]);
+    expect(photo(graphic)).toBe('new.png');
+    expect(rendered(graphic, 'caption').content).toBe('Two');
+    await graphic.dispose();
+  });
+
+  it('does not settle an undecoded replacement when a newer image wins', async () => {
+    const graphic = await loaded(imageSource('replace'), 'realtime', imageData);
+    const first = graphic.updateAction({ data: { photo: 'slow.png', caption: 'One' } });
+    await settle();
+    const slow = pendingImage('slow.png');
+    const later = graphic.updateAction({ data: { photo: 'fast.png', caption: 'Two' } });
+    await settle();
+    expect(await first).toMatchObject({ statusCode: 200 });
+    expect(photo(graphic)).toBe('old.png');
+    expect(rendered(graphic, 'caption').content).toBe('Old caption');
+    pendingImage('fast.png').finishImage();
+    await later;
+    slow.finishImage();
+    await settle();
+    expect(photo(graphic)).toBe('fast.png');
+    expect(rendered(graphic, 'caption').content).toBe('Two');
+    await graphic.dispose();
+  });
+
+  it.each(['queue', 'replace'] as const)(
+    'lets Out cancel a pending image without a late commit (%s)',
+    async (mode) => {
+      const graphic = await loaded(imageSource(mode), 'realtime', imageData);
+      const update = graphic.updateAction({ data: { photo: 'slow.png', caption: 'Wrong' } });
+      await settle();
+      const slow = pendingImage('slow.png');
+      await graphic.stopAction({ skipAnimation: true });
+      expect(await update).toMatchObject({ statusCode: 200 });
+      slow.finishImage();
+      await graphic.playAction({ skipAnimation: true });
+      expect(photo(graphic)).toBe('old.png');
+      expect(rendered(graphic, 'caption').content).toBe('Old caption');
+      await graphic.dispose();
+    },
+  );
+
+  it('cancels queued image requests admitted before Out', async () => {
+    const graphic = await loaded(imageSource(), 'realtime', imageData);
+    const first = graphic.updateAction({ data: { photo: 'slow.png' } });
+    const queued = graphic.updateAction({ data: { photo: 'later.png' } });
+    await settle();
+    await graphic.stopAction({ skipAnimation: true });
+    await Promise.all([first, queued]);
+    expect(mock.images.map((entry) => entry.src)).toEqual(['slow.png']);
+    expect(photo(graphic)).toBe('old.png');
+    await graphic.dispose();
+  });
+
+  it.each(['load', 'dispose'] as const)(
+    'cancels loading before %s waits on its queue',
+    async (operation) => {
+      const graphic = await loaded(imageSource(), 'realtime', imageData);
+      const update = graphic.updateAction({ data: { photo: 'slow.png' } });
+      await settle();
+      const slow = pendingImage('slow.png');
+      if (operation === 'load') {
+        expect(
+          await graphic.load({
+            renderType: 'realtime',
+            renderCharacteristics: {},
+            data: imageData,
+          }),
+        ).toMatchObject({ statusCode: 200 });
+        slow.finishImage();
+        expect(photo(graphic)).toBe('old.png');
+        await graphic.dispose();
+      } else {
+        expect(await graphic.dispose()).toMatchObject({ statusCode: 200 });
+        slow.finishImage();
+      }
+      expect(await update).toMatchObject({ statusCode: 200 });
+    },
+  );
+
+  it.each(['shader', 'media'] as const)(
+    'retains the %s fill and adopts decoded base-image bytes',
+    async (type) => {
+      const fill =
+        type === 'shader'
+          ? createShaderPaint({ fragmentSource: SHADER_SOURCE })
+          : {
+              type: 'media',
+              source: { kind: 'clip', src: 'clip.webm' },
+              fit: 'cover',
+              positionX: 0.5,
+              positionY: 0.5,
+              loop: true,
+              speed: 1,
+              offsetMs: 0,
+              muted: true,
+            };
+      const graphic = await loaded(imageSource('queue', fill), 'realtime', imageData);
+      const update = graphic.updateAction({ data: { photo: 'https://images.example/new.png' } });
+      await settle();
+      const staged = pendingImage('https://images.example/new.png');
+      expect(staged.crossOrigin).toBe('anonymous');
+      staged.finishImage();
+      expect(await update).toMatchObject({ statusCode: 200 });
+      expect((rendered(graphic, 'photo') as { fill: unknown }).fill).toEqual(fill);
+      expect(mock.adoptedImages.get('photo')?.image).toBe(staged);
+      await graphic.dispose();
+    },
+  );
 });
 
 describe('realtime updateAction with complete data', () => {

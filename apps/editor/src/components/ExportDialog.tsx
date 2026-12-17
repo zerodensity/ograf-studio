@@ -7,7 +7,11 @@ import {
   getOfflinePreviewFileName,
   type ExportProfileMode,
 } from '@ograf-editor/codegen';
-import { hasElementMediaPaint, type Composition } from '@ograf-editor/scene-model';
+import {
+  hasElementMediaPaint,
+  projectWithNodosLabels,
+  type Composition,
+} from '@ograf-editor/scene-model';
 import { EditorWindowContext } from '../layout/EditorWindow';
 import {
   defaultTemplateExportProfile,
@@ -34,6 +38,7 @@ import { ExportThumbnail } from './ExportThumbnail';
 import { VideoExportDialog } from './VideoExportDialog';
 
 const preparationMessages: Record<string, string> = {
+  fonts: 'Checking fonts and downloading missing Google Fonts…',
   compilation: 'Building the graphic…',
   thumbnail: 'Rendering the export thumbnail…',
   certification: 'Checking OGraf compatibility…',
@@ -82,7 +87,9 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
   const [defaults] = useState(() =>
     normalizeStudioExportDefaults(useWorkspaceStore.getState().editorPreferences.exportDefaults),
   );
-  const [scope, setScope] = useState(defaults.scope);
+  const [scope, setScope] = useState(
+    projectSet?.templates.length === 1 ? 'template' : defaults.scope,
+  );
   const [requestedFormat, setFormat] = useState<ExportFileFormat>(defaults.format);
   const [setProfile, setSetProfile] = useState<ExportProfileMode | 'authored'>('authored');
   const [templateProfile, setTemplateProfile] = useState<{
@@ -174,15 +181,36 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
       request={request}
       title="Export OGraf"
       subject={set?.name ?? project.name}
-      preparationMessage="Preparing and certifying the export…"
+      preparationMessage="Checking fonts and preparing the export…"
       disabled={Boolean(set && !set.templates.length)}
-      prepare={(signal, reportProgress) => {
+      prepare={(signal, reportProgress, requestReview) => {
+        const onFontWarnings = async (warnings: string[]) => {
+          if (!warnings.length) return;
+          await requestReview(
+            <>
+              <h3>Some fonts couldn’t be embedded</h3>
+              <p>
+                Fallback fonts can change line breaks on another computer. To include these fonts,
+                cancel and import the files under <strong>Resources → Fonts</strong>.
+              </p>
+              <ul>
+                {[...new Set(warnings)].map((warning) => (
+                  <li key={warning}>{warning}</li>
+                ))}
+              </ul>
+            </>,
+          );
+        };
         if (!set)
           return prepareProjectExportFiles(
-            { ...project, mainCompositionId: composition.id, thumbnailFrame: frame },
+            {
+              ...projectWithNodosLabels(project, projectSet),
+              mainCompositionId: composition.id,
+              thumbnailFrame: frame,
+            },
             composition,
             profile,
-            { format, signal },
+            { format, signal, onFontWarnings },
           );
         const session = useProjectSetStore.getState();
         // A detached export can outlive changes in the main editor during folder selection.
@@ -198,6 +226,7 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
         return prepareProjectSetExportFiles(snapshotProjectSetForExport(set, project), profile, {
           format,
           signal,
+          onFontWarnings,
           onProgress: (stage) =>
             reportProgress(preparationMessages[stage] ?? `Certifying ${stage}…`),
         });
@@ -345,6 +374,7 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
               </p>
             )}
             {independent && <p>This set exports one OGraf package per template in a single ZIP.</p>}
+            <p>Studio keeps embedded fonts and downloads missing Google Fonts for this export.</p>
             {omitted && omitted.length > 0 && (
               <div className="studio-export-file-list">
                 <p>Templates without a transition state are omitted.</p>

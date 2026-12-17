@@ -10,6 +10,7 @@ import {
 import { renderElementContent, type ElementContentRenderOptions } from './renderElement';
 import {
   disposeTicker,
+  inheritTickerPlayback,
   mirrorTickerTransport,
   mountTicker,
   pauseTickerAnimations,
@@ -18,8 +19,12 @@ import {
   waitForTickersReady,
 } from './tickerRendering';
 
+/** The page clock the mock window reports, in milliseconds. */
+let pageNow = 0;
 class MockAnimation extends EventTarget {
   currentTime: number | null = 0;
+  startTime: number | null = null;
+  timeline: unknown;
   playState: AnimationPlayState = 'running';
   playbackRate = 1;
   effect = {
@@ -60,7 +65,11 @@ class MockNode extends EventTarget {
   ownerDocument: {
     createElement: (name: string) => MockNode;
     fonts: { ready: Promise<void> };
-    defaultView: { getComputedStyle: (node: MockNode) => Record<string, string> };
+    timeline: object;
+    defaultView: {
+      getComputedStyle: (node: MockNode) => Record<string, string>;
+      performance: { now: () => number };
+    };
   };
   constructor(
     public tagName = 'DIV',
@@ -70,7 +79,8 @@ class MockNode extends EventTarget {
     this.ownerDocument = document ?? {
       createElement: (name) => new MockNode(name.toUpperCase(), this.ownerDocument),
       fonts: { ready: Promise.resolve() },
-      defaultView: { getComputedStyle: (node) => node.style },
+      timeline: {},
+      defaultView: { getComputedStyle: (node) => node.style, performance: { now: () => pageNow } },
     };
   }
   get firstElementChild(): MockNode | null {
@@ -147,6 +157,7 @@ class MockNode extends EventTarget {
   }
   animate(keyframes: Keyframe[], timing: KeyframeAnimationOptions) {
     const animation = new MockAnimation(keyframes, timing);
+    animation.timeline = this.ownerDocument.timeline;
     this.animations.push(animation);
     return animation as unknown as Animation;
   }
@@ -211,7 +222,14 @@ const datasetOf = (host: MockNode) =>
     ? host.dataset
     : host.querySelector('[data-ograf-ticker="true"]')!.dataset;
 const offsetOf = (host: MockNode) => Number(datasetOf(host).ografTickerOffset);
-afterEach(() => vi.unstubAllGlobals());
+/** The pixel offset a transport keyframe puts the track at. */
+const keyframeOffset = (keyframe: Keyframe) =>
+  Number(/translate3d\((-?[\d.e+-]+)px/.exec(String(keyframe.transform))![1]);
+const runOf = (host: MockNode) => trackOf(host).getAnimations()[0] as unknown as MockAnimation;
+afterEach(() => {
+  vi.unstubAllGlobals();
+  pageNow = 0;
+});
 
 describe('native ticker mounted rendering', () => {
   it('renders colored quote runs as one atomic single-line ticker item', async () => {
@@ -269,7 +287,7 @@ describe('native ticker mounted rendering', () => {
       expect(offsetOf(host) - first).toBeCloseTo(-137.5 / frameRate, 9);
       renderTickerAtTime(html(host), element, 1250);
       const snapshot = trackOf(host).style.transform;
-      expect(offsetOf(host)).toBeCloseTo(-171.875, 9);
+      expect(offsetOf(host)).toBeCloseTo(4096 - 171.875, 9);
       renderTickerAtTime(html(host), element, 120000);
       renderTickerAtTime(html(host), element, 1250);
       expect(trackOf(host).style.transform).toBe(snapshot);
@@ -309,9 +327,15 @@ describe('native ticker mounted rendering', () => {
     const before = offsetOf(host);
     renderTickerAtTime(html(host), element, 1100);
     expect(offsetOf(host) - before).toBeCloseTo(13.75, 9);
-    for (const elapsed of [2000, 4000, 6000, 8000, 10000])
+    // Copies leaving the window are kept for the copies entering it: after the first lap the
+    // crawl draws nothing new, however long it runs.
+    for (let elapsed = 1200; elapsed <= 10000; elapsed += 100)
       renderTickerAtTime(html(host), element, elapsed);
-    expect(native.render.mock.calls.length).toBe(mounted);
+    const settled = native.render.mock.calls.length;
+    expect(settled).toBeLessThan(50);
+    for (let elapsed = 10100; elapsed <= 120000; elapsed += 100)
+      renderTickerAtTime(html(host), element, elapsed);
+    expect(native.render.mock.calls.length).toBe(settled);
     expect(native.renderAtTime).toHaveBeenCalled();
     disposeTicker(html(host));
   });
@@ -327,21 +351,120 @@ describe('native ticker mounted rendering', () => {
     expect(track.getAnimations()).toEqual([animation]);
     renderTickerAtTime(html(host), element, 1250, { playing: false });
     expect(track.getAnimations()).toHaveLength(0);
-    expect(offsetOf(host)).toBeCloseTo(-171.875, 9);
+    expect(offsetOf(host)).toBeCloseTo(4096 - 171.875, 9);
     disposeTicker(html(host));
   });
 
-  it('re-anchors live speed updates without restarting the visible track', () => {
+  it('starts every run from one tie between the sample clock and the page clock', () => {
     const { host, native, element, options } = setup();
     mountTicker(html(host), element, options, native);
+    pageNow = 5000;
+    renderTickerAtTime(html(host), element, 1000, { playing: true });
+    const first = runOf(host);
+    // The run begins 100 ms back, where the model was then, and never loops.
+    expect(first.startTime).toBe(4900);
+    expect(first.timing).toMatchObject({ fill: 'both', easing: 'linear' });
+    expect(first.timing.iterations).toBeUndefined();
+    expect(keyframeOffset(first.keyframes[0]!)).toBeCloseTo(4096 - 0.9 * 137.5, 9);
+    expect(first.keyframes).toHaveLength(2);
+    // The script of a later frame runs late by an uneven amount. The next run still starts
+    // from the same tie, so it continues the first one exactly.
+    pageNow = 36007.3;
+    renderTickerAtTime(html(host), element, 31000, { playing: true });
+    const second = runOf(host);
+    expect(second).not.toBe(first);
+    expect(first.playState).toBe('idle');
+    expect(trackOf(host).getAnimations()).toHaveLength(1);
+    expect(second.startTime).toBe(4000 + 30900);
+    const pixelsPerMs = (run: MockAnimation) =>
+      (keyframeOffset(run.keyframes[1]!) - keyframeOffset(run.keyframes[0]!)) /
+      Number(run.timing.duration);
+    expect(pixelsPerMs(second)).toBeCloseTo(-0.1375, 12);
+    expect(pixelsPerMs(first)).toBeCloseTo(-0.1375, 12);
+    // Where the first run would be at the second one's start, less one 4096 px re-base.
+    const firstThere =
+      keyframeOffset(first.keyframes[0]!) + (second.startTime! - first.startTime!) * -0.1375;
+    expect(keyframeOffset(second.keyframes[0]!)).toBeCloseTo(firstThere + 4096, 6);
+    disposeTicker(html(host));
+  });
+
+  it('waits for a sample that moved on before it ties the clocks', () => {
+    const { host, native, element, options } = setup();
+    mountTicker(html(host), element, options, native);
+    pageNow = 800;
+    renderTickerAtTime(html(host), element, 0, { playing: true });
+    expect(trackOf(host).getAnimations()).toHaveLength(0);
+    pageNow = 816;
+    renderTickerAtTime(html(host), element, 16, { playing: true });
+    expect(runOf(host).startTime).toBe(800 - 100 + 16);
+    // After a pause, a repeated sample is old. The crawl resumes on the next one that moved.
+    pauseTickerAnimations(host as unknown as ParentNode);
+    pageNow = 9000;
+    renderTickerAtTime(html(host), element, 16, { playing: true });
+    expect(trackOf(host).getAnimations()).toHaveLength(0);
+    pageNow = 9016;
+    renderTickerAtTime(html(host), element, 32, { playing: true });
+    expect(runOf(host).startTime).toBe(9016 - 32 + 32 - 100);
+    disposeTicker(html(host));
+  });
+
+  it('changes speed inside one run, after the lead, without moving the track', () => {
+    const { host, native, element, options } = setup();
+    mountTicker(html(host), element, options, native);
+    pageNow = 1000;
     renderTickerAtTime(html(host), element, 1000, { playing: true });
     const before = offsetOf(host);
+    const steady = runOf(host);
     const next = { ...element, speedPixelsPerSecond: 275 };
     expect(updateTicker(html(host), next, options)).toBe(true);
+    // One run holds the old pace up to the change and the new pace after it.
+    const run = runOf(host);
+    expect(run).not.toBe(steady);
+    expect(steady.playState).toBe('idle');
+    expect(run.startTime).toBe(900);
+    expect(run.keyframes).toHaveLength(3);
+    const [from, change, to] = run.keyframes.map(keyframeOffset) as [number, number, number];
+    const duration = Number(run.timing.duration);
+    expect(run.keyframes[1]!.offset! * duration).toBeCloseTo(200, 9);
+    expect(from).toBeCloseTo(before + 13.75, 9);
+    expect(change).toBeCloseTo(before - 13.75, 9);
+    expect((to - change) / (duration - 200)).toBeCloseTo(-0.275, 12);
     renderTickerAtTime(html(host), next, 1000, { playing: true });
     expect(offsetOf(host)).toBeCloseTo(before, 9);
     renderTickerAtTime(html(host), next, 1100, { playing: true });
-    expect(offsetOf(host) - before).toBeCloseTo(-27.5, 9);
+    expect(offsetOf(host) - before).toBeCloseTo(-13.75, 9);
+    renderTickerAtTime(html(host), next, 1200, { playing: true });
+    expect(offsetOf(host) - before).toBeCloseTo(-13.75 - 27.5, 9);
+    // Past the change the travel is one straight line again.
+    expect(runOf(host)).toBe(run);
+    disposeTicker(html(host));
+  });
+
+  it('runs a stop to its last pose and a start from rest inside one run', () => {
+    const { host, native, element, options } = setup();
+    mountTicker(html(host), element, options, native);
+    pageNow = 1000;
+    renderTickerAtTime(html(host), element, 1000, { playing: true });
+    const before = offsetOf(host);
+    const stopped = { ...element, speedPixelsPerSecond: 0 };
+    updateTicker(html(host), stopped, options);
+    const stopping = runOf(host);
+    expect(stopping.keyframes.map(keyframeOffset)).toEqual([
+      expect.closeTo(before + 13.75, 9),
+      expect.closeTo(before - 13.75, 9),
+    ]);
+    expect(stopping.timing.duration).toBe(200);
+    renderTickerAtTime(html(host), stopped, 1100, { playing: true });
+    expect(trackOf(host).getAnimations()).toHaveLength(0);
+    expect(offsetOf(host) - before).toBeCloseTo(-13.75, 9);
+    renderTickerAtTime(html(host), stopped, 5000, { playing: true });
+    expect(offsetOf(host) - before).toBeCloseTo(-13.75, 9);
+    updateTicker(html(host), element, options);
+    const starting = runOf(host);
+    const [rest, change, moved] = starting.keyframes.map(keyframeOffset);
+    expect(rest).toBeCloseTo(before - 13.75, 9);
+    expect(change).toBeCloseTo(before - 13.75, 9);
+    expect(moved).toBeLessThan(change! - 8000);
     disposeTicker(html(host));
   });
 
@@ -362,18 +485,59 @@ describe('native ticker mounted rendering', () => {
     expect(() => disposeTicker(html(host))).not.toThrow();
   });
 
+  it('hands its tie to the surface that replaces it, so both crawl as one', async () => {
+    const first = setup();
+    const second = setup();
+    second.host.ownerDocument = first.host.ownerDocument;
+    const element = { ...first.element, updatePolicy: 'next-appearance' as const };
+    mountTicker(html(first.host), element, first.options, first.native);
+    await waitForTickersReady(first.host as unknown as ParentNode);
+    pageNow = 7000;
+    renderTickerAtTime(html(first.host), element, 1000, { playing: true });
+    mountTicker(html(second.host), element, second.options, second.native);
+    await waitForTickersReady(second.host as unknown as ParentNode);
+    expect(inheritTickerPlayback(html(first.host), html(second.host), 1000)).toBe(true);
+    // The new surface's first frame runs late. It still starts from the old surface's tie.
+    pageNow = 7093.4;
+    renderTickerAtTime(html(second.host), element, 1080, { playing: true });
+    const [old, next] = [runOf(first.host), runOf(second.host)];
+    expect(next.startTime).toBe(6000 + 1080 - 100);
+    const offsetAt = (run: MockAnimation, pageTime: number) => {
+      const [from, to] = [run.keyframes[0]!, run.keyframes.at(-1)!].map(keyframeOffset);
+      return from! + ((to! - from!) * (pageTime - run.startTime!)) / Number(run.timing.duration);
+    };
+    for (const pageTime of [7100, 7500, 9000])
+      expect(offsetAt(next, pageTime)).toBeCloseTo(offsetAt(old, pageTime), 6);
+    disposeTicker(html(first.host));
+    disposeTicker(html(second.host));
+  });
+
   it('mirrors compositor motion without coupling the original output lifetime', () => {
     const { host, native, element, options } = setup();
     mountTicker(html(host), element, options, native);
+    pageNow = 3000;
     renderTickerAtTime(html(host), element, 1000, { playing: true });
     const source = trackOf(host);
-    source.getAnimations()[0]!.currentTime = 1250;
-    const target = new MockNode();
+    const run = runOf(host);
+    run.currentTime = 1250;
+    // On the same page the mirror shares the start, so both tracks are one motion.
+    const target = new MockNode('DIV', host.ownerDocument);
     const cleanup = mirrorTickerTransport(html(source), html(target));
     expect(target.getAnimations()).toHaveLength(1);
-    expect(target.getAnimations()[0]!.currentTime).toBe(1250);
+    const copy = target.getAnimations()[0] as unknown as MockAnimation;
+    expect(copy.startTime).toBe(run.startTime);
+    expect(copy.keyframes).toEqual(run.keyframes);
+    expect(copy.timing).toEqual(run.timing);
+    // Another page has another time origin: there the mirror takes the position.
+    const elsewhere = new MockNode();
+    const cleanupElsewhere = mirrorTickerTransport(html(source), html(elsewhere));
+    const far = elsewhere.getAnimations()[0] as unknown as MockAnimation;
+    expect(far.startTime).toBeNull();
+    expect(far.currentTime).toBe(1250);
     cleanup();
+    cleanupElsewhere();
     expect(target.getAnimations()).toHaveLength(0);
+    expect(elsewhere.getAnimations()).toHaveLength(0);
     expect(source.getAnimations()).toHaveLength(1);
     disposeTicker(html(host));
   });

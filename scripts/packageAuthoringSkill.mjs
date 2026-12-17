@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { resolve, relative, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import JSZip from 'jszip';
+import limits from '../apps/mcp-server/src/authoringSkillLimits.json' with { type: 'json' };
 import { installSkillHook } from './installGitHooks.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -62,6 +63,19 @@ function committedSources(revision) {
 async function assertMatches(files, bytes, label) {
   if (!files.some((file) => file.name === 'SKILL.md'))
     throw new Error(`${label}: SKILL.md is missing.`);
+  // The MCP catalog serves uncompressed UTF-8 resources. Fail before replacing either ZIP.
+  let totalBytes = 0;
+  for (const { name, data } of files) {
+    if (data.length > limits.maxConnectorFileBytes)
+      throw new Error(
+        `${label}: ${name} uses ${data.length} bytes. The per-file limit is ${limits.maxConnectorFileBytes}.`,
+      );
+    totalBytes += data.length;
+  }
+  if (totalBytes > limits.maxConnectorSkillBytes)
+    throw new Error(
+      `${label}: the authoring skill uses ${totalBytes} uncompressed bytes. Reduce it to the ${limits.maxConnectorSkillBytes}-byte MCP limit.`,
+    );
   const zip = await JSZip.loadAsync(bytes);
   const names = Object.values(zip.files)
     .filter((entry) => !entry.dir)
@@ -75,6 +89,7 @@ async function assertMatches(files, bytes, label) {
     if (!actual.equals(file.data))
       throw new Error(`${label}: skill ZIP has stale content for ${file.name}.`);
   }
+  return totalBytes;
 }
 
 export async function packageAuthoringSkill() {
@@ -93,15 +108,15 @@ export async function packageAuthoringSkill() {
     compression: 'DEFLATE',
     compressionOptions: { level: 9 },
   });
+  const totalBytes = await assertMatches(files, bytes, 'Built archive');
   const previous = await readFile(resolve(root, archivePath)).catch(() => null);
   if (!previous?.equals(bytes)) await writeFile(resolve(root, archivePath), bytes);
   // Keep an existing distribution alias current without embedding an old ZIP inside the skill.
   const alias = await readFile(resolve(root, compatibilityArchivePath)).catch(() => null);
   if (alias && !alias.equals(bytes))
     await writeFile(resolve(root, compatibilityArchivePath), bytes);
-  await assertMatches(files, bytes, 'Built archive');
   console.log(
-    `Authoring skill ZIP current: ${files.length} files, SHA-256 ${createHash('sha256').update(bytes).digest('hex')}`,
+    `Authoring skill ZIP current: ${files.length} files, ${totalBytes}/${limits.maxConnectorSkillBytes} uncompressed bytes, SHA-256 ${createHash('sha256').update(bytes).digest('hex')}`,
   );
 }
 

@@ -146,6 +146,17 @@ export function PreviewPlayoutControls({
       <PreviewFpsControls />
       {showTemplateControls && session.fields.length > 0 ? (
         <PreviewDataFields
+          scopeKey={
+            session.imageScopeKey ??
+            JSON.stringify([
+              session.projectSet?.id,
+              session.activeTemplateId,
+              session.dataTemplateId,
+              session.editorSynchronized,
+            ])
+          }
+          disabled={session.loading || !session.ready}
+          maxDataBytes={session.imageDataLimit}
           fields={session.fields}
           values={session.values}
           onChange={session.updateData}

@@ -565,6 +565,19 @@ belongs to a different choice is refused with the choice it belongs to. No read 
 write, so a client that approves reads automatically keeps doing so. The built-in AI Assistant
 gets the same merged tools, limited to the choices it already had.
 
+## Font portability in OGraf exports
+
+`ograf_export_package` checks the primary faces used by the template or coordinated set.
+During explicit ZIP and HTML export, missing Google Fonts can be downloaded from a pinned
+revision of [Google Fonts](https://github.com/google/fonts) with their license notices. The
+resolver uses a local catalog and requests only known paths from `raw.githubusercontent.com`.
+It preserves authored files and leaves the editor document unchanged.
+
+Check the optional `fontWarnings` array even on a successful export. MCP reports possible
+substitutions in the result and writes the certified output without an interactive prompt.
+Import exact font files before export for offline work, custom families and values supplied at
+playout. A successful certification alone cannot guarantee the same local fonts on another machine.
+
 ## Export a WebM video through MCP
 
 `ograf_export_video` renders one template as a WebM movie and saves it in the workspace. The
@@ -610,9 +623,66 @@ Capture over a solid `matte` in the reference's background colour, and export th
 the composition's aspect ratio, because a reference of another shape is stretched to fit. The
 comparison applies to one composition frame, not to a strip or the editor viewport.
 
+## Live input routing
+
+Choose the destination before the name. Set `inputType` on a live source in a media fill,
+a composition background or a Media Cue. The examples below show source objects.
+
+```json
+{ "kind": "live", "inputType": "nodos", "tag": "TextureInput1" }
+```
+
+```json
+{ "kind": "live", "inputType": "other", "tag": "Studio A", "studioLabel": "Desk camera" }
+```
+
+- `nodos` requires one of the 16 case-sensitive slot keys, `TextureInput1` through `TextureInput16`.
+- `other` accepts a custom source name. It creates no Nodos pin. The optional `studioLabel`
+  is for Studio only. A webcam preview works with either route.
+- Use a media paint with `source` in `add_layer.element.fill`, `update_element.patch.fill`,
+  `set_composition.backgroundPaint` or `set_background_paint.paint`. In `set_media_cue.cue.sources`
+  also provide each source's unique `id` and display `name`. Live sources require real-time playback.
+
+Saved projects without an input type keep their original routing. When older clients omit
+`inputType`, new numbered slots default to Nodos and new custom names default to Other.
+Send the type explicitly to change an existing route. Operator data fields use
+`exposeToNodos` separately.
+
+For a selected data pin, set `label` on `set_data_field` and keep `key` stable. For a texture pin,
+use **Display name** in Studio. The set shares `nodosTextureSlotLabels`, keyed by the exact slot.
+Preset and exported HTML pages include a distinct, nonblank label as optional `displayName`
+metadata. For example, `{"name":"TextureInput1","type":"nos.sys.vulkan.Texture","displayName":"Desk camera"}`
+still receives frames on `TextureInput1`. In a compatible ElectroNode use **Add All Detected Pins**
+to apply labels. Omitted labels leave existing pin display names alone.
+
+## Layer groups
+
+Read `layerGroups` in `ograf_get_project` with `include: ["layers"]`. Group IDs are stable across
+renames. A parent group can contain further groups and no direct layers. Read `parentGroupId`
+for the hierarchy. The layer's transform parent is separate.
+
+Use `group_layers` with `layerIds` and an optional `name`. Complete groups within the selection
+keep their IDs and become children. Use `update_layer_group` to change the name, color,
+collapsed state, visibility or lock. A `move_layer_items` operation can move an entire block
+without editing each layer. For example, replace both placeholder IDs with IDs from the same
+composition before sending this operation.
+
+```json
+{
+  "type": "move_layer_items",
+  "items": [{ "groupId": "<match-12-id>" }],
+  "move": "before",
+  "target": { "groupId": "<match-02-id>" }
+}
+```
+
+Use `duplicate_group` with `source.groupId` to copy the hierarchy. The copy's `groups` map
+links source IDs to the copied IDs. Use `ungroup_layers` with a `groupId` to promote its children.
+These groups are independent of the Timeline folders managed by `set_timeline_group`.
+
 ## Merged operations
 
-`ograf_apply_operations` lists 79 operation types. Forty-one earlier names are no longer listed.
+`ograf_apply_operations` lists 81 operation types. Forty-one earlier names are no longer listed.
 The server still accepts each of them, so an older skill or script keeps working, and it carries
 them out exactly as before.
 

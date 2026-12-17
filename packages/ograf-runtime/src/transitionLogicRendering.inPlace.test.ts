@@ -18,6 +18,7 @@ const mock = vi.hoisted(() => {
     src = '';
     complete = false;
     naturalWidth = 0;
+    naturalHeight = 0;
     animations: Array<{ frames: unknown; options: unknown; cancelled: boolean }> = [];
     listeners = new Map<string, () => void>();
     ownerDocument = {
@@ -67,6 +68,7 @@ const mock = vi.hoisted(() => {
     finish(naturalWidth: number) {
       this.complete = true;
       this.naturalWidth = naturalWidth;
+      this.naturalHeight = naturalWidth;
       this.listeners.get(naturalWidth ? 'load' : 'error')?.();
     }
     remove() {

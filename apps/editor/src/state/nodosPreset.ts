@@ -100,8 +100,11 @@ function scriptJson(value: unknown): string {
  * graphic with its public fields' default data in real time, then plays its first step. In an ElectroNode, the node's data
  * pins arrive through `window.nodos.onData`, and each change reaches the graphic through `updateAction`.
  */
-export function buildNodosRendererPage(title: string, composition: Composition): string {
-  const contract = buildNodosInputContract(composition);
+export function buildNodosRendererPage(
+  title: string,
+  composition: Composition,
+  contract = buildNodosInputContract(composition),
+): string {
   if ('error' in contract) throw new Error(contract.error);
   composition = publicNodosComposition(composition);
   const output = getCompositionOutputRect(composition);

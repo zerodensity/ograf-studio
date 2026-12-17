@@ -1,13 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+} from 'react';
 import type { Project } from '@ograf-editor/scene-model';
+import type { ProjectSetDocument, ProjectSetSceneNode } from '../state/projectSet';
 import {
-  buildProjectSetSceneTree,
-  type ProjectSetDocument,
-  type ProjectSetSceneNode,
-} from '../state/projectSet';
-import {
+  activeSceneTreeBranch,
+  buildOutlinerTree,
   filterSceneTree,
   findSceneTreePath,
+  sceneGroupDisclosures,
+  reconcileSceneGroupDisclosures,
   visibleSceneTreeNodes,
   type VisibleSceneTreeNode,
 } from '../state/sceneTreeModel';
@@ -19,6 +27,7 @@ import {
   type LayerCropMenuPosition,
 } from '../components/LayerCropContextMenu';
 import { useProjectStore } from '../state/projectStore';
+import { runDiscreteHistoryStep } from '../state/historyStore';
 import { useSelectionStore } from '../state/selectionStore';
 import { selectionIdsForLayer } from '../canvas/groupSelection';
 import { openComponentEditor } from './ComponentEditorDialog';
@@ -39,7 +48,7 @@ function SceneVisibilityIcon({ visible = true }: { visible?: boolean }) {
   );
 }
 
-function SceneIcon({ kind }: { kind: ProjectSetSceneNode['kind'] }) {
+function SceneIcon({ kind, color }: { kind: ProjectSetSceneNode['kind']; color?: string }) {
   const file =
     kind === 'template' ||
     kind === 'field' ||
@@ -57,7 +66,12 @@ function SceneIcon({ kind }: { kind: ProjectSetSceneNode['kind'] }) {
             ? 'M3 1h7l3 3v11H3zM10 1v4h3M5 8h6M5 11h6'
             : 'M1 4V2h5l2 2h7v10H1z';
   return (
-    <svg className={`scene-tree-icon icon-${kind}`} viewBox="0 0 16 16" aria-hidden="true">
+    <svg
+      className={`scene-tree-icon icon-${kind}`}
+      style={color ? { color } : undefined}
+      viewBox="0 0 16 16"
+      aria-hidden="true"
+    >
       <path d={path} fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" />
     </svg>
   );
@@ -84,24 +98,23 @@ export function SceneTreeExplorer({
   onChange: (set: ProjectSetDocument, refresh: boolean) => void;
   onRenameSet: (name: string) => void;
 }) {
-  const root = useMemo(() => {
-    const tree = buildProjectSetSceneTree({
-      ...set,
-      activeTemplateId,
-      templates: set.templates.map((template) =>
-        template.id === activeTemplateId ? { ...template, project: activeProject } : template,
-      ),
-    });
-    return standalone ? tree.children.find((node) => node.kind === 'template')! : tree;
-  }, [set, activeTemplateId, activeProject, standalone]);
-  const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState(
-    () => new Set([root.id, ...root.children.map((node) => node.id)]),
+  const [currentOnly, setCurrentOnly] = useState(false);
+  const canFilter = !standalone && set.templates.length > 1;
+  const scoped = canFilter && currentOnly;
+  const templateOnly = standalone || scoped;
+  const root = useMemo(
+    () => buildOutlinerTree(set, activeTemplateId, activeProject, templateOnly),
+    [set, activeTemplateId, activeProject, templateOnly],
   );
+  const [query, setQuery] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState(root.id);
+  const selectedLayerIds = useSelectionStore((state) => state.selectedLayerIds);
+  const lastGroups = useRef(new Map<string, boolean>());
   const [followSelection, setFollowSelection] = useState(true);
   const [sharedOpen, setSharedOpen] = useState(false);
   const treeRef = useRef<HTMLDivElement>(null);
+  const [cropMenu, setCropMenu] = useState<LayerCropMenuPosition | null>(null);
   const [editingSetName, setEditingSetName] = useState(false);
   const [setNameDraft, setSetNameDraft] = useState('');
   const [setNameError, setSetNameError] = useState('');
@@ -132,24 +145,55 @@ export function SceneTreeExplorer({
     }
   };
   useEffect(() => {
-    setExpanded(new Set([root.id, ...root.children.map((node) => node.id)]));
-    setSelectedId(root.id);
     setQuery('');
     setSharedOpen(false);
     setEditingSetName(false);
     setSetNameError('');
     setVisibilityError('');
-  }, [root.id]);
+  }, [set.id]);
 
-  const syncSelection = useCallback(() => {
-    const path = findSceneTreePath(
-      root,
-      (node) =>
-        node.templateId === activeTemplateId &&
-        (selectedLayerId
-          ? node.kind === 'layer' && node.targetId === selectedLayerId
-          : node.kind === 'template'),
-    );
+  // Tree nodes are rebuilt on every edit. Reset the open branches only on navigation.
+  const openActiveBranch = useEffectEvent(() => {
+    const branch = activeSceneTreeBranch(root, activeTemplateId);
+    lastGroups.current = new Map();
+    setExpanded(branch.expanded);
+    setSelectedId(branch.selectedId);
+    setCropMenu(null);
+  });
+  useLayoutEffect(() => {
+    openActiveBranch();
+  }, [set.id, activeTemplateId, templateOnly]);
+
+  useLayoutEffect(() => {
+    const previous = lastGroups.current;
+    const saved = sceneGroupDisclosures(root);
+    lastGroups.current = saved;
+    if (previous.size || saved.size)
+      setExpanded((current) => reconcileSceneGroupDisclosures(current, previous, saved));
+  }, [root]);
+
+  const syncSelection = useEffectEvent(() => {
+    const ids = new Set(selectedLayerIds);
+    const group =
+      ids.size > 1
+        ? findSceneTreePath(
+            root,
+            (node) =>
+              node.templateId === activeTemplateId &&
+              node.layerGroup?.layerIds.length === ids.size &&
+              node.layerGroup.layerIds.every((id) => ids.has(id)),
+          )
+        : null;
+    const path =
+      group ??
+      findSceneTreePath(
+        root,
+        (node) =>
+          node.templateId === activeTemplateId &&
+          (selectedLayerId
+            ? node.kind === 'layer' && node.targetId === selectedLayerId
+            : node.kind === 'template'),
+      );
     if (!path) return;
     setSelectedId(path.at(-1)!.id);
     setExpanded((current) => {
@@ -158,10 +202,10 @@ export function SceneTreeExplorer({
         ? current
         : new Set([...current, ...ancestors.map((node) => node.id)]);
     });
-  }, [root, activeTemplateId, selectedLayerId]);
-  useEffect(() => {
+  });
+  useLayoutEffect(() => {
     if (followSelection) syncSelection();
-  }, [followSelection, syncSelection]);
+  }, [followSelection, set.id, activeTemplateId, templateOnly, selectedLayerId, selectedLayerIds]);
 
   const filtered = useMemo(() => filterSceneTree(root, query), [root, query]);
   const searching = !!query.trim();
@@ -179,13 +223,30 @@ export function SceneTreeExplorer({
     row?.scrollIntoView({ block: 'nearest' });
   }, [selectedId]);
 
-  const toggle = (id: string) =>
+  const toggle = (node: ProjectSetSceneNode) => {
+    const state = useProjectStore.getState();
+    // Inspecting another template's tree must never change the current document by ID.
+    if (
+      node.kind === 'layer-group' &&
+      node.groupId &&
+      node.templateId === activeTemplateId &&
+      state.project.id === activeProject.id &&
+      state.activeCompositionId === node.compositionId
+    ) {
+      const id = node.groupId;
+      const collapsed = expanded.has(node.id);
+      runDiscreteHistoryStep(
+        () => state.updateLayerGroup(id, { collapsed }),
+        collapsed ? 'Collapse layer group' : 'Expand layer group',
+      );
+    }
     setExpanded((current) => {
       const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      if (next.has(node.id)) next.delete(node.id);
+      else next.add(node.id);
       return next;
     });
+  };
   const focus = (id: string) => {
     setSelectedId(id);
     treeRef.current?.ownerDocument.defaultView?.requestAnimationFrame(() => {
@@ -195,7 +256,6 @@ export function SceneTreeExplorer({
       row?.focus();
     });
   };
-  const [cropMenu, setCropMenu] = useState<LayerCropMenuPosition | null>(null);
   const activate = (node: ProjectSetSceneNode) => {
     setSelectedId(node.id);
     if (node.kind === 'control' || node.kind === 'controls' || node.kind === 'asset-slot')
@@ -248,10 +308,10 @@ export function SceneTreeExplorer({
     else if (event.key === 'Home') focus(visible[0]!.node.id);
     else if (event.key === 'End') focus(visible.at(-1)!.node.id);
     else if (event.key === 'ArrowRight') {
-      if (node.children.length && !expanded.has(node.id) && !searching) toggle(node.id);
+      if (node.children.length && !expanded.has(node.id) && !searching) toggle(node);
       else if (node.children.length) focus(node.children[0]!.id);
     } else if (event.key === 'ArrowLeft') {
-      if (node.children.length && expanded.has(node.id) && !searching) toggle(node.id);
+      if (node.children.length && expanded.has(node.id) && !searching) toggle(node);
       else if (parentId) focus(parentId);
     } else if (event.key === 'F2' && node.kind === 'set') beginSetRename();
     else if (event.key === 'Enter' || event.key === ' ') activate(node);
@@ -304,20 +364,36 @@ export function SceneTreeExplorer({
           ↔
         </button>
       </div>
-      <div className="scene-tree-columns" aria-hidden="true">
-        <span className="scene-tree-z-order" title="Z-order: higher numbers appear in front">
+      <div className="scene-tree-columns">
+        <span
+          aria-hidden="true"
+          className="scene-tree-z-order"
+          title="Z-order: higher numbers appear in front"
+        >
           Z
         </span>
-        <span className="scene-tree-visibility-heading" title="Visibility">
+        <span aria-hidden="true" className="scene-tree-visibility-heading" title="Visibility">
           <SceneVisibilityIcon />
         </span>
-        <span>Object</span>
+        <div className="scene-tree-object-heading">
+          <span aria-hidden="true">Object</span>
+          {canFilter && (
+            <label className="scene-tree-scope">
+              <input
+                type="checkbox"
+                checked={currentOnly}
+                onChange={(event) => setCurrentOnly(event.currentTarget.checked)}
+              />
+              Current template only
+            </label>
+          )}
+        </div>
       </div>
       <div className="scene-tree-scroll">
         <div
           role="tree"
           aria-label={
-            standalone
+            templateOnly
               ? `${activeProject.name} scene and assets`
               : `${set.name} templates, scenes, and assets`
           }
@@ -339,6 +415,7 @@ export function SceneTreeExplorer({
                 aria-setsize={item.siblingCount}
                 aria-expanded={hasChildren ? isExpanded : undefined}
                 aria-selected={node.id === selectedId}
+                aria-current={isActive ? true : undefined}
                 tabIndex={node.id === focusId ? 0 : -1}
                 className={`scene-tree-row kind-${node.kind}${node.id === selectedId ? ' is-selected' : ''}${isActive ? ' is-active-template' : ''}${node.isVisible === false ? ' is-hidden' : ''}`}
                 title={node.referencePath ? `${node.label} · ${node.referencePath}` : node.label}
@@ -364,7 +441,7 @@ export function SceneTreeExplorer({
                 }}
                 onDoubleClick={() => {
                   if (node.kind === 'set') beginSetRename();
-                  else if (hasChildren && !searching) toggle(node.id);
+                  else if (hasChildren && !searching) toggle(node);
                 }}
                 onKeyDown={(event) => navigate(event, item, index)}
               >
@@ -418,12 +495,21 @@ export function SceneTreeExplorer({
                     aria-label={`${isExpanded ? 'Collapse' : 'Expand'} ${node.label}`}
                     onClick={(event) => {
                       event.stopPropagation();
-                      toggle(node.id);
+                      toggle(node);
                     }}
                   >
                     {hasChildren ? (isExpanded ? '▾' : '▸') : ''}
                   </button>
-                  <SceneIcon kind={node.kind} />
+                  <SceneIcon kind={node.kind} color={node.layerGroup?.color} />
+                  {node.layerGroup?.locked && (
+                    <span
+                      className="scene-tree-badge"
+                      aria-label="Locked group"
+                      title="Locked group"
+                    >
+                      🔒
+                    </span>
+                  )}
                   {node.kind === 'set' && editingSetName ? (
                     <input
                       ref={setNameInputRef}
@@ -454,12 +540,15 @@ export function SceneTreeExplorer({
                   ) : (
                     <span className="scene-tree-name">{node.label}</span>
                   )}
-                  {node.kind === 'set' || node.kind === 'template' ? (
+                  {node.layerGroup && (
+                    <span className="scene-tree-badge">{node.layerGroup.layerIds.length}</span>
+                  )}
+                  {node.kind === 'set' || (node.kind === 'template' && !scoped) ? (
                     <span className="scene-tree-badge">
                       {node.kind === 'set' ? 'Template Set' : 'Template'}
                     </span>
                   ) : null}
-                  {isActive ? <span className="scene-tree-badge">Active</span> : null}
+                  {isActive && !scoped ? <span className="scene-tree-badge">Active</span> : null}
                   {node.kind === 'component-asset' ||
                   node.kind === 'component-source-layer' ||
                   node.kind === 'component-instance' ? (
@@ -476,7 +565,7 @@ export function SceneTreeExplorer({
           })}
         </div>
         {!visible.length ? <p className="scene-tree-empty">No matching scenes or assets.</p> : null}
-        {!standalone ? (
+        {!templateOnly ? (
           <details
             className="project-set-authoring-details"
             open={sharedOpen}
@@ -496,7 +585,7 @@ export function SceneTreeExplorer({
         {visibilityError ||
           setNameError ||
           error ||
-          `${visible.length} items · ${standalone ? 'Template' : 'Template Set'}`}
+          `${visible.length} items · ${templateOnly ? 'Template' : 'Template Set'}`}
       </div>
       {cropMenu ? <LayerCropContextMenu menu={cropMenu} onClose={() => setCropMenu(null)} /> : null}
     </section>

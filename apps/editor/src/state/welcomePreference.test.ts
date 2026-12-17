@@ -3,7 +3,7 @@ import { createProject } from '@ograf-editor/scene-model';
 import { initializeEditorSession } from './editorStartup';
 import { useProjectSetStore } from './projectSetStore';
 import { useProjectStore } from './projectStore';
-import { createProjectSet } from './projectSet';
+import { addProjectSetTemplate, createProjectSet } from './projectSet';
 import { requestStartupCreation } from './startupCreation';
 import { useStartupScreenStore } from './startupScreenStore';
 import { parseWorkspaceState } from './workspaceModel';
@@ -90,12 +90,23 @@ describe('welcome screen preference', () => {
 
   it('restores an autosaved template set even when welcome is disabled', async () => {
     useWorkspaceStore.getState().updateEditorPreferences({ showWelcomeOnStartup: false });
-    const set = createProjectSet('Recovered set', createProject({ name: 'Recovered member' }));
-    const activeTemplateId = set.templates[0]!.id;
+    const set = addProjectSetTemplate(
+      addProjectSetTemplate(
+        createProjectSet('Recovered set', createProject({ name: 'First member' })),
+        createProject({ name: 'Active middle member' }),
+      ),
+      createProject({ name: 'Last member' }),
+    );
+    const activeTemplateId = set.templates[1]!.id;
+    set.activeTemplateId = activeTemplateId;
     expect(await saveProjectSetAutosave({ projectSet: set, activeTemplateId })).toBe(true);
     await initializeEditorSession(null);
     expect(useProjectSetStore.getState().projectSet?.name).toBe('Recovered set');
-    expect(useProjectStore.getState().project.name).toBe('Recovered member');
+    expect(
+      useProjectSetStore.getState().projectSet?.templates.map((template) => template.name),
+    ).toEqual(['First member', 'Active middle member', 'Last member']);
+    expect(useProjectSetStore.getState().activeTemplateId).toBe(activeTemplateId);
+    expect(useProjectStore.getState().project.name).toBe('Active middle member');
     expect(useStartupScreenStore.getState().visible).toBe(false);
   });
 

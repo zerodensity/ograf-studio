@@ -1,4 +1,5 @@
 import type { PixelTransformKey } from './authoredTransform';
+import type { NodosTextureSlotLabels } from './nodosTextureSlots';
 
 export interface LayerTransform {
   x: number;
@@ -390,6 +391,13 @@ export interface TextAnimation {
   /** Fixed OGraf-frame duration keeps realtime playback and non-realtime seeking deterministic. */
   durationFrames: number;
   cursor: 'none' | 'bar' | 'block';
+  /** Horizontal Word reveal. durationFrames is per word when this option is set. */
+  wordSlide?: {
+    delayFrames: number;
+    staggerFrames: number;
+    x: number;
+    easing: TextPropertyAnimator['easing'];
+  } | null;
   /** Deterministic cursor blink period in OGraf frames. */
   cursorBlinkFrames: number;
   /** Replay after a content-bound data value changes through updateAction. */
@@ -439,6 +447,21 @@ export interface TextCrawl {
   direction: 'left' | 'right';
 }
 
+/** Single-pass text layout. Width and insets are composition pixels before layer transforms. */
+export interface TextSizing {
+  maxWidth?: number;
+  paddingLeft?: number;
+  paddingRight?: number;
+  paddingTop?: number;
+  paddingBottom?: number;
+  /** Ignore the height constraint when fitting proportional type. */
+  widthOnly?: boolean;
+  /** Allow automatic line breaks in Shrink to Fit. */
+  wrap?: boolean;
+  /** Optional Horizontal Fit floor, expressed as a ratio of the original advance. */
+  minScaleX?: number;
+}
+
 export interface TextElement {
   type: 'text';
   content: string;
@@ -470,8 +493,10 @@ export interface TextElement {
   clipMarginX?: number;
   /** Extra space on each vertical side of the text clipping box, in composition pixels. */
   clipMarginY?: number;
-  /** Squeeze deliberately scales glyph width and height independently to fill the authored box. */
-  autoFit: 'auto-size' | 'shrink-to-fit' | 'fit-to-width' | 'squeeze' | 'fixed';
+  /** Fixed and two-axis squeeze remain readable for previously authored graphics. */
+  autoFit: 'horizontal-fit' | 'auto-size' | 'shrink-to-fit' | 'fit-to-width' | 'squeeze' | 'fixed';
+  /** The absence of these options preserves previous layouts for existing sizing modes. */
+  textSizing?: TextSizing;
   runs: TextRun[];
   direction: 'auto' | 'ltr' | 'rtl';
   language: string;
@@ -503,6 +528,13 @@ export interface ImageElement {
   fill?: ShaderPaint | MediaPaint;
 }
 
+export type ParametricShape =
+  | { kind: 'donut'; holeRatio: number }
+  | { kind: 'star'; points: number; innerRatio: number }
+  | { kind: 'polygon'; sides: number };
+
+export type ParametricShapeKind = ParametricShape['kind'];
+
 /**
  * SVG path data authored through canvas point editing or pasted commands.
  * Renders as an inline `<svg viewBox="0 0 viewBoxWidth viewBoxHeight">` filling the
@@ -510,6 +542,8 @@ export interface ImageElement {
  */
 export interface PathElement {
   type: 'path';
+  /** Optional authoring controls for a generated path. The path geometry is stored separately. */
+  parametricShape?: ParametricShape;
   /** Point-edited paths may extend beyond their original viewBox. Older paths stay clipped. */
   overflow?: 'visible';
   d: string;
@@ -546,6 +580,19 @@ export interface PatternRowOverride {
   blur?: number;
   opacity?: number;
 }
+export interface PatternCellReveal {
+  shape: 'triangle' | 'square' | 'diamond' | 'circle' | 'hexagon';
+  cellSize: number;
+  originX: number;
+  originY: number;
+  directionX: number;
+  directionY: number;
+  bandWidth: number;
+  easing: 'linear' | 'ease-in' | 'ease-out' | 'ease-in-out';
+  coordinates: 'local' | 'composition';
+  invert: boolean;
+}
+
 export interface TilingPattern {
   id: string;
   name: string;
@@ -569,6 +616,8 @@ export interface TilingPattern {
   symbols: PatternSymbol[];
   sequence: PatternEntry[];
   rowOverrides: PatternRowOverride[];
+  /** Shared stationary cells. Each pattern instance owns its reveal threshold track. */
+  cellReveal?: PatternCellReveal | null;
   /** Optional shared light-loop clock and multipliers; absent preserves legacy rendering. */
   lighting?: PatternLighting | null;
 }
@@ -592,6 +641,7 @@ export interface PatternLightingLink {
 export interface PatternElement {
   type: 'pattern';
   patternId: string;
+  revealThreshold?: number;
   /** Resolved by the compiler/preview; never an independent authoring copy. */
   definition?: TilingPattern;
   fill: Paint;
@@ -672,8 +722,19 @@ export interface ShaderPaint {
 
 export type MediaPaintFit = 'cover' | 'contain' | 'fill';
 
-export type MediaPaintSource =
-  { kind: 'clip'; src: string } | { kind: 'live'; tag: string; fallback?: string };
+export type LiveInputType = 'nodos' | 'other';
+
+export interface LiveInputSource {
+  kind: 'live';
+  /** Untyped sources in older files retain their original renderer and Nodos routing. */
+  inputType?: LiveInputType;
+  tag: string;
+  /** Editor-only label for a custom feed. Numbered slot labels are shared by the set. */
+  studioLabel?: string;
+  fallback?: string;
+}
+
+export type MediaPaintSource = { kind: 'clip'; src: string } | LiveInputSource;
 
 /** Moving-image paint clipped by the object's native geometry or alpha. Audio is never emitted. */
 export interface MediaPaint {
@@ -769,6 +830,8 @@ export type Element =
   | ShaderElement;
 export type ElementType = Element['type'];
 
+export type ImageLookupMode = 'embedded-name';
+
 /** Which data Field drives a property of this layer, and which property. */
 export interface LayerBinding {
   fieldId: string;
@@ -777,6 +840,8 @@ export interface LayerBinding {
   sourcePath?: string[];
   /** Optional data-value mapping applied before assigning the bound element property. */
   valueMap?: Record<string, string | number | boolean | GradientPaint>;
+  /** Image sources can select a composition asset by its saved name or original filename. */
+  imageLookup?: ImageLookupMode;
 }
 
 export type VisualRuleOperator =
@@ -914,6 +979,7 @@ export type VisualRuleAction =
       type: 'property';
       targetProperty: string;
       value: unknown;
+      imageLookup?: ImageLookupMode;
       targetLayerId?: string;
       targetGroupId?: string;
       /** Numeric and colour values animate over this many frames; other values switch. */
@@ -1040,6 +1106,8 @@ export interface ModifierParamsByType {
   'max-text-width': {
     maxWidth: number;
     mode: 'squeeze' | 'shrink';
+    /** Keep the chosen point of the authored text box fixed while fitting. */
+    anchor?: 'none' | 'left' | 'center' | 'right';
     minFontSize: number;
   };
   'auto-size': {
@@ -1364,6 +1432,7 @@ export type AnimatableLayerProperty =
   | 'dropShadowBlur'
   | 'motionPathProgress'
   | 'sourceFrame'
+  | 'revealThreshold'
   | LayerRevealProperty
   | GradientStopOffsetProperty
   | ShaderAnimationProperty;
@@ -1522,8 +1591,10 @@ export interface Layer {
   isLocked: boolean;
   /** Persistent editor grouping; grouped layers remain independent OGraf layers. */
   groupId: string | null;
-  /** Authoring-time transform parent. Parent translation edits cascade into descendants. */
+  /** Translation edits are baked unless this parent uses transform inheritance. */
   parentId: string | null;
+  /** Reference pose for opt-in descendant transform inheritance in composition space. */
+  childTransformReference?: import('./parentTransforms').ChildTransformReference;
   /** Clip direct children to this layer's animated, rotation-aware bounds and rectangle radius. */
   clipChildren: boolean;
   /** Non-destructive crop in normalized layer coordinates; group crops may cross its bounds. */
@@ -1751,14 +1822,7 @@ export type MediaCueSource =
       /** URL, data URI, or asset:<id> reference. */
       src: string;
     }
-  | {
-      id: string;
-      name: string;
-      kind: 'live';
-      tag: string;
-      /** Optional image or video fallback URL/data URI/asset reference. */
-      fallback?: string;
-    };
+  | (LiveInputSource & { id: string; name: string });
 
 export type MediaCueTrigger =
   | { type: 'timeline'; startFrame: number }
@@ -1908,6 +1972,18 @@ export interface CanvasGuide {
 }
 
 /** Editor-only timeline organization. Members remain independent layers in paint and runtime order. */
+/** Organizational metadata. Layer.groupId remains the direct binding for Rules and modifiers. */
+export interface LayerGroup {
+  id: string;
+  name: string;
+  color: string;
+  collapsed: boolean;
+  parentGroupId: string | null;
+  /** Only restore the members that the corresponding bulk command actually changed. */
+  hiddenMembers?: string[];
+  lockedMembers?: string[];
+}
+
 export interface TimelineFolder {
   id: string;
   name: string;
@@ -1965,6 +2041,8 @@ export interface CompositionLayout {
   overflowPreview: 'visible' | 'clip';
   guides: CanvasGuide[];
   timelineFolders: TimelineFolder[];
+  /** Legacy files may have direct layer group IDs without any saved metadata. */
+  layerGroups?: LayerGroup[];
 }
 
 /** Designer-only rows, keyed by field ID. Never compiled into OGraf data or schemas. */
@@ -2067,6 +2145,8 @@ export interface AuthoringPrompt {
 }
 
 export interface Project {
+  /** Display labels for Nodos texture slots in Studio. Slot names remain exact. */
+  nodosTextureSlotLabels?: NodosTextureSlotLabels;
   /** Standalone output routing metadata, exported as v_layer. Absent means layer 0. */
   outputLayer?: number;
   /** User prompts in submission order, shared as project and export metadata. */

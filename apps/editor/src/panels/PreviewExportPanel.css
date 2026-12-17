@@ -567,6 +567,18 @@
   flex-wrap: wrap;
 }
 
+.preview-shared-live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.preview-shared-live-toggle:has(:disabled) {
+  color: var(--text-dim);
+}
+
 .preview-controls-row button,
 .preview-controls-row select,
 .preview-data-form button {
@@ -790,6 +802,82 @@
 .preview-playout-share a {
   color: var(--accent);
   font-size: 11px;
+}
+
+.preview-playout-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 352px;
+}
+
+.preview-playout-destinations {
+  flex: 1 1 130px;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.preview-playout-destination {
+  padding: 3px;
+  border-radius: var(--radius-control);
+}
+
+.preview-playout-destination:has(input[type='radio']:checked) {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.preview-playout-destinations .preview-controls-row {
+  gap: 4px;
+}
+
+.preview-playout-option {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: -0.1px;
+  cursor: pointer;
+}
+
+.preview-dock-hint {
+  display: block;
+  margin: 2px 0 0 17px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.preview-playout-destinations input {
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.preview-playout-destinations button {
+  margin-left: auto;
+  padding: 3px;
+}
+
+.preview-playout-qr {
+  flex: 1 1 111px;
+  min-width: 0;
+  max-width: 148px;
+  margin: 0 auto;
+  text-align: center;
+  font-size: 11px;
+}
+
+.preview-playout-qr figcaption {
+  text-wrap: balance;
+}
+
+.preview-playout-qr img {
+  display: block;
+  width: 100%;
+  margin-bottom: 3px;
+  image-rendering: pixelated;
 }
 
 .preview-qa-results {

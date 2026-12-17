@@ -42,7 +42,7 @@ const LABELS: Record<LayerModifierType, string> = {
 };
 /** Spline Path edits the layer's Motion Path link; it is listed here beside the modifiers. */
 const SPLINE_PATH = 'spline-path';
-type AddableType = LayerModifierType | typeof SPLINE_PATH;
+type AddableType = Exclude<LayerModifierType, 'max-text-width'> | typeof SPLINE_PATH;
 const SPLINE_PATH_DESCRIPTION =
   'Move this object along a path layer. Animate Progress; optionally orient it to the path.';
 const CONTAINER_TYPES: readonly LayerModifierType[] = ['grid-arrange', 'radial-arrange', 'justify'];
@@ -176,7 +176,9 @@ function modifierGeometryOptions(composition: Composition, excludeLayerId?: stri
       .filter(([, members]) => !members.some((layer) => layer.id === excludeLayerId))
       .map(([groupId, members]) => ({
         value: `group:${groupId}`,
-        label: members.map((layer) => layer.name).join(' + '),
+        label:
+          composition.layout.layerGroups?.find((group) => group.id === groupId)?.name ??
+          members.map((layer) => layer.name).join(' + '),
         detail: `Group · ${members.length} objects`,
       })),
   ];
@@ -416,6 +418,12 @@ function ModifierControls({
               <option value="shrink">Shrink proportionally</option>
             </select>
           </Row>
+          {choice('anchor', 'Anchor', modifier.params.anchor ?? 'none', {
+            none: 'Keep position',
+            left: 'Left',
+            center: 'Center',
+            right: 'Right',
+          })}
           {advanced(number('minFontSize', 'Min Font Size'))}
         </>
       );
@@ -882,9 +890,7 @@ function AddModifier({
   composition: Composition;
   act: (mutation: () => void) => void;
 }) {
-  const [type, setType] = useState<AddableType>(
-    layer.element.type === 'text' ? 'max-text-width' : 'auto-size',
-  );
+  const [type, setType] = useState<AddableType>('auto-size');
   const [source, setSource] = useState('');
   const [open, setOpen] = useState(false);
   const isGeometry = type === 'auto-size' || type === 'auto-follow' || type === 'look-at';
@@ -892,11 +898,9 @@ function AddModifier({
   const ownValue = ['text', 'image'].includes(layer.element.type) ? `layer:${layer.id}` : '';
   const resolvedSource = source || (!isGeometry && type === 'hide-empty' ? ownValue : '');
   const ready =
-    type === 'max-text-width'
-      ? layer.element.type === 'text'
-      : type === SPLINE_PATH
-        ? Boolean(source) && !layer.motionPath
-        : isContainer || Boolean(resolvedSource);
+    type === SPLINE_PATH
+      ? Boolean(source) && !layer.motionPath
+      : isContainer || Boolean(resolvedSource);
   return (
     <div className="modifier-add">
       <button
@@ -917,15 +921,13 @@ function AddModifier({
               setSource('');
             }}
           >
-            {Object.entries(LABELS).map(([value, label]) => (
-              <option
-                key={value}
-                value={value}
-                disabled={value === 'max-text-width' && layer.element.type !== 'text'}
-              >
-                {label}
-              </option>
-            ))}
+            {Object.entries(LABELS)
+              .filter(([value]) => value !== 'max-text-width')
+              .map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             <option value={SPLINE_PATH} disabled={Boolean(layer.motionPath)}>
               Spline Path
             </option>
@@ -933,7 +935,7 @@ function AddModifier({
           <p className="modifier-muted">
             {type === SPLINE_PATH ? SPLINE_PATH_DESCRIPTION : DESCRIPTIONS[type]}
           </p>
-          {type !== 'max-text-width' && !isContainer && (
+          {!isContainer && (
             <ModifierReferencePicker
               label="New modifier source"
               value={resolvedSource}
@@ -987,18 +989,7 @@ function AddModifier({
                 }
                 const params = isGeometry
                   ? { source: geometryReference(resolvedSource) }
-                  : type === 'hide-empty'
-                    ? { source: valueSource(resolvedSource, composition) }
-                    : {
-                        maxWidth: Math.max(
-                          1,
-                          getLayerPropertyValueAtFrame(
-                            layer,
-                            'width',
-                            useTimelineStore.getState().currentFrame,
-                          ),
-                        ),
-                      };
+                  : { source: valueSource(resolvedSource, composition) };
                 addModifier(layer.id, type, params);
                 setOpen(false);
               })

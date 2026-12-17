@@ -104,7 +104,8 @@ describe('merged agent operations', () => {
     expect(new Set(listed).size).toBe(listed.length);
     for (const name of COVERING) expect(listed).toContain(name);
     for (const name of UNLISTED_OPERATION_TYPES) expect(listed).not.toContain(name);
-    expect(listed).toHaveLength(79);
+    expect(listed).toEqual(expect.arrayContaining(['update_layer_group', 'move_layer_items']));
+    expect(listed).toHaveLength(81);
 
     const chat = providerToolDefinitions(
       createOGrafToolRecords(host.workspace, host.bridge, { inApp: true }),

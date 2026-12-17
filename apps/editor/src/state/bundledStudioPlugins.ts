@@ -1,4 +1,5 @@
 import type { StudioPluginSnapshot } from '@ograf-editor/scene-model';
+import { sha256Hex } from './sha256Hex';
 import { BUNDLED_STUDIO_PLUGINS } from '../generated/bundledPlugins';
 import { MAX_RENDERER_PLUGIN_BUNDLE_BYTES, parseStudioPluginBundle } from './rendererPluginBundles';
 
@@ -31,11 +32,7 @@ export async function loadBundledStudioPlugins(): Promise<BundledStudioPluginLoa
         const data = await response.arrayBuffer();
         if (data.byteLength > MAX_RENDERER_PLUGIN_BUNDLE_BYTES)
           throw new Error(`Included plugin ${entry.name} exceeds its size limit.`);
-        const digest = await crypto.subtle.digest('SHA-256', data);
-        const sha256 = Array.from(new Uint8Array(digest), (byte) =>
-          byte.toString(16).padStart(2, '0'),
-        ).join('');
-        if (sha256 !== entry.bundleSha256)
+        if ((await sha256Hex(data)) !== entry.bundleSha256)
           throw new Error(`Included plugin ${entry.name} does not match this Studio build.`);
         const snapshot = await parseStudioPluginBundle(data);
         if (

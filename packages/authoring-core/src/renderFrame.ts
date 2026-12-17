@@ -12,6 +12,8 @@ import {
   getCompositionOutputRect,
   type SourceCrop,
   getLayerAnimatableProperties,
+  supportsAnimatedStroke,
+  getStrokeWidthAtFrame,
   getLayerPropertyWithLighting,
   computeKeyframeFrames,
   TRANSFORM_ANIMATION_PROPERTIES,
@@ -24,6 +26,8 @@ import {
   getLayerPropertyValueAtFrame,
   getResolvedLayerAnimationTracks,
   getLayerTransformAtFrame,
+  resolveParentTransforms,
+  type FrameTransform,
   getTotalFrames,
   paintToCss,
   cornerRadiiToCss,
@@ -81,6 +85,7 @@ function elementSvg(
   compositionFrameRate: number,
   svgId = 'diagnostic-path',
   sourceFrame?: number,
+  patternTransform?: LayerTransform,
 ): string {
   if (hasElementShaderPaint(element))
     return `<rect width="${width}" height="${height}" fill="transparent"/>`;
@@ -133,7 +138,7 @@ function elementSvg(
     }
     case 'pattern':
       return element.definition
-        ? `<svg width="${width}" height="${height}" viewBox="0 0 ${element.definition.width} ${element.definition.height}" preserveAspectRatio="none">${tilingSvgContent(element, svgId, 0)}</svg>`
+        ? `<svg width="${width}" height="${height}" viewBox="0 0 ${element.definition.width} ${element.definition.height}" preserveAspectRatio="none">${tilingSvgContent(element, svgId, 0, false, element.revealThreshold, patternTransform)}</svg>`
         : '';
     case 'rectangle':
       return typeof element.fill === 'string'
@@ -225,6 +230,7 @@ function layerSvg(
   compositionFrameRate: number,
   composition: Composition,
   data: Record<string, FieldValue>,
+  inherited: ReadonlyMap<string, FrameTransform>,
   options: {
     itemValue?: FieldValue;
     collectionFieldId?: string;
@@ -234,9 +240,20 @@ function layerSvg(
   } = {},
 ): string {
   if (!layer.isVisible || layer.isGuide || layer.isMaskOnly) return '';
-  const transform = { ...getLayerTransformAtFrame(layer, frame) };
-  transform.x += options.offsetX ?? 0;
-  transform.y += options.offsetY ?? 0;
+  const poseOf = (source: Layer): FrameTransform => {
+    const pose = inherited.get(source.id) ?? getLayerTransformAtFrame(source, frame);
+    const dx = options.offsetX ?? 0,
+      dy = options.offsetY ?? 0;
+    if (!dx && !dy) return pose;
+    const result: FrameTransform = { ...pose, x: pose.x + dx, y: pose.y + dy };
+    if (result.worldMatrix) {
+      result.worldMatrix = [...result.worldMatrix];
+      result.worldMatrix[4] += dx;
+      result.worldMatrix[5] += dy;
+    }
+    return result;
+  };
+  const transform = poseOf(layer);
   let effects = getLayerEffectsAtFrame(layer, frame);
   for (const binding of layer.bindings) {
     if (
@@ -296,51 +313,53 @@ function layerSvg(
       composition.assets,
     );
   const resolvedElement = resolvePatternElement(resolveElement(layer), composition.patterns);
-  const element =
-    resolvedElement.type === 'text'
+  const element = supportsAnimatedStroke(resolvedElement)
+    ? {
+        ...resolvedElement,
+        strokeWidth: getStrokeWidthAtFrame(
+          layer.animationTracks.strokeWidth ?? [],
+          frame,
+          resolvedElement.strokeWidth,
+        ),
+        ...(resolvedElement.fill !== undefined
+          ? {
+              fill: getPaintAtFrame(
+                resolvedElement.fill,
+                getResolvedLayerAnimationTracks(layer),
+                frame,
+              ),
+            }
+          : {}),
+      }
+    : (resolvedElement.type === 'rectangle' || resolvedElement.type === 'ellipse') &&
+        typeof resolvedElement.fill !== 'string'
       ? {
           ...resolvedElement,
-          strokeWidth: getLayerPropertyValueAtFrame(layer, 'strokeWidth', frame),
-          ...(resolvedElement.fill !== undefined
-            ? {
-                fill: getPaintAtFrame(
-                  resolvedElement.fill,
-                  getResolvedLayerAnimationTracks(layer),
-                  frame,
-                ),
-              }
-            : {}),
+          fill: getPaintAtFrame(
+            resolvedElement.fill,
+            getResolvedLayerAnimationTracks(layer),
+            frame,
+          ),
         }
-      : (resolvedElement.type === 'rectangle' ||
-            resolvedElement.type === 'ellipse' ||
-            resolvedElement.type === 'path') &&
-          typeof resolvedElement.fill !== 'string'
-        ? {
-            ...resolvedElement,
-            fill: getPaintAtFrame(
-              resolvedElement.fill,
-              getResolvedLayerAnimationTracks(layer),
-              frame,
-            ),
-          }
-        : resolvedElement;
+      : resolvedElement;
   const parent = layer.parentId
     ? composition.layers.find(
         (candidate) => candidate.id === layer.parentId && candidate.clipChildren,
       )
     : undefined;
   const clipId = `clip-${escapeXml(layer.id)}${escapeXml(options.idSuffix ?? '')}`;
-  const parentTransform = parent ? { ...getLayerTransformAtFrame(parent, frame) } : null;
-  if (parentTransform) {
-    parentTransform.x += options.offsetX ?? 0;
-    parentTransform.y += options.offsetY ?? 0;
-  }
+  const parentTransform = parent ? poseOf(parent) : null;
   const clip =
     parent && parentTransform
       ? `<clipPath id="${clipId}"><path d="${escapeXml(clipPathSvgForParentBounds(transform, parentTransform, parent.element.type === 'rectangle' ? parent.element.borderRadius : 0))}"/></clipPath>`
       : '';
   const elementContent = elementSvg(
-    element,
+    element.type === 'pattern' && element.definition?.cellReveal
+      ? {
+          ...element,
+          revealThreshold: getLayerPropertyValueAtFrame(layer, 'revealThreshold', frame),
+        }
+      : element,
     transform.width,
     transform.height,
     frame,
@@ -349,6 +368,7 @@ function layerSvg(
     element.type === 'image-sequence'
       ? sampleImageSequenceSourceFrame(layer.animationTracks.sourceFrame, frame)
       : undefined,
+    transform,
   );
   const content = reveal
     ? `<g clip-path="url(#${revealId})">${elementContent}</g>`
@@ -368,7 +388,7 @@ function layerSvg(
             source.id,
             {
               ...source,
-              element: resolveElement(source),
+              element: resolvePatternElement(resolveElement(source), composition.patterns),
               clipParentId:
                 composition.layers.find(
                   (parent) => parent.id === source.parentId && parent.clipChildren,
@@ -380,11 +400,7 @@ function layerSvg(
           composition.layers.map((source) => [
             source.id,
             {
-              transform: {
-                ...getLayerTransformAtFrame(source, frame),
-                x: getLayerTransformAtFrame(source, frame).x + (options.offsetX ?? 0),
-                y: getLayerTransformAtFrame(source, frame).y + (options.offsetY ?? 0),
-              },
+              transform: poseOf(source),
               effects: getLayerEffectsAtFrame(source, frame),
               paintTracks: getResolvedLayerAnimationTracks(source),
               paintFrame: frame,
@@ -394,7 +410,10 @@ function layerSvg(
         maskId,
       )
     : '';
-  return `<defs>${filters ? `<filter id="${filterId}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${-filterPadding}" y="${-filterPadding}" width="${transform.width + 2 * filterPadding}" height="${transform.height + 2 * filterPadding}">${filters}</filter>` : ''}${clip}${reveal}${cropClip}${mask}</defs><g transform="translate(${transform.x} ${transform.y}) rotate(${transform.rotation} ${originX} ${originY})${scaleTransform}" opacity="${transform.opacity}"${layer.blendMode === 'normal' ? '' : ` style="mix-blend-mode:${layer.blendMode}"`}${filters ? ` filter="url(#${filterId})"` : ''}${mask ? ` mask="url(#${maskId})"` : ''}>${clip ? `<g clip-path="url(#${clipId})">${croppedContent}</g>` : croppedContent}</g>`;
+  const pose = transform.worldMatrix
+    ? `matrix(${transform.worldMatrix.join(' ')})`
+    : `translate(${transform.x} ${transform.y}) rotate(${transform.rotation} ${originX} ${originY})${scaleTransform}`;
+  return `<defs>${filters ? `<filter id="${filterId}" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse" x="${-filterPadding}" y="${-filterPadding}" width="${transform.width + 2 * filterPadding}" height="${transform.height + 2 * filterPadding}">${filters}</filter>` : ''}${clip}${reveal}${cropClip}${mask}</defs><g transform="${pose}" opacity="${transform.opacity}"${layer.blendMode === 'normal' ? '' : ` style="mix-blend-mode:${layer.blendMode}"`}${filters ? ` filter="url(#${filterId})"` : ''}${mask ? ` mask="url(#${maskId})"` : ''}>${clip ? `<g clip-path="url(#${clipId})">${croppedContent}</g>` : croppedContent}</g>`;
 }
 
 export function renderCompositionFrameSvg(
@@ -466,12 +485,29 @@ export function renderCompositionFrameSvg(
       collection.prototypeLayerIds.map((layerId) => [layerId, collection] as const),
     ),
   );
+  const inherited = new Map<string, FrameTransform>();
+  if (composition.layers.some((layer) => layer.childTransformReference)) {
+    const byId = new Map(composition.layers.map((layer) => [layer.id, layer]));
+    const poses = resolveParentTransforms(
+      composition.layers.map((layer) => ({ ...layer, transformParentId: layer.parentId })),
+      (id) => getLayerTransformAtFrame(byId.get(id)!, normalizedFrame),
+      (id) => getLayerPropertyValueAtFrame(byId.get(id)!, 'scale', normalizedFrame),
+    );
+    for (const [id, pose] of poses) inherited.set(id, pose);
+  }
   const emittedCollections = new Set<string>();
   const content = composition.layers
     .map((layer) => {
       const collection = collectionByLayerId.get(layer.id);
       if (!collection) {
-        return layerSvg(layer, normalizedFrame, composition.frameRate, composition, data);
+        return layerSvg(
+          layer,
+          normalizedFrame,
+          composition.frameRate,
+          composition,
+          data,
+          inherited,
+        );
       }
       if (emittedCollections.has(collection.id)) return '';
       emittedCollections.add(collection.id);
@@ -484,13 +520,21 @@ export function renderCompositionFrameSvg(
             .map((layerId) => {
               const prototype = composition.layers.find((candidate) => candidate.id === layerId);
               return prototype
-                ? layerSvg(prototype, normalizedFrame, composition.frameRate, composition, data, {
-                    itemValue,
-                    collectionFieldId: collection.fieldId,
-                    offsetX: collection.offsetPerItem.x * index,
-                    offsetY: collection.offsetPerItem.y * index,
-                    idSuffix: `-${collection.id}-${index}`,
-                  })
+                ? layerSvg(
+                    prototype,
+                    normalizedFrame,
+                    composition.frameRate,
+                    composition,
+                    data,
+                    inherited,
+                    {
+                      itemValue,
+                      collectionFieldId: collection.fieldId,
+                      offsetX: collection.offsetPerItem.x * index,
+                      offsetY: collection.offsetPerItem.y * index,
+                      idSuffix: `-${collection.id}-${index}`,
+                    },
+                  )
                 : '';
             })
             .join(''),

@@ -13,6 +13,9 @@ import type {
   FieldOption,
   FieldSchemaInput,
   LayerBinding,
+  LayerGroupPatch,
+  LayerMove,
+  LayerTreeItem,
   LayerEffects,
   LayerConstraints,
   LayerSemantics,
@@ -34,6 +37,7 @@ import type {
   PatternLightingLink,
   TilingPatternPatch,
   MediaCue,
+  Paint,
   RendererPluginReference,
   FieldDefinition,
   DataConnectionPatch,
@@ -180,6 +184,7 @@ export type AuthoringOperation =
       updateTransitionFrames?: number;
       updateInterruption?: 'queue' | 'replace';
       backgroundColor?: string;
+      backgroundPaint?: Paint | null;
       crop?: CropRect | null;
     }
   | {
@@ -287,6 +292,20 @@ export type AuthoringOperation =
       compositionId?: string;
       id?: string;
       layerIds: string[];
+      name?: string;
+    }
+  | {
+      type: 'update_layer_group';
+      compositionId?: string;
+      groupId: string;
+      patch: LayerGroupPatch;
+    }
+  | {
+      type: 'move_layer_items';
+      compositionId?: string;
+      items: LayerTreeItem[];
+      move: LayerMove;
+      target?: LayerTreeItem;
     }
   | {
       type: 'ungroup_layers';
@@ -536,6 +555,8 @@ export type AuthoringOperation =
       isLocked?: boolean;
       /** Clip direct children to this layer's animated rectangular bounds. */
       clipChildren?: boolean;
+      transformChildren?: boolean;
+      referenceFrame?: number;
       groupId?: string | null;
       parentId?: string | null;
       constraints?: Partial<LayerConstraints>;
@@ -893,6 +914,7 @@ export interface AuthoringChangeSummary {
     copies: Array<{
       n: number;
       groupId: string;
+      groups: Record<string, string>;
       layers: Record<string, string>;
       fields: Record<string, string>;
     }>;

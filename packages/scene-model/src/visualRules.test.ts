@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  applyVisualRuleEventActions,
   collectVisualRuleStates,
+  mergeVisualRuleEffects,
+  releaseVisualRuleOverrides,
   firedVisualRuleEventRules,
   isVisualRuleKeyboardTrigger,
   normalizeVisualRuleKeyboardKey,
@@ -21,6 +24,43 @@ import {
 } from './visualRules';
 import { createComposition, createFieldDefinition, createLayerOfKind } from './factory';
 import type { LayerVisualRule, VisualRuleCondition } from './types';
+
+it('releases an event image lookup when a state rule takes back the image source', () => {
+  const stateRule = createLayerVisualRule({
+    fieldId: 'reset',
+    operator: 'equals',
+    value: true,
+    actions: [{ type: 'property', targetProperty: 'src', value: '/default.png' }],
+  });
+  const engine: VisualRuleEngine<VisualRuleCondition, LayerVisualRule, Record<string, unknown>> = {
+    hosts: [{ layerId: 'photo', rules: [stateRule] }],
+    reader: {
+      read: (condition, _host, values) => values[condition.fieldId],
+      readCompare: () => null,
+    },
+  };
+  const event = applyVisualRuleEventActions(
+    engine,
+    new Map(),
+    [{ type: 'property', targetProperty: 'src', value: 'Team.png', imageLookup: 'embedded-name' }],
+    'photo',
+    () => true,
+  );
+  const state = collectVisualRuleStates(engine, { reset: true }).get('photo');
+  expect(mergeVisualRuleEffects(state, event.get('photo'))).toMatchObject({
+    properties: { src: 'Team.png' },
+    imageLookups: { src: 'embedded-name' },
+  });
+  expect(mergeVisualRuleEffects(event.get('photo'), state)).not.toHaveProperty('imageLookups');
+  expect(
+    releaseVisualRuleOverrides(
+      engine,
+      event,
+      { data: { reset: false } },
+      { data: { reset: true } },
+    ).has('photo'),
+  ).toBe(false);
+});
 
 describe('keyboard visual rule contracts', () => {
   it.each([

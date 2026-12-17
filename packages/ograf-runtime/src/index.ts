@@ -109,6 +109,7 @@ export {
 } from './loopRendering';
 export { applyCompiledAutoLayout, needsMeasuredAutoSizeTextBounds } from './autoLayoutRendering';
 export { applyCompiledMotionPaths } from './motionPathRendering';
+export { applyCompositionFrameLayout } from './compositionFrame';
 export { getTextGradientSource } from './textGradientTint';
 export {
   applyCompiledTextPaths,

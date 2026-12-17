@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Asset, FieldValue, Project } from '@ograf-editor/scene-model';
+import { randomUuid, type Asset, type FieldValue, type Project } from '@ograf-editor/scene-model';
 import { ColorInput } from '../components/ColorInput';
 import {
   addProjectSetAssetSlot,
@@ -345,7 +345,7 @@ export function ProjectSetControlsPanel({
       }
       const existing = set.assets.find((item) => item.id === slot.assetId);
       const asset: Asset = {
-        id: existing?.id ?? `setasset-${crypto.randomUUID()}`,
+        id: existing?.id ?? `setasset-${randomUuid()}`,
         name: file.name,
         kind: slot.kind,
         dataUri,
@@ -407,7 +407,7 @@ export function ProjectSetControlsPanel({
           slot.id,
           review.asset,
           replaceForAll ? 'all' : 'slot',
-          `setasset-${crypto.randomUUID()}`,
+          `setasset-${randomUuid()}`,
         );
       }
       // A direct asset control can depend on this slot even when its template is

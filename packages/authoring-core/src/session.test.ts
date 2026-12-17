@@ -7,7 +7,9 @@ import {
   defaultTransformForRole,
   createProject,
   createMediaCue,
+  createMediaPaint,
   getEffectStack,
+  getLayerPropertyValueAtFrame,
   getLayerTransformAtFrame,
   buildComponentDefinition,
   instantiateComponentDefinition,
@@ -285,6 +287,144 @@ describe('AuthoringSession', () => {
     expect(removed.project.compositions[0]!.mediaCues).toEqual([]);
   });
 
+  it('preserves older saved live bindings while preventing new custom tags from becoming pins', () => {
+    const project = createProject({ supportsNonRealTime: false });
+    const c = project.compositions[0]!;
+    const legacy = { kind: 'live', tag: 'studio.legacy' } as const;
+    const layer = createLayerOfKind('rectangle');
+    layer.keyframes = [createLayerKeyframe(0, defaultTransformForRole('rectangle', 'step'))];
+    Object.assign(layer.element, { fill: createMediaPaint({ source: legacy }) });
+    c.layers.push(layer);
+    const cue = createMediaCue({
+      activeSourceId: 'legacy',
+      sources: [{ ...legacy, id: 'legacy', name: 'Existing' }],
+    });
+    c.mediaCues.push(cue);
+    const session = new AuthoringSession(project, 'live-inputs');
+    const result = session.apply({
+      expectedRevision: 0,
+      operations: [
+        {
+          type: 'update_element',
+          layerId: layer.id,
+          patch: { fill: { type: 'media', source: legacy, fit: 'contain' } },
+        },
+        {
+          type: 'update_media_cue',
+          cueId: cue.id,
+          patch: {
+            sources: [
+              ...cue.sources,
+              { kind: 'live', id: 'custom', name: 'Custom', tag: 'Local Camera' },
+              { kind: 'live', id: 'slot', name: 'Slot', tag: 'TextureInput16' },
+            ],
+          },
+        },
+        {
+          type: 'set_composition',
+          backgroundPaint: createMediaPaint({ source: { kind: 'live', tag: 'custom' } }),
+        },
+        {
+          type: 'add_layer',
+          kind: 'rectangle',
+          element: { fill: { type: 'media', source: { kind: 'live', tag: 'new.feed' } } },
+        },
+      ],
+    });
+    const updated = result.project.compositions[0]!;
+    expect(updated.layers[0]!.element).toMatchObject({ fill: { source: legacy, fit: 'contain' } });
+    expect(updated.layers[0]!.element).not.toHaveProperty('fill.source.inputType');
+    expect(updated.mediaCues[0]!.sources[0]).toEqual(cue.sources[0]);
+    expect(updated.mediaCues[0]!.sources[1]).toMatchObject({ inputType: 'other' });
+    expect(updated.mediaCues[0]!.sources[2]).toMatchObject({ inputType: 'nodos' });
+    expect(updated.backgroundPaint).toMatchObject({ source: { inputType: 'other' } });
+    expect(updated.layers[1]!.element).toMatchObject({ fill: { source: { inputType: 'other' } } });
+  });
+
+  it.each(['nodos', 'other'] as const)(
+    'uses real-time playback for %s inputs applied through linked components',
+    (inputType) => {
+      const project = createProject();
+      const composition = project.compositions[0]!;
+      const panel = createLayerOfKind('rectangle');
+      panel.keyframes = [createLayerKeyframe(0, defaultTransformForRole('rectangle', 'step'))];
+      composition.layers.push(panel);
+      const definition = buildComponentDefinition(composition, [panel.id], 'Camera window');
+      composition.components.push(definition);
+      linkExistingComponentLayers(composition, definition, [panel.id]);
+      const session = new AuthoringSession(project, 'component-source');
+      const source = {
+        kind: 'live',
+        inputType,
+        tag: inputType === 'nodos' ? 'TextureInput9' : 'Desk camera',
+      };
+      const result = session.apply({
+        expectedRevision: 0,
+        operations: [
+          {
+            type: 'update_component_layer',
+            componentId: definition.id,
+            sourceLayerId: definition.layers[0]!.id,
+            patch: { element: { fill: { type: 'media', source } } },
+          },
+        ],
+      });
+      expect(result.validation.errors).toEqual([]);
+      expect(result.project).toMatchObject({ supportsRealTime: true, supportsNonRealTime: false });
+      expect(result.project.compositions[0]!.layers[0]!.element).toMatchObject({
+        fill: { source },
+      });
+      expect(session.undo(1).project.supportsNonRealTime).toBe(project.supportsNonRealTime);
+    },
+  );
+
+  it('keeps the input type and Studio label when removing a live fallback asset', () => {
+    const session = new AuthoringSession(createProject(), 'live-fallback');
+    const asset = session.apply({
+      expectedRevision: 0,
+      operations: [{ type: 'add_asset', name: 'poster.png', mimeType: 'image/png', data: 'AAAA' }],
+    });
+    const assetId = asset.project.compositions[0]!.assets[0]!.id;
+    const source = {
+      kind: 'live',
+      inputType: 'other',
+      tag: 'TextureInput2',
+      studioLabel: 'North camera',
+    };
+    const added = session.apply({
+      expectedRevision: 1,
+      operations: [
+        {
+          type: 'add_layer',
+          kind: 'rectangle',
+          element: { fill: { type: 'media', source: { ...source, fallback: 'asset:' + assetId } } },
+        },
+      ],
+    });
+    expect(added.validation.valid).toBe(true);
+    const layerId = added.project.compositions[0]!.layers[0]!.id;
+    const reroute = (expectedRevision: number, input: Record<string, unknown>) =>
+      session.apply({
+        expectedRevision,
+        operations: [
+          { type: 'update_element', layerId, patch: { fill: { type: 'media', source: input } } },
+        ],
+      }).project.compositions[0]!.layers[0]!.element;
+    expect(reroute(2, { kind: 'live', tag: source.tag, inputType: 'nodos' })).toMatchObject({
+      fill: { source: { inputType: 'nodos', fallback: 'asset:' + assetId } },
+    });
+    expect(reroute(3, source)).toMatchObject({
+      fill: { source: { ...source, fallback: 'asset:' + assetId } },
+    });
+    const removed = session.apply({
+      expectedRevision: 4,
+      operations: [{ type: 'remove_asset', assetId, force: true }],
+    });
+    const element = removed.project.compositions[0]!.layers[0]!.element;
+    expect(element).toMatchObject({ fill: { source } });
+    expect(element).not.toHaveProperty('fill.source.fallback');
+  });
+
   it('authors packaged audio layers and protects referenced assets', () => {
     const session = new AuthoringSession(createProject(), 'audio');
     const setup = session.apply({
@@ -439,6 +579,68 @@ describe('AuthoringSession', () => {
       }),
     ).toThrow(/geometry changed/);
     expect(session.undo(3).project).toEqual(converted.project);
+  });
+  it('updates parametric paths atomically and detaches them on a raw geometry edit', () => {
+    const session = new AuthoringSession(createProject(), 'parametric-path-edit');
+    const added = session.apply({
+      expectedRevision: 0,
+      operations: [
+        {
+          type: 'add_layer',
+          kind: 'donut',
+          id: 'ring',
+          element: { type: 'path', fill: '#ff8800' },
+        },
+      ],
+    });
+    const path = added.project.compositions[0]!.layers[0]!.element;
+    if (path.type !== 'path') throw new Error('Expected a donut path');
+    expect(path).toMatchObject({
+      fill: '#ff8800',
+      fillRule: 'evenodd',
+      parametricShape: { kind: 'donut', holeRatio: 0.5 },
+    });
+
+    expect(() =>
+      session.apply({
+        expectedRevision: 1,
+        operations: [
+          {
+            type: 'update_element',
+            layerId: 'ring',
+            patch: { parametricShape: { kind: 'donut', holeRatio: 2 } },
+          },
+        ],
+      }),
+    ).toThrow(/hole/i);
+
+    const edited = session.apply({
+      expectedRevision: 1,
+      operations: [
+        {
+          type: 'update_element',
+          layerId: 'ring',
+          patch: { parametricShape: { kind: 'donut', holeRatio: 0.7 }, strokeWidth: 2 },
+        },
+      ],
+    });
+    const resized = edited.project.compositions[0]!.layers[0]!.element;
+    if (resized.type !== 'path') throw new Error('Expected an edited donut path');
+    expect(resized).toMatchObject({
+      fill: '#ff8800',
+      strokeWidth: 2,
+      parametricShape: { kind: 'donut', holeRatio: 0.7 },
+    });
+    expect(resized.d).not.toBe(path.d);
+
+    const d = 'M0 0 L100 0 L0 100 Z';
+    const freeform = session.apply({
+      expectedRevision: 2,
+      operations: [{ type: 'update_element', layerId: 'ring', patch: { d } }],
+    }).project.compositions[0]!.layers[0]!.element;
+    expect(freeform).toMatchObject({ d, fill: '#ff8800' });
+    expect(freeform).not.toHaveProperty('parametricShape');
+    expect(session.undo(3).project).toEqual(edited.project);
   });
   it('restores pre-pack styles on removal and reinstates the pack with undo', () => {
     const session = new AuthoringSession(createProject(), 'remove-pack');
@@ -696,6 +898,38 @@ describe('AuthoringSession', () => {
     expect(getLayerTransformAtFrame(layer, 7).x).toBe(720);
   });
 
+  it('interpolates path strokes from zero and rejects invalid keys without changing the project', () => {
+    const session = new AuthoringSession(createProject());
+    const created = session.apply({
+      expectedRevision: 0,
+      operations: [{ type: 'add_layer', kind: 'path', name: 'Mesh' }],
+    });
+    const layerId = created.project.compositions[0]!.layers[0]!.id;
+    const track = {
+      type: 'set_property_track' as const,
+      layerId,
+      property: 'strokeWidth' as const,
+      keys: [
+        { frame: 0, value: 0, easing: 'linear' as const },
+        { frame: 10, value: 3, easing: 'linear' as const },
+      ],
+    };
+    for (const value of [-1, Infinity, NaN]) {
+      expect(() =>
+        session.apply({
+          expectedRevision: 1,
+          operations: [{ ...track, keys: [track.keys[0]!, { frame: 10, value }] }],
+        }),
+      ).toThrow(/Mesh.*strokeWidth key 1.*finite and non-negative/);
+      expect(session.revision).toBe(1);
+    }
+    const keyed = session.apply({ expectedRevision: 1, operations: [track] });
+    expect(keyed.validation.valid).toBe(true);
+    const path = keyed.project.compositions[0]!.layers[0]!;
+    expect(getLayerPropertyValueAtFrame(path, 'strokeWidth', 5)).toBe(1.5);
+    expect(getLayerPropertyValueAtFrame(path, 'strokeWidth', 0)).toBe(0);
+  });
+
   it('authors text stroke fields and an independent non-negative width track', () => {
     const session = new AuthoringSession(createProject(), 'text-stroke-session');
     const created = session.apply({
@@ -775,7 +1009,7 @@ describe('AuthoringSession', () => {
           },
         ],
       }),
-    ).toThrow('supported only by text layers');
+    ).toThrow('supported only by text and path layers');
     expect(session.revision).toBe(3);
   });
 

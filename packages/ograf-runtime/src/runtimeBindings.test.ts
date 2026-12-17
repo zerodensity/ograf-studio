@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   createDefaultTransform,
+  createImageElement,
   createLayerEffects,
   createShaderPaint,
   createTextElement,
@@ -62,5 +63,25 @@ describe('ordered runtime binding batches', () => {
     };
     expect(() => resolveLayerBindingElement(bound, data)).toThrow('amount');
     expect(() => resolveLayerBindingElement(bound, data)).not.toThrow('Later binding');
+  });
+
+  it('resolves only opted-in image names and preserves explicit value maps', () => {
+    const bound = { ...layer(), element: createImageElement({ src: '/default.png' }) };
+    const binding: CompiledLayer['bindings'][number] = {
+      dataKey: 'logo',
+      targetProperty: 'src',
+      imageLookup: 'embedded-name',
+      valueMap: { Private: 'legacy.png' },
+    };
+    bound.bindings = [binding];
+    const sources = { 'Macau.png': '/assets/macau.png', 'legacy.png': '/assets/other.png' };
+    const resolve = (logo: string) => resolveLayerBindingElement(bound, { logo }, sources);
+    expect(resolve('Macau.png')).toMatchObject({ src: '/assets/macau.png' });
+    expect(resolve('Private')).toMatchObject({ src: 'legacy.png' });
+    expect(resolve('macau.png')).toMatchObject({ src: '/default.png' });
+    expect(resolve('constructor')).toMatchObject({ src: '/default.png' });
+    expect(resolve('/explicit.png')).toMatchObject({ src: '/explicit.png' });
+    delete binding.imageLookup;
+    expect(resolve('Macau.png')).toMatchObject({ src: 'Macau.png' });
   });
 });

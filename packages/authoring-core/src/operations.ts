@@ -13,6 +13,7 @@ import {
   normalizeCanvasCrop,
   transformMatrix,
   normalizeLayerVisualRule,
+  isElementImageSourceBinding,
   validateLogicFunctionDefinitions,
   layerTransformBindingErrors,
   assertLogicFunctionReferenceRemovable,
@@ -32,7 +33,8 @@ import {
   getElementShaderPaints,
   isShaderPaint,
   createShaderPaint,
-  normalizeMediaPaint,
+  authoredLiveInput,
+  authoredMediaPaint,
   normalizeLayerAutoLayout,
   normalizeTextAnimation,
   textAnimationErrors,
@@ -67,11 +69,26 @@ import {
 } from '@ograf-editor/scene-model';
 import {
   applyPathEdit,
+  PARAMETRIC_PATH_GEOMETRY_KEYS,
+  setParametricShape,
   EFFECT_ANIMATION_PROPERTIES,
   assertMaskSourcesRemovable,
   assertModifierSourcesRemovable,
   assertModifierGroupCopySafe,
   applyModifierSafeGroupChanges,
+  copyLayerGroups,
+  completeLinkedInstanceKeys,
+  linkedInstanceKey,
+  remapCopiedComponentLink,
+  rememberCopiedSchemaIds,
+  createLayerGroup,
+  dissolveLayerGroup,
+  exactLayerGroup,
+  getLayerGroups,
+  pruneLayerGroups,
+  layerGroupMembers,
+  moveLayerItems,
+  updateLayerGroup,
   layerModifierFieldIds,
   layerMaskErrors,
   TRANSFORM_ANIMATION_PROPERTIES,
@@ -126,14 +143,22 @@ import {
   createLayerKeyframe,
   createLayerLoopClip,
   createLayerOfKind,
+  disableLegacyTextFit,
+  textSizingErrors,
+  textSizingOptions,
+  textSizingPatch,
+  type TextSizing,
   createLayerPropertyKeyframe,
   createMediaCue,
   createTransition,
   defaultTransformForRole,
   findLayerKeyframeAtFrame,
   getLayerAnimatableProperties,
+  supportsAnimatedStroke,
   getLayerEffectsAtFrame,
   getLayerTransformAtFrame,
+  childTransformReference,
+  bakedTranslationChildren,
   getResolvedLayerAnimationTracks,
   getTotalFrames,
   gradientStopIndexForProperty,
@@ -174,12 +199,16 @@ import {
   type FieldDefinition,
   type EasingPreset,
   type Layer,
+  type ParametricShape,
   type MaterializedBroadcastRecipe,
   type MaterializedLowerThird,
   type LayerPropertyKeyframe,
   type LayerTransform,
+  type MediaCueSource,
+  type MediaPaint,
   type Paint,
   type Project,
+  type TickerItem,
   type ChartElement,
 } from '@ograf-editor/scene-model';
 import type { AuthoringChangeSummary, AuthoringOperation } from './types';
@@ -208,6 +237,7 @@ const COMPONENT_LAYER_PATCH_KEYS = new Set([
   'groupId',
   'parentId',
   'clipChildren',
+  'childTransformReference',
   'crop',
   'isMaskOnly',
   'mask',
@@ -265,7 +295,11 @@ function applyComponentChildOperations(
       },
     ],
   };
-  const updated = applyAuthoringOperations(temporary, operations).project.compositions[0]!;
+  const result = applyAuthoringOperations(temporary, operations).project;
+  // A live source on a linked component also changes the owning project's playback profile.
+  project.supportsRealTime = result.supportsRealTime;
+  project.supportsNonRealTime = result.supportsNonRealTime;
+  const updated = result.compositions[0]!;
   definition.layers = updated.layers;
   definition.dataFields = updated.dataFields;
 }
@@ -274,8 +308,15 @@ function assertUnlocked(layer: Layer): void {
   if (layer.isLocked) throw new Error(`Layer is locked: ${layer.id}`);
 }
 
+function assertImageLookupTarget(layer: Layer, property: string): void {
+  if (!isElementImageSourceBinding(layer.element, property))
+    throw new Error(
+      `Match by name requires an image source. Check "${property}" on "${layer.name}".`,
+    );
+}
+
 function persistentGroupLayers(composition: Composition, groupId: string): Layer[] {
-  const layers = composition.layers.filter((layer) => layer.groupId === groupId);
+  const layers = layerGroupMembers(composition, groupId);
   if (layers.length < 2) throw new Error(`Persistent canvas group not found: ${groupId}`);
   for (const layer of layers) assertUnlocked(layer);
   return layers;
@@ -508,7 +549,10 @@ function assertPropertyApplicable(
   layer: Layer,
   property: AnimatableLayerProperty,
   value?: number,
+  keyIndex?: number,
 ): void {
+  if (property === 'revealThreshold' && layer.element.type !== 'pattern')
+    throw new Error('Reveal threshold requires a pattern layer.');
   if (property === 'sourceFrame') {
     if (layer.element.type !== 'image-sequence') {
       throw new Error('Source Frame is supported only by image sequence layers.');
@@ -547,13 +591,14 @@ function assertPropertyApplicable(
     return;
   }
   if (property === 'strokeWidth') {
-    if (layer.element.type !== 'text') {
+    if (!supportsAnimatedStroke(layer.element)) {
       throw new Error(
-        `Property "strokeWidth" is supported only by text layers; "${layer.name}" is ${layer.element.type}.`,
+        `Property "strokeWidth" is supported only by text and path layers. "${layer.name}" is ${layer.element.type}.`,
       );
     }
-    if (value !== undefined && value < 0) {
-      throw new Error('Text stroke width must be non-negative.');
+    if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
+      const key = keyIndex === undefined ? '' : ` key ${keyIndex}`;
+      throw new Error(`Layer "${layer.name}" strokeWidth${key} must be finite and non-negative.`);
     }
     return;
   }
@@ -603,10 +648,10 @@ function applyPropertyTrack(
   if (new Set(normalized.map((key) => key.frame)).size !== normalized.length) {
     throw new Error('A property track cannot contain multiple keys at the same resolved frame.');
   }
-  if (normalized.some((key) => !Number.isFinite(key.value))) {
-    throw new Error('Property track values must be finite.');
+  for (const [index, key] of normalized.entries()) {
+    assertPropertyApplicable(layer, property, key.value, index);
+    if (!Number.isFinite(key.value)) throw new Error('Property track values must be finite.');
   }
-  for (const key of normalized) assertPropertyApplicable(layer, property, key.value);
 
   const affected: LayerPropertyKeyframe[] = [];
   if (replace) {
@@ -648,9 +693,6 @@ function applyLoopPropertyTrack(
   }
   const loop = layer.loop;
   if (!loop) throw new Error(`Layer "${layer.name}" has no loop clip.`);
-  if (keys.some((key) => !Number.isFinite(key.value))) {
-    throw new Error('Loop property values must be finite.');
-  }
   const normalized = keys.map((input) => ({ ...input, frame: Math.round(input.frame) }));
   if (normalized.some((key) => key.frame < 0 || key.frame > loop.durationFrames)) {
     throw new Error(`Loop keys must stay inside local frames 0..${loop.durationFrames}.`);
@@ -658,7 +700,10 @@ function applyLoopPropertyTrack(
   if (new Set(normalized.map((key) => key.frame)).size !== normalized.length) {
     throw new Error('A loop property track cannot contain multiple keys at the same frame.');
   }
-  for (const key of normalized) assertPropertyApplicable(layer, property, key.value);
+  for (const [index, key] of normalized.entries()) {
+    assertPropertyApplicable(layer, property, key.value, index);
+    if (!Number.isFinite(key.value)) throw new Error('Loop property values must be finite.');
+  }
 
   const existing = loop.tracks[property] ?? [];
   const affected: LayerPropertyKeyframe[] = [];
@@ -703,7 +748,97 @@ function bakeResponsiveResize(
   for (const layer of composition.layers) resizeConstrainedLayer(layer, oldSize, newSize);
 }
 
+function authorPaint(project: Project, paint: MediaPaint, previous?: unknown) {
+  const normalized = authoredMediaPaint(paint, previous);
+  if (normalized.source.kind === 'live') {
+    project.supportsRealTime = true;
+    project.supportsNonRealTime = false;
+  }
+  return normalized;
+}
+
+function applyTextSizingPatch(layer: Layer, properties: Record<string, unknown>) {
+  const mode = properties.autoFit;
+  if (mode === undefined && properties.textSizing === undefined) return;
+  if (layer.element.type !== 'text') throw new Error('Text sizing requires a text layer.');
+  const selected = mode ?? layer.element.autoFit;
+  const option = textSizingOptions.find((entry) => entry.value === selected);
+  if (!option) {
+    if (mode !== 'fixed' && mode !== 'squeeze')
+      throw new Error('Choose a supported text sizing mode.');
+    if (properties.textSizing !== undefined)
+      throw new Error('Use a current text sizing mode for textSizing.');
+    delete layer.element.textSizing;
+    return;
+  }
+  // Old clients can still explicitly author the previous clip/ellipsis behavior.
+  if (
+    properties.textSizing === undefined &&
+    option.value !== 'horizontal-fit' &&
+    (properties.overflowPolicy === 'clip' || properties.overflowPolicy === 'ellipsis')
+  ) {
+    delete layer.element.textSizing;
+    return;
+  }
+  const errors = textSizingErrors(properties.textSizing as TextSizing | undefined);
+  if (errors.length) throw new Error(errors.join(' '));
+  const next = textSizingPatch(layer, option.value);
+  // An explicit options object replaces the previous settings, so {} removes a cap.
+  Object.assign(properties, { ...next, ...properties, overflowPolicy: 'visible' });
+  disableLegacyTextFit(layer);
+}
+
+function applyElementPatch(project: Project, layer: Layer, patch: Record<string, unknown>): void {
+  const { parametricShape, ...properties } = patch;
+  applyTextSizingPatch(layer, properties);
+  const element = layer.element;
+  if (isMediaPaint(properties.fill))
+    properties.fill = authorPaint(
+      project,
+      properties.fill,
+      'fill' in element ? element.fill : undefined,
+    );
+  if (element.type === 'ticker') {
+    if (isMediaPaint(properties.background))
+      properties.background = authorPaint(project, properties.background, element.background);
+    if (Array.isArray(properties.items)) {
+      const previous = new Map(element.items.map((item) => [item.id, item.element]));
+      properties.items = (properties.items as TickerItem[]).map((item) => {
+        if (!item?.element || !('fill' in item.element) || !isMediaPaint(item.element.fill))
+          return item;
+        const old = previous.get(item.id);
+        const fill = authorPaint(
+          project,
+          item.element.fill,
+          old && 'fill' in old ? old.fill : undefined,
+        );
+        return { ...item, element: { ...item.element, fill } };
+      });
+    }
+  }
+  if (element.type !== 'path') {
+    if (parametricShape !== undefined)
+      throw new Error('Parametric geometry belongs to a path layer.');
+    Object.assign(element, properties);
+    return;
+  }
+  if (parametricShape != null) {
+    const path = { ...element, ...properties };
+    setParametricShape(path, parametricShape as ParametricShape);
+    layer.element = path;
+    return;
+  }
+  if (
+    parametricShape === null ||
+    PARAMETRIC_PATH_GEOMETRY_KEYS.some((key) => Object.hasOwn(properties, key))
+  ) {
+    delete element.parametricShape;
+  }
+  Object.assign(element, properties);
+}
+
 function addLayer(
+  project: Project,
   composition: Composition,
   operation: Extract<AuthoringOperation, { type: 'add_layer' }>,
 ): string {
@@ -734,17 +869,13 @@ function addLayer(
       operation.kind === 'shader'
         ? ({ fill: createShaderPaint(operation.element) } as Record<string, unknown>)
         : { ...operation.element };
-    if (
-      'type' in elementPatch &&
-      elementPatch.type !== (operation.kind === 'clock' ? 'text' : operation.kind)
-    ) {
+    if ('type' in elementPatch && elementPatch.type !== layer.element.type) {
       throw new Error('An element patch cannot change the layer element type.');
     }
     if (layer.element.type === 'rectangle' && elementPatch.borderRadius !== undefined) {
       elementPatch.borderRadius = normalizeCornerRadii(elementPatch.borderRadius as never);
     }
     if (isShaderPaint(elementPatch.fill)) elementPatch.fill = createShaderPaint(elementPatch.fill);
-    if (isMediaPaint(elementPatch.fill)) elementPatch.fill = normalizeMediaPaint(elementPatch.fill);
     if ('strokePaint' in elementPatch && layer.element.type !== 'text')
       throw new Error('Shader outlines are supported only on text layers.');
     if (isShaderPaint(elementPatch.strokePaint))
@@ -755,6 +886,17 @@ function addLayer(
       !isShaderPaint(elementPatch.strokePaint)
     )
       throw new Error('Text strokePaint must be a shader paint or omitted.');
+    if (
+      layer.element.type === 'text' &&
+      operation.kind === 'text' &&
+      elementPatch.autoFit === undefined &&
+      ((typeof elementPatch.content === 'string' && /[\r\n]/.test(elementPatch.content)) ||
+        elementPatch.crawl ||
+        elementPatch.overflowPolicy === 'ellipsis' ||
+        elementPatch.overflowPolicy === 'clip')
+    ) {
+      layer.element.autoFit = 'auto-size';
+    }
     normalizeElementTextDirectionPatch(layer, elementPatch);
     assertImageSequenceStartFrame(layer, elementPatch);
     normalizeElementClockPatch(layer, elementPatch, true);
@@ -776,7 +918,7 @@ function addLayer(
     }
     if (layer.element.type === 'chart' && elementPatch.data !== undefined)
       elementPatch.data = parseChartData(elementPatch.data);
-    Object.assign(layer.element, elementPatch);
+    applyElementPatch(project, layer, elementPatch);
     if (layer.element.type === 'text') {
       const errors = textAnimatorPaintErrors(layer.element);
       if (errors.length) throw new Error(errors.join('\n'));
@@ -800,6 +942,19 @@ function addLayer(
   composition.layers.splice(index, 0, layer);
   syncShaderParameterFields(composition, layer);
   return layer.id;
+}
+
+function authoredCueSources(
+  sources: MediaCueSource[],
+  previous: MediaCueSource[] = [],
+): MediaCueSource[] {
+  const prior = new Map(previous.map((source) => [source.id, source]));
+  return sources.map((source) => {
+    if (source.kind !== 'live') return source;
+    const old = prior.get(source.id);
+    const live = authoredLiveInput(source, old?.kind === 'live' ? old : undefined, 'cue');
+    return { ...live, id: source.id, name: source.name };
+  });
 }
 
 function assertImageSequenceStartFrame(layer: Layer, patch: Record<string, unknown>): void {
@@ -896,13 +1051,20 @@ function warnForDegenerateShrinkToFit(
   frames: number[],
   operationIndex: number,
 ): void {
-  if (layer.element.type !== 'text' || layer.element.autoFit !== 'shrink-to-fit') return;
+  if (
+    layer.element.type !== 'text' ||
+    layer.element.autoFit !== 'shrink-to-fit' ||
+    layer.element.textSizing?.widthOnly
+  )
+    return;
+  const padding =
+    (layer.element.textSizing?.paddingTop ?? 0) + (layer.element.textSizing?.paddingBottom ?? 0);
   for (const frame of frames) {
-    const height = getLayerTransformAtFrame(layer, frame).height;
+    const height = Math.max(0, getLayerTransformAtFrame(layer, frame).height - padding);
     const ratio = height / layer.element.fontSize;
     if (ratio < 1.3) {
       summary.warnings.push(
-        `Operation ${operationIndex}: shrink-to-fit warning for text layer "${layer.name}": height/fontSize ratio ${ratio.toFixed(3)} at frame ${frame}; ratios below 1.3 can require the 50% legibility clamp and overflow.`,
+        `Operation ${operationIndex}: shrink-to-fit warning for text layer "${layer.name}": height/fontSize ratio ${ratio.toFixed(3)} at frame ${frame}; check overflow at the minimum font size of ${layer.element.minFontSize}px.`,
       );
     }
   }
@@ -934,7 +1096,7 @@ function duplicateSourceLayers(
   source: Extract<AuthoringOperation, { type: 'duplicate_group' }>['source'],
 ): Layer[] {
   if ('groupId' in source) {
-    return composition.layers.filter((layer) => layer.groupId === source.groupId);
+    return layerGroupMembers(composition, source.groupId!);
   }
   if ('parentId' in source) {
     return composition.layers.filter((layer) => layer.parentId === source.parentId);
@@ -958,12 +1120,45 @@ function duplicateGroup(
 ): void {
   const sources = duplicateSourceLayers(composition, operation.source);
   if (sources.length === 0) throw new Error('duplicate_group source matched no layers.');
-  assertModifierGroupCopySafe(composition, sources, true);
+  // Preserve a complete subtree without widening Rules or modifiers to its siblings.
+  // Arbitrary selections retain the legacy flat-copy contract.
+  const sourceGroupId =
+    operation.source.groupId ??
+    exactLayerGroup(
+      composition,
+      sources.map((layer) => layer.id),
+    );
+  const sourceGroups = getLayerGroups(composition);
+  const groupIdsToCopy = new Set<string>();
+  if (sourceGroupId) {
+    groupIdsToCopy.add(sourceGroupId);
+    const parents = new Map(sourceGroups.map((group) => [group.id, group.parentGroupId]));
+    for (const layer of sources) {
+      let id = layer.groupId;
+      while (id && !groupIdsToCopy.has(id)) {
+        groupIdsToCopy.add(id);
+        id = parents.get(id) ?? null;
+      }
+    }
+  }
+  assertModifierGroupCopySafe(composition, sources, !sourceGroupId);
   for (const layer of sources) assertUnlocked(layer);
 
   const totalFrames = getTotalFrames(composition);
   const sourceIds = new Set(sources.map((layer) => layer.id));
   const bindings = operation.bindings ?? 'clone';
+  const linkedInstances =
+    bindings === 'clear' ? new Set<string>() : completeLinkedInstanceKeys(composition, sources);
+  const linkedFieldIds = new Set<string>();
+  if (bindings === 'clone' && linkedInstances.size) {
+    const fields = new Set(composition.dataFields.map((field) => field.id));
+    for (const layer of sources) {
+      const key = linkedInstanceKey(layer);
+      if (!key || !linkedInstances.has(key)) continue;
+      for (const id of Object.values(layer.componentLink?.fieldIds ?? {}))
+        if (fields.has(id)) linkedFieldIds.add(id);
+    }
+  }
   const offsetX = operation.transformOffset?.x ?? 0;
   const offsetY = operation.transformOffset?.y ?? 0;
   const frameOffset = operation.frameOffset ?? 0;
@@ -980,18 +1175,30 @@ function duplicateGroup(
     const layerIds: Record<string, string> = {};
     const fieldIds: Record<string, string> = {};
     const groupId = createId('group');
-
+    const groupIds = sourceGroupId
+      ? new Map(
+          [...groupIdsToCopy].map((id) => [id, id === sourceGroupId ? groupId : createId('group')]),
+        )
+      : new Map(
+          sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
+        );
     for (const source of sources) layerIds[source.id] = createId('layer');
+    const layerMap = new Map(Object.entries(layerIds));
+    const instanceIds = new Map(
+      [...linkedInstances].map((key) => [key, createId('component-instance')]),
+    );
+    const fieldMap = new Map<string, string>();
 
     if (bindings === 'clone') {
       const boundFieldIds = [
-        ...new Set(
-          sources.flatMap((layer) => [
+        ...new Set([
+          ...sources.flatMap((layer) => [
             ...layer.bindings.map((binding) => binding.fieldId),
             ...(layer.visualRules ?? []).flatMap(visualRuleFieldIds),
             ...layerModifierFieldIds(layer),
           ]),
-        ),
+          ...linkedFieldIds,
+        ]),
       ];
       for (const sourceFieldId of boundFieldIds) {
         const sourceField = composition.dataFields.find((field) => field.id === sourceFieldId);
@@ -1009,6 +1216,7 @@ function duplicateGroup(
         }
         composition.dataFields.push(field);
         fieldIds[sourceField.id] = field.id;
+        rememberCopiedSchemaIds(sourceField, field, fieldMap);
         summary.generatedIds.push({ operationIndex, kind: 'field', id: field.id });
       }
     }
@@ -1017,6 +1225,11 @@ function duplicateGroup(
       const layer = clone(source);
       delete layer.exportKey;
       layer.id = layerIds[source.id]!;
+      if (layer.componentLink) {
+        const instanceId = instanceIds.get(linkedInstanceKey(source)!);
+        if (instanceId) layer.componentLink.instanceId = instanceId;
+        else layer.componentLink = null;
+      }
       const rewrittenName = literalRewrite(source.name, operation.labelRewrite, n);
       if (operation.namePattern !== undefined) {
         const pattern = operation.namePattern.replaceAll('{n}', String(n));
@@ -1026,7 +1239,11 @@ function duplicateGroup(
             ? `${pattern}${rewrittenName.slice(firstToken.length)}`
             : `${pattern}${rewrittenName}`;
       } else layer.name = rewrittenName;
-      layer.groupId = groupId;
+      layer.groupId = source.groupId ? (groupIds.get(source.groupId) ?? groupId) : groupId;
+      if (layer.childTransformReference) {
+        layer.childTransformReference.x += xShift;
+        layer.childTransformReference.y += yShift;
+      }
       layer.parentId =
         source.parentId && sourceIds.has(source.parentId)
           ? layerIds[source.parentId]!
@@ -1047,9 +1264,7 @@ function duplicateGroup(
       if (source.modifiers)
         layer.modifiers = remapLayerModifierReferences(source.modifiers, {
           layers: layerIds,
-          groups: new Map(
-            sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
-          ),
+          groups: groupIds,
           ...(bindings === 'clone' ? { fields: fieldIds } : {}),
         })!;
       const shiftedAggregateKeys = new Map<number, (typeof layer.keyframes)[number]>();
@@ -1139,7 +1354,7 @@ function duplicateGroup(
       if (layer.element.type === 'text') {
         layer.element.content = literalRewrite(layer.element.content, operation.labelRewrite, n);
       }
-      remapClockTimerLayerActions(layer, new Map(Object.entries(layerIds)));
+      remapClockTimerLayerActions(layer, layerMap);
       if (bindings === 'clear') layer.bindings = [];
       else if (bindings === 'clone') {
         layer.bindings = layer.bindings.map((binding) => ({
@@ -1150,11 +1365,9 @@ function duplicateGroup(
       // Rules that drive siblings inside the group drive the copied siblings.
       layer.visualRules = (layer.visualRules ?? []).map((rule) =>
         remapVisualRule(rule, {
-          layerIds: new Map(Object.entries(layerIds)),
-          groupIds: new Map(
-            sources.flatMap((entry) => (entry.groupId ? [[entry.groupId, groupId] as const] : [])),
-          ),
-          ...(bindings === 'clone' ? { fieldIds: new Map(Object.entries(fieldIds)) } : {}),
+          layerIds: layerMap,
+          groupIds,
+          ...(bindings === 'clone' ? { fieldIds: fieldMap } : {}),
         }),
       );
       summary.generatedIds.push({ operationIndex, kind: 'layer', id: layer.id });
@@ -1162,6 +1375,7 @@ function duplicateGroup(
       return layer;
     });
     composition.layers.push(...clones);
+    if (sourceGroupId) copyLayerGroups(composition, groupIds, layerMap);
     for (const layer of clones) {
       syncShaderParameterFields(composition, layer);
       for (const binding of layer.bindings) {
@@ -1175,11 +1389,28 @@ function duplicateGroup(
         if (original) fieldIds[original.fieldId] = field.id;
       }
     }
-    if (bindings === 'clone')
-      for (const layer of clones)
-        if (layer.modifiers)
-          layer.modifiers = remapLayerModifierReferences(layer.modifiers, { fields: fieldIds })!;
-    copies.push({ n, groupId, layers: layerIds, fields: fieldIds });
+    for (const [id, value] of Object.entries(fieldIds)) fieldMap.set(id, value);
+    for (const [index, layer] of clones.entries()) {
+      if (bindings === 'clone' && layer.modifiers)
+        layer.modifiers = remapLayerModifierReferences(layer.modifiers, { fields: fieldMap })!;
+      if (layer.componentLink)
+        remapCopiedComponentLink(
+          sources[index]!,
+          layer,
+          composition,
+          layerMap,
+          fieldMap,
+          { x: xShift, y: yShift },
+          groupIds,
+        );
+    }
+    copies.push({
+      n,
+      groupId,
+      groups: Object.fromEntries(groupIds),
+      layers: layerIds,
+      fields: fieldIds,
+    });
   }
   summary.duplicateGroups.push({ operationIndex, copies });
 }
@@ -1450,9 +1681,18 @@ export function applyAuthoringOperations(
           );
         if (operation.updateInterruption !== undefined)
           composition.updateInterruption = operation.updateInterruption;
-        if (operation.backgroundColor !== undefined) {
-          composition.backgroundColor = operation.backgroundColor;
-          delete composition.backgroundPaint;
+        if (operation.backgroundColor !== undefined || operation.backgroundPaint !== undefined) {
+          if (operation.backgroundColor !== undefined && operation.backgroundPaint !== undefined)
+            throw new Error('Set backgroundColor or backgroundPaint in one operation.');
+          if (operation.backgroundColor !== undefined)
+            composition.backgroundColor = operation.backgroundColor;
+          const paint = operation.backgroundPaint;
+          if (paint == null) delete composition.backgroundPaint;
+          else {
+            composition.backgroundPaint = isMediaPaint(paint)
+              ? authorPaint(project, paint, composition.backgroundPaint)
+              : clone(paint);
+          }
           delete composition.backgroundStyleId;
           composition.backgroundPaintOverridden = true;
         }
@@ -1831,16 +2071,26 @@ export function applyAuthoringOperations(
             );
           }
         }
-        const id = operation.id ?? createId('group');
-        if (composition.layers.some((layer) => layer.groupId === id)) {
-          throw new Error(`Canvas group id already exists: ${id}`);
-        }
-        applyModifierSafeGroupChanges(
-          composition.layers,
-          new Map(members.map((layerId) => [layerId, id])),
-        );
+        const id = createLayerGroup(composition, members, operation.name, operation.id);
         summary.generatedIds.push({ operationIndex, kind: 'canvas-group', id });
         summary.affectedLayerIds.push(...members);
+        break;
+      }
+      case 'update_layer_group': {
+        updateLayerGroup(composition, operation.groupId, operation.patch);
+        summary.affectedLayerIds.push(
+          ...layerGroupMembers(composition, operation.groupId).map((layer) => layer.id),
+        );
+        break;
+      }
+      case 'move_layer_items': {
+        const moved = operation.items.flatMap((item) =>
+          'groupId' in item
+            ? layerGroupMembers(composition, item.groupId).map((layer) => layer.id)
+            : [item.layerId],
+        );
+        moveLayerItems(composition, operation.items, operation.move, operation.target);
+        summary.affectedLayerIds.push(...moved);
         break;
       }
       case 'ungroup_layers': {
@@ -1864,14 +2114,12 @@ export function applyAuthoringOperations(
         ) {
           throw new Error('Remove the runtime collection before ungrouping its prototype.');
         }
-        const ungrouped = composition.layers.filter(
-          (layer) => layer.groupId && groupIds.has(layer.groupId),
-        );
-        applyModifierSafeGroupChanges(
-          composition.layers,
-          new Map(ungrouped.map((layer) => [layer.id, null])),
-        );
-        summary.affectedLayerIds.push(...ungrouped.map((layer) => layer.id));
+        for (const groupId of groupIds) {
+          summary.affectedLayerIds.push(
+            ...layerGroupMembers(composition, groupId).map((layer) => layer.id),
+          );
+          dissolveLayerGroup(composition, groupId);
+        }
         break;
       }
       case 'save_component': {
@@ -2269,10 +2517,7 @@ export function applyAuthoringOperations(
             const fill = paintElement?.fill;
             if (isMediaPaint(fill)) {
               if (fill.source.kind === 'live' && fill.source.fallback === reference) {
-                mutablePaintElement!.fill = {
-                  ...fill,
-                  source: { kind: 'live', tag: fill.source.tag },
-                };
+                delete fill.source.fallback;
               } else if (fill.source.kind === 'clip' && fill.source.src === reference) {
                 if (
                   layer.element.type === 'image' ||
@@ -2306,6 +2551,7 @@ export function applyAuthoringOperations(
       }
       case 'add_media_cue': {
         const cue = createMediaCue(operation.cue);
+        cue.sources = authoredCueSources(cue.sources);
         if (composition.mediaCues.some((candidate) => candidate.id === cue.id)) {
           throw new Error(`Media cue id already exists: ${cue.id}`);
         }
@@ -2318,7 +2564,9 @@ export function applyAuthoringOperations(
       case 'update_media_cue': {
         const cue = composition.mediaCues.find((candidate) => candidate.id === operation.cueId);
         if (!cue) throw new Error(`Media cue not found: ${operation.cueId}`);
-        Object.assign(cue, structuredClone(operation.patch));
+        const patch = structuredClone(operation.patch);
+        if (patch.sources) patch.sources = authoredCueSources(patch.sources, cue.sources);
+        Object.assign(cue, patch);
         if (!cue.sources.some((source) => source.id === cue.activeSourceId)) {
           cue.activeSourceId = cue.sources[0]?.id ?? null;
         }
@@ -2336,7 +2584,7 @@ export function applyAuthoringOperations(
         break;
       }
       case 'add_layer': {
-        const id = addLayer(composition, operation);
+        const id = addLayer(project, composition, operation);
         summary.affectedLayerIds.push(id);
         summary.generatedIds.push({ operationIndex, kind: 'layer', id });
         warnForDegenerateShrinkToFit(
@@ -2511,6 +2759,7 @@ export function applyAuthoringOperations(
         assertUnlocked(layerFor(composition, operation.layerId));
         rehomeVisualRuleGroupOwners(composition.layers, new Set([operation.layerId]));
         composition.layers = composition.layers.filter((layer) => layer.id !== operation.layerId);
+        pruneLayerGroups(composition);
         for (const layer of composition.layers) {
           if (layer.parentId === operation.layerId) layer.parentId = null;
         }
@@ -2553,6 +2802,15 @@ export function applyAuthoringOperations(
             new Map([[layer.id, operation.groupId]]),
           );
         if (operation.parentId !== undefined) layer.parentId = operation.parentId;
+        if (operation.transformChildren !== undefined) {
+          if (operation.transformChildren) {
+            if (layer.isGuide) throw new Error('A guide cannot transform exported children.');
+            layer.childTransformReference = childTransformReference(
+              layer,
+              frameInComposition(composition, operation.referenceFrame ?? 0),
+            );
+          } else delete layer.childTransformReference;
+        }
         if (operation.constraints) Object.assign(layer.constraints, operation.constraints);
         if (operation.textPath !== undefined) {
           assertUnlocked(layer);
@@ -2808,6 +3066,19 @@ export function applyAuthoringOperations(
               !composition.layers.some((candidate) => candidate.groupId === action.targetGroupId)
             )
               throw new Error(`Visual rule target group not found: ${action.targetGroupId}`);
+            if (action.type === 'property' && action.imageLookup) {
+              if (typeof action.value !== 'string')
+                throw new Error('Match by name requires a string image source.');
+              // Explicit action targets override the rule owner. As in the Rules panel,
+              // a group's first member determines the available properties.
+              const groupId = action.targetGroupId || (!action.targetLayerId && rule.hostGroupId);
+              const target = groupId
+                ? composition.layers.find((member) => member.groupId === groupId)!
+                : action.targetLayerId
+                  ? layerFor(composition, action.targetLayerId)
+                  : layer;
+              assertImageLookupTarget(target, action.targetProperty);
+            }
             if (
               (action.type === 'custom-action' || action.type === 'shader-animation') &&
               !actionIds.has(action.actionId)
@@ -2920,14 +3191,11 @@ export function applyAuthoringOperations(
         ) {
           throw new Error('An element patch cannot change the layer element type.');
         }
-        const previousStrokeWidth =
-          layer.element.type === 'text' ? layer.element.strokeWidth : null;
-        if (layer.element.type === 'text' && operation.patch.strokeWidth !== undefined) {
-          const strokeWidth = Number(operation.patch.strokeWidth);
-          if (!Number.isFinite(strokeWidth)) {
-            throw new Error('Text stroke width must be finite.');
-          }
-          assertPropertyApplicable(layer, 'strokeWidth', strokeWidth);
+        const previousStrokeWidth = supportsAnimatedStroke(layer.element)
+          ? layer.element.strokeWidth
+          : null;
+        if (supportsAnimatedStroke(layer.element) && operation.patch.strokeWidth !== undefined) {
+          assertPropertyApplicable(layer, 'strokeWidth', Number(operation.patch.strokeWidth));
         }
         const elementPatch = { ...operation.patch };
         normalizeElementTextDirectionPatch(layer, elementPatch);
@@ -2976,8 +3244,6 @@ export function applyAuthoringOperations(
             },
           });
         }
-        if (isMediaPaint(elementPatch.fill))
-          elementPatch.fill = normalizeMediaPaint(elementPatch.fill);
         if (
           isShaderPaint(elementPatch.fill) &&
           elementPatch.fill.parameters !== undefined &&
@@ -3068,7 +3334,7 @@ export function applyAuthoringOperations(
             : layer.element.content;
           if (String(elementPatch.content) !== authoredText) elementPatch.runs = [];
         }
-        Object.assign(layer.element, elementPatch);
+        applyElementPatch(project, layer, elementPatch);
         if (layer.element.type === 'text') {
           const errors = textAnimatorPaintErrors(layer.element);
           if (errors.length) throw new Error(errors.join('\n'));
@@ -3148,10 +3414,10 @@ export function applyAuthoringOperations(
           typeof layer.element.fill === 'string'
         )
           layer.element.fill = String(elementPatch.color);
-        if (layer.element.type === 'text' && operation.patch.strokeWidth !== undefined) {
+        if (supportsAnimatedStroke(layer.element) && operation.patch.strokeWidth !== undefined) {
           const track = layer.animationTracks.strokeWidth;
-          if (!track?.length) materializeTracks(layer);
-          else if (track.length === 1 && track[0]!.value === previousStrokeWidth) {
+          if (!track?.length && layer.element.type === 'text') materializeTracks(layer);
+          else if (track?.length === 1 && track[0]!.value === previousStrokeWidth) {
             track[0]!.value = layer.element.strokeWidth;
           }
         }
@@ -3182,7 +3448,7 @@ export function applyAuthoringOperations(
           const after = getLayerTransformAtFrame(layer, frame);
           const deltaX = after.x - before.x;
           const deltaY = after.y - before.y;
-          for (const descendant of descendantsFor(composition, layer.id)) {
+          for (const descendant of bakedTranslationChildren(composition.layers, layer)) {
             const pose = getLayerTransformAtFrame(descendant, frame);
             if (deltaX !== 0) upsertPropertyKey(descendant, 'x', frame, pose.x + deltaX, easing);
             if (deltaY !== 0) upsertPropertyKey(descendant, 'y', frame, pose.y + deltaY, easing);
@@ -3816,6 +4082,8 @@ export function applyAuthoringOperations(
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
         if (operation.binding) {
+          if (operation.binding.imageLookup)
+            assertImageLookupTarget(layer, operation.binding.targetProperty);
           const errors = layerTransformBindingErrors(
             operation.binding,
             composition.dataFields.find((field) => field.id === operation.binding!.fieldId),
@@ -3863,6 +4131,7 @@ export function applyAuthoringOperations(
         const layer = layerFor(composition, operation.layerId);
         assertUnlocked(layer);
         for (const binding of operation.bindings) {
+          if (binding.imageLookup) assertImageLookupTarget(layer, binding.targetProperty);
           const errors = layerTransformBindingErrors(
             binding,
             composition.dataFields.find((field) => field.id === binding.fieldId),

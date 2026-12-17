@@ -8,6 +8,7 @@ import {
   normalizeCanvasCrop,
   normalizeCropRect,
   normalizeSourceCrop,
+  randomUuid,
   type CropRect,
   type GeometryPoint,
   type LayerCrop,
@@ -154,7 +155,7 @@ export const useCropToolStore = create<CropToolState>((set, get) => {
       project: state.project,
       composition,
       common: {
-        id: crypto.randomUUID(),
+        id: randomUuid(),
         projectId: state.project.id,
         compositionId: composition.id,
         frame: canvasFrame(composition),

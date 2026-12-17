@@ -1,5 +1,8 @@
 import {
   resolveElementAssetReferences,
+  buildEmbeddedImageNameSources,
+  resolveEmbeddedImageNameSource,
+  isElementImageSourceBinding,
   resolvePatternElement,
   applyElementDataValue,
   shaderPaintConflictsWithBinding,
@@ -21,6 +24,7 @@ import {
   numericModifierProperties,
   modifierParameterSpec,
   parseModifierProperty,
+  fieldDefinitionAtPath,
   type LayerEffects,
   type TilingPattern,
   valueAtSourcePath,
@@ -33,6 +37,7 @@ import {
   type ElementType,
   type FieldDefinition,
   type Layer,
+  type LayerBinding,
   type LayerVisualRule,
   type VisualRuleCondition,
   type VisualRuleEffect,
@@ -203,11 +208,110 @@ export const BINDABLE_PROPERTIES: Record<ElementType, BindableProperty[]> = {
   shader: [],
 };
 
+const imageNamesByAssets = new WeakMap<readonly Asset[], Record<string, string>>();
+
+function imageNameSources(assets: readonly Asset[]): Record<string, string> {
+  let sources = imageNamesByAssets.get(assets);
+  if (!sources) {
+    sources = buildEmbeddedImageNameSources(assets);
+    imageNamesByAssets.set(assets, sources);
+  }
+  return sources;
+}
+
+function embeddedImageSource(value: unknown, assets: readonly Asset[]): string | undefined {
+  return resolveEmbeddedImageNameSource(value, imageNameSources(assets));
+}
+
+interface ImageLookupPreview {
+  names: readonly string[];
+  selectedName: string | undefined;
+  previewValueForName: (name: string) => TestValue | undefined;
+}
+
+const noImageLookupPreview: ImageLookupPreview = {
+  names: [],
+  selectedName: undefined,
+  previewValueForName: () => undefined,
+};
+
+function setImagePreviewLeaf(
+  value: TestValue | undefined,
+  path: readonly string[],
+  name: string,
+): TestValue {
+  const [key, ...rest] = path;
+  if (key === undefined) return name;
+  const record =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, TestValue>)
+      : {};
+  const child = Object.hasOwn(record, key) ? record[key] : undefined;
+  return { ...record, [key]: setImagePreviewLeaf(child, rest, name) };
+}
+
+/** Offer only names the binding can use, then patch its Test Data without copying defaults. */
+export function getImageLookupPreview(
+  field: FieldDefinition | undefined,
+  binding: LayerBinding,
+  previewValue: TestValue | undefined,
+  assets: readonly Asset[],
+): ImageLookupPreview {
+  if (!field) return noImageLookupPreview;
+  const path = binding.sourcePath ?? [];
+  const fromArrayItem = field.type === 'array';
+  const leaf = fieldDefinitionAtPath(field, path, { fromArrayItem });
+  if (!leaf || !['text', 'textarea', 'image-url', 'file-path', 'select'].includes(leaf.type)) {
+    return noImageLookupPreview;
+  }
+  const effectiveValue = resolvePreviewFieldValue(field, previewValue);
+  const items = fromArrayItem && Array.isArray(effectiveValue) ? effectiveValue : undefined;
+  if (fromArrayItem && !items?.length) return noImageLookupPreview;
+
+  const { minLength, maxLength, pattern } = leaf.constraints;
+  let matcher: RegExp | undefined;
+  try {
+    matcher = pattern ? new RegExp(pattern) : undefined;
+  } catch {
+    return noImageLookupPreview;
+  }
+  const acceptedOptions =
+    leaf.type === 'select' ? new Set(leaf.options.map((option) => option.value)) : undefined;
+  const sources = imageNameSources(assets);
+  const names = Object.keys(sources).filter((name) => {
+    if (acceptedOptions && !acceptedOptions.has(name)) return false;
+    const length = Array.from(name).length;
+    if (minLength !== undefined && length < minLength) return false;
+    if (maxLength !== undefined && length > maxLength) return false;
+    if (matcher && !matcher.test(name)) return false;
+    const mapping = binding.valueMap;
+    return !mapping || !Object.hasOwn(mapping, name) || mapping[name] === sources[name];
+  });
+  const allowedNames = new Set(names);
+  const current = valueAtSourcePath(items ? items[0] : effectiveValue, path);
+  return {
+    names,
+    selectedName: typeof current === 'string' && allowedNames.has(current) ? current : undefined,
+    previewValueForName: (name) => {
+      if (!allowedNames.has(name)) return undefined;
+      if (!items) return setImagePreviewLeaf(previewValue, path, name);
+
+      // Holes in the preview use the matching authored items. Keep the current preview length.
+      const next = Array.isArray(previewValue)
+        ? previewValue.slice()
+        : new Array<TestValue>(items.length);
+      next[0] = setImagePreviewLeaf(next[0], path, name);
+      return next;
+    },
+  };
+}
+
 /** Bound designer controls show the current field values without applying runtime visual rules. */
 export function resolveDesignerElement(
   layer: Layer,
   testValues: Record<string, TestValue>,
   dataFields: readonly FieldDefinition[] = [],
+  assets: readonly Asset[] = [],
 ): Element {
   return layer.bindings.reduce<Element>((resolved, binding) => {
     const field = dataFields.find((candidate) => candidate.id === binding.fieldId);
@@ -225,8 +329,22 @@ export function resolveDesignerElement(
         : rootValue;
     const value = valueAtSourcePath(itemValue, binding.sourcePath);
     if (value === undefined) return resolved;
-    const mapped = binding.valueMap?.[String(value)] ?? value;
-    return applyElementDataValue(resolved, binding.targetProperty, mapped);
+    const mapped =
+      binding.valueMap && Object.hasOwn(binding.valueMap, String(value))
+        ? binding.valueMap[String(value)]
+        : undefined;
+    if (mapped !== undefined)
+      return applyElementDataValue(resolved, binding.targetProperty, mapped);
+    if (
+      binding.imageLookup === 'embedded-name' &&
+      isElementImageSourceBinding(resolved, binding.targetProperty)
+    ) {
+      const source = embeddedImageSource(value, assets);
+      return source === undefined
+        ? resolved
+        : applyElementDataValue(resolved, binding.targetProperty, source);
+    }
+    return applyElementDataValue(resolved, binding.targetProperty, value);
   }, layer.element);
 }
 
@@ -256,9 +374,16 @@ export function resolveEffectiveElement(
   patterns: TilingPattern[] = [],
   ruleEffect: VisualRuleEffect | undefined = ownVisualRuleEffect(layer, testValues, dataFields),
 ): Element {
-  let element = resolveDesignerElement(layer, testValues, dataFields);
+  let element = resolveDesignerElement(layer, testValues, dataFields, assets);
   for (const [property, value] of Object.entries(ruleEffect?.properties ?? {})) {
-    if (!isEffectRuleProperty(property)) element = applyElementDataValue(element, property, value);
+    if (isEffectRuleProperty(property)) continue;
+    if (
+      ruleEffect?.imageLookups?.[property] === 'embedded-name' &&
+      isElementImageSourceBinding(element, property)
+    ) {
+      const source = embeddedImageSource(value, assets);
+      if (source !== undefined) element = applyElementDataValue(element, property, source);
+    } else element = applyElementDataValue(element, property, value);
   }
   return resolvePatternElement(resolveElementAssetReferences(element, assets), patterns);
 }

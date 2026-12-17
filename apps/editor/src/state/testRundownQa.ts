@@ -80,7 +80,19 @@ export async function checkRundown(
           frame,
           text: String(value ?? ''),
         });
-        if (result.overflowsParent || result.clippedBy === 'parent' || result.degenerate)
+        if (result.measurementStatus === 'unmeasured') {
+          issues.push({
+            layerId: layer.id,
+            message: `${layer.name}: text measurement unavailable. ${result.measurementError ?? ''}`,
+          });
+          continue;
+        }
+        if (
+          result.inkClipped ||
+          result.overflowsParent ||
+          result.clippedBy === 'parent' ||
+          result.degenerate
+        )
           issues.push({
             layerId: layer.id,
             message: `${layer.name}: text exceeds or is clipped by its available space.`,

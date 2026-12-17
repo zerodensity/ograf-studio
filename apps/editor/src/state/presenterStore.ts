@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import {
   isGradientPaint,
   validatePaint,
+  randomUuid,
   type FieldDefinition,
   type FieldValue,
   type PresenterDefinition,
@@ -184,7 +185,7 @@ export async function loadPresenter(source = currentTemplatePreviewDocument()): 
     const info = next.entryInfo(first);
     usePresenterStore.setState({
       ...emptyState,
-      sessionId: crypto.randomUUID(),
+      sessionId: randomUuid(),
       sourceId: source.id,
       sourceName: source.name,
       mode: next.mode,

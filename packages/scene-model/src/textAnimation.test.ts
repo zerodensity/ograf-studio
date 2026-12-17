@@ -77,6 +77,25 @@ describe('text animation model', () => {
     ).toEqual(['Hello', ' ', 'world', '\n', 'Again']);
   });
 
+  it('validates word slide timing and defaults to the original vertical reveal', () => {
+    const slide = { delayFrames: 3, staggerFrames: 2, x: 50, easing: 'ease-out' } as const;
+    expect(normalizeTextAnimation({ type: 'word-reveal' }).wordSlide).toBeUndefined();
+    expect(normalizeTextAnimation({ type: 'word-reveal', wordSlide: slide }).wordSlide).toEqual(
+      slide,
+    );
+    for (const patch of [
+      { delayFrames: -1 },
+      { staggerFrames: 1.5 },
+      { x: Infinity },
+      { easing: 'unknown' },
+    ]) {
+      expect(
+        textAnimationErrors({ type: 'word-reveal', wordSlide: { ...slide, ...patch } }),
+      ).toHaveLength(1);
+    }
+    expect(textAnimationSegmentProgress(1, 5, 7, 4, slide)).toBe(0.75);
+  });
+
   it('samples a deterministic visible prefix at any frame', () => {
     expect(visibleTextAnimationSegmentCount(10, -1, 20)).toBe(0);
     expect(visibleTextAnimationSegmentCount(10, 10, 20)).toBe(5);

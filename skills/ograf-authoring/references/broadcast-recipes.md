@@ -28,8 +28,8 @@ down the right; lower third above the bottom ticker. Explicit placement override
 Clock/timer motion stays in its row by entering and leaving from the right; the lower third
 leaves to the left, so its exit does not cross the ticker. Explicit motion overrides still win.
 Recipe text retains its full authored boxes with native shrink-to-fit, so
-center/right and vertical alignment remain meaningful. Do not add Max Text Width indiscriminately
-to these boxes: it intentionally reduces their geometry to the glyph bounds. News/Sports label
+center/right and vertical alignment remain meaningful. For a new width limit use
+`textSizing.maxWidth` without stacking a second fit. News/Sports label
 defaults are 32 px at the reference layout; Brand Kit values remain editable.
 
 Recipe hierarchy supplies clipping, not automatic transform inheritance. Their ordinary editable
@@ -310,7 +310,7 @@ headline that shrinks to fit.
       "fontWeight": 900,
       "textAlign": "center",
       "verticalAlign": "middle",
-      "autoFit": "fixed",
+      "autoFit": "horizontal-fit",
       "letterSpacing": 1
     }
   },

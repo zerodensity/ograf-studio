@@ -194,7 +194,7 @@ describe('template-set batch export', () => {
       saveResult: 'prepared',
       files: [{ format: 'zip', fileName: 'Evening.ograf-set.zip', saveResult: 'prepared' }],
     });
-    expect(stages).toEqual(['template 1 of 2', 'template 2 of 2', 'packaging', 'ready']);
+    expect(stages).toEqual(['fonts', 'template 1 of 2', 'template 2 of 2', 'packaging', 'ready']);
     expect(mocks.chooseWriter).not.toHaveBeenCalled();
     expect(mocks.saveBlob).not.toHaveBeenCalled();
     expect(getCertifiedCoordinatedSaveSnapshot()).toMatchObject({
@@ -477,6 +477,7 @@ describe('template-set batch export', () => {
         prepareOnly: true,
         signal: controller.signal,
       });
+      await vi.waitFor(() => expect(compile).toHaveBeenCalledOnce());
       expect(compile.mock.calls[0]!.at(-1)).toMatchObject({ signal: controller.signal });
       controller.abort(reason);
       await expect(exportProjectSetAsZip(set)).rejects.toThrow('already in progress');

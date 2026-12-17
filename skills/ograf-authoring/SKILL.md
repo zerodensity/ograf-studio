@@ -3,81 +3,62 @@ name: ograf-authoring
 description: Author, animate, validate, and export editable EBU OGraf broadcast graphics with OGraf Studio MCP. Use for templates, lower thirds, scoreboards, tickers, and data-driven graphics.
 ---
 
-# OGraf Authoring 0.40.1
+# OGraf Authoring 0.50.0
 
 Use OGraf Studio's canonical editable model. Require final OGraf certification.
+
+**Live inputs — choose `inputType` first.** Use `nodos` only with `TextureInput1` through
+`TextureInput16` (exact case). Use `other` for custom tags without Nodos pins.
+Labels set `displayName`. Both allow webcam preview.
 
 If the MCP dependency is unavailable, use
 [references/setup.md](./references/setup.md) to start or recover the local editor and server. Do not
 replace the tools with raw file editing.
 
 **Window → Playout Controls** shares the preview session. See [multi-window guidance](./references/detached-windows.md).
+For LAN access, QR links, OBS/vMix, Dock pairing and Stream Deck, see [Shared Live](./references/shared-playout.md).
 
 For numbered canvas references, match each annotation to its rectangle or freehand outline. See
 [area references and operator review](./references/tool-workflows.md#canvas-area-references).
 
 ## Required workflow
 
-1. Call `ograf_get_capabilities` with only the `sections` needed for the task. Include `editor` to
-   confirm whether the live editor is connected; add `elements`, `easing`, `semantics`,
-   `designSystem`, `loops`, or `bindings` only when that domain is relevant. Use `shaders` or
-   `tiling` for compact shader/pattern discovery; both are also included in `elements`. Omit `sections` only
-   when the complete compatibility payload is genuinely required.
-   Read `editor.connected`, `editor.responsive`, and `editor.latencyMs` separately. Do not call a
-   browser-dependent tool while the socket is open but the editor is unresponsive; bring the editor
-   tab to the foreground first. Require `editor.certificationReady` before certification or file
-   output; follow `certificationLikelyCause` recovery guidance. `liveEditorConnected` is deprecated.
-2. Inspect before editing with `ograf_inspect_scene` or `ograf_get_project`. Add `mode: "query"`
-   filters for roles, tags, names, bindings, kinds and animation status to identify targets compactly.
-   Keep stable IDs and `revision`. Prefer explicit `include` and `tracks:"animated-only"` for
-   routine project reads; omit filters for full compatibility snapshots. Use `ograf_read_result_page`
-   for large results; follow paths/offsets. Pages are snapshots; never repeat a mutation to paginate.
-3. Plan the on-air hierarchy, operator controls and entrance/exit before building. Prefer editable
-   native recipes, keys and bindings over visual approximations. Build one coherent
-   `ograf_apply_operations` batch. Use `mode: "preview"` when geometry, paint,
-   hierarchy, or motion needs a rendered projected frame/strip. Use `mode: "propose"` when a human
-   should explicitly Accept or Reject a visually consequential batch in the editor. Use
-   `mode: "dry-run"` before destructive or hard-to-reverse operations: layer/field removal, layer
-   reorder, transition-duration changes, and `duplicate_group` with cloned fields. Use the default
-   `mode: "apply"` for the committed batch. Commit purely additive layer/field/key/asset batches
-   directly unless their projected layout is genuinely uncertain.
-   Set `includeReview: true` on `apply` or `dry-run` when the same turn should also return
-   deterministic design QA and, when the editor is responsive, a short-lived capture URL. Capture
-   failure never rolls back or invalidates the mutation/review; inspect `captureOmitted` when no URL
-   is returned. Creation batches return first-class `results` with stable
-   layer/field/guide/asset IDs; use them in the next batch without paying for a project read solely
-   as an ID lookup. A dry run returns
-   projected IDs, validation, optional broadcast lint, and compact per-operation summaries, but its
-   generated IDs are hypothetical and must not be reused after the real batch.
-4. Apply with the latest `expectedRevision`. If a revision conflict occurs, re-read the project and consciously rebase; never blindly retry stale operations.
-5. Inspect the result with `ograf_validate_project` (also `check: "design"`), `ograf_get_project`
-   `view: "timeline"` and `ograf_capture`. Design QA is deterministic and advisory: use
-   its stable finding IDs/layer IDs and preview frames to guide changes. Resolve unintended
-   lockstep, wrong-direction easing, missing stagger/reveal, weak type hierarchy, near-miss
-   alignment, inconsistent padding, and loop seams; do not treat the score as a substitute for
-   editorial judgement or certification.
-   Use `qa:allow-loop-seam` only for deliberate masked/offscreen wraps or rotational cycles,
-   `qa:allow-offcanvas` only for deliberately clipped or wrapped layers, and `qa:static-text` only
-   for punctuation or fixed glyphs that should not become operator fields.
-   Use `target: "composition"` with a checker matte for design checks and `target: "viewport"`
-   when editor chrome or canvas state may be involved. Use `mode: "strip"` for animation work;
-   omit `frames` to sample lifecycle frames and transition midpoints, or provide up to 12 diagnostic
-   frames. For one frame, omit `frame` to inspect the first Step/on-air state rather than
-   transparent Start. Prefer the short-lived PNG URL; request inline base64 only when the client
-   cannot fetch localhost URLs.
-   Use `ograf_sample_tracks` for browser-free geometry and invariant checks such as fixed right or
-   bottom edges. It remains available when capture, strips, measurement, and certification do not.
-   For data-bound text, run `check: "text"` at the relevant frame with representative values;
-   treat `degenerate: true` as a layout fault even when the text is legible at its 50% clamp. Then
-   distinguish `clippedBy: "own-box"` (a fault) from `clippedBy: "parent"` (intentional masking).
-   validate with `browserTextOverflow: true`, `detail: "summary"`, and stress `testValues`. Use
-   `broadcastLint: true` for advisory house rules; it never replaces OGraf certification.
-   Audit operator fields with `ograf_validate_project {dataFieldUsage:true}`, then change text/color
-   values and inspect output. Static references do not prove visible effects.
-   See [export playback review](./references/ograf-invariants.md#export-playback-review) when testing
-   coordinated packages in an external controller.
-   For transition stutter or latency work, use the [playback performance review](./references/ograf-invariants.md#playback-performance-review)
-   to distinguish cold preparation, warm switches and authored timing while preserving deterministic capture.
+1. Request relevant `ograf_get_capabilities` sections. Use `editor` for bridge health,
+   `plugins` for providers, `templateSets` for sets, and `elements`, `shaders`, `tiling`,
+   `easing`, `semantics`, `designSystem`, `loops` or `bindings` for their domains.
+   Omit sections only for a full read. Check `editor.connected`, `editor.responsive`
+   and `editor.latencyMs` separately. Bring an unresponsive editor to the foreground
+   before browser calls. Check `certificationReady` and `certificationLikelyCause`
+   before certification and file output. `liveEditorConnected` is deprecated.
+2. Inspect with `ograf_inspect_scene` or `ograf_get_project`. Use `mode:"query"` for
+   role, tag, name, binding or animation filters. Prefer explicit `include` and
+   `tracks:"animated-only"`. Keep IDs and revisions. Read large snapshots with
+   `ograf_read_result_page`. Never repeat a mutation to paginate.
+3. Plan hierarchy, operator controls and entrance/exit. Prefer editable native recipes,
+   keys and bindings. Group coherent changes into one `ograf_apply_operations` batch.
+   Preview uncertain layout or motion with `mode:"preview"`. Use `"propose"` for human
+   Accept/Reject. Dry-run destructive changes, reorder, duration changes or group
+   duplication with cloned fields. Use the default `"apply"` for confirmed changes and
+   straightforward additions. On apply or dry-run, `includeReview:true` adds advisory QA
+   and a short-lived capture URL when available. Check `captureOmitted` if absent.
+   Capture failure does not roll back an edit. Use IDs from committed `results` only.
+4. Send the latest `expectedRevision`. On conflict, reread and rebase before retrying.
+5. Check `ograf_validate_project` (including `check:"design"`), `ograf_get_project`
+   with `view:"timeline"`, and `ograf_capture`. Inspect flagged layers and frames for
+   lockstep, easing direction, stagger, hierarchy, padding, alignment and seams.
+   Reserve `qa:allow-loop-seam` for deliberate wraps or cycles, `qa:allow-offcanvas`
+   for intentional clipping and `qa:static-text` for fixed glyphs.
+   Capture `target:"composition"` on checker for design or `"viewport"` for editor state.
+   A single capture defaults to the first Step. For animation use `mode:"strip"`
+   with default lifecycle samples or up to 12 diagnostic frames. Prefer PNG URLs when
+   localhost is reachable. Use `ograf_sample_tracks` for browser-free geometry checks.
+   For bound text, stress `testValues` at the hold with `check:"text"`. Inspect
+   `degenerate`, `inkBounds`, `visibleBounds`, masks and reveals. Treat unmeasured
+   samples as unknown. Validate with `browserTextOverflow:true`, `detail:"summary"`,
+   `broadcastLint:true` and `dataFieldUsage:true`. Change operator values and verify
+   visible effects. Use [export playback checks](./references/ograf-invariants.md#export-playback-review)
+   and [performance checks](./references/ograf-invariants.md#playback-performance-review)
+   to distinguish cold preparation, warm transitions and authored timing.
 6. Call `ograf_certify_project` before reporting output as compatible. Pass `profile` when the
    result is specifically real-time, non-real-time, or dual-mode; omitting it certifies the project-
    declared flags.
@@ -101,8 +82,11 @@ tools certify the exact compiled artifacts and fail closed when the editor is un
 
 ## File and import boundaries
 
-- `.ogs` is editable source, JSON for one template or ZIP for a set. UI Open detects contents and
-  also reads standalone `.ogeproj`. MCP project file tools use standalone JSON only.
+- Studio **File → Open** detects JSON templates and ZIP template sets in `.ogs` files.
+  `ograf_open_project` takes `sessionId` and a workspace `path` to standalone JSON
+  (`.ogs` or legacy `.ogeproj`). Use a fresh session ID to preserve existing edits.
+  Open a set archive in Studio, then read `ograf_get_template_set` and use its opaque
+  revision with `scope:"set"` to save or export. See [set files](./references/template-sets-and-crops.md#portable-set-storage).
 - `.ograf.zip` is certified playout output. Existing packages can be converted through the visible
   editor's **Import OGraf** workflow, but arbitrary third-party JavaScript is opaque and conversion
   may be lossy. Preserve and report the editor's recovery/loss summary.
@@ -133,32 +117,24 @@ group coordinates, reset, file boundaries, and hosting certified exports in a we
 
 ## Editable vector paths
 
-Available in Studio 0.14 and later. Discover the running server's capabilities before use.
-In Studio 0.15+, blank-canvas clicks keep point editing active; Done or Escape exits.
-
-Use `edit_path` for rectangle/ellipse conversion and static anchor/handle edits. Read
-`elementSchemas.path.editing` and `ograf_inspect_scene` → `pathEditing` first. Pass the returned
-`d` as `edit.expectedD` and zero-based contour/node indices; re-read after inserting or removing
-points. Shape edits apply across the whole animation. See
-[references/path-editing.md](./references/path-editing.md) for conversion boundaries and examples.
-Use path `stretchInsets` to preserve fixed-edge art during resize.
+Inspect `elementSchemas.path.editing` and `ograf_inspect_scene` → `pathEditing` before
+`edit_path`. Supply `edit.expectedD` from the current path and zero-based contour/node
+indices. Reread after inserting or removing points. Rectangle/ellipse conversion and
+anchor edits affect the full animation. Use `stretchInsets` for fixed edges. Blank clicks
+keep point editing active until Done or Escape. See [path editing](./references/path-editing.md).
 
 ## Lottie layers
 
-Read `elementSchemas.lottie.runtimeProfile` from the `elements` capability section before authoring
-or assessing Lottie. Create a layer with `add_layer.kind: "lottie"` and a complete self-contained
-`element.animationData` object, or ask the operator to use **+ Lottie JSON** for a local file. Keep
-the imported JSON intact. External image/font paths, segmented documents, and luma mattes are
-rejected; alpha mattes are supported. Embedded data-URI images are decoded and awaited;
-expressions are ignored by the light Canvas renderer and reported as warnings.
+Check `elementSchemas.lottie.runtimeProfile`. Use **+ Lottie JSON** or
+`add_layer.kind:"lottie"` with intact, self-contained `element.animationData`.
+External images/fonts, segments and luma mattes are rejected. Alpha mattes and
+embedded data-URI images work. Light Canvas ignores expressions and reports warnings.
 
-After import, read `lottieInspection` from `ograf_inspect_scene`. Treat every warning as a review
-item. Render representative early, middle, late, and loop-boundary frames, then exercise a backward
-seek. Non-realtime `goToTime()` rebuilds and awaits a changed Lottie frame so the same timestamp is
-byte-repeatable. Paused Timeline scrubbing uses the same settled-frame rule, while Timeline and
-realtime playback retain one efficient player. Certification compares Canvas pixel signatures
-across its backward/repeated seek. A successful Canvas result does not establish SVG, original
-After Effects, HbbTV, or other target-renderer parity, so report those separately.
+Read `lottieInspection` via `ograf_inspect_scene`. Review warnings and capture early,
+middle, late and loop-boundary frames. Check backward seeks. Paused scrubbing and
+non-realtime `goToTime()` settle changed frames for byte-repeatable output. Realtime
+playback reuses the player. Certification compares Canvas signatures. Report SVG,
+After Effects, HbbTV and other renderer parity only when separately tested.
 
 Native tickers: [guide](./references/native-ticker.md).
 
@@ -284,26 +260,24 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
   Keep `paint-order: stroke fill` semantics by authoring through Studio rather than simulating an
   outline with duplicate text layers. Stroke width can also use a local loop. Text `strokePaint`
   supports an independent shader outline; its declared channels can own their own tracks.
-- Choose text sizing deliberately. `auto-size` changes the authored box around the authored font;
-  `shrink-to-fit` only reduces glyphs and stops at `minFontSize`; `fit-to-width` keeps the authored
-  box fixed and grows or shrinks glyphs to the largest uniform size that fits both box axes;
-  `squeeze` deliberately scales glyph width and height independently to fill the authored box;
-  `fixed` performs no fitting. Fit-to-width keeps the typeface proportional and treats only explicit
-  line breaks as multiple lines. Use squeeze only when deformation is intentional, and verify
-  data-bound extremes with `ograf_validate_project` `check: "text"`.
+- For single-line broadcast text, default to **Horizontal Fit** (`autoFit:"horizontal-fit"`).
+  Short text keeps its natural size. Long text compresses in width only, keeping the baseline
+  and height. **Auto Size Box** (`auto-size`) changes the box. **Shrink to Fit**
+  (`shrink-to-fit`) only reduces proportionally. **Fit to Width** (`fit-to-width`) can
+  also enlarge. Set **Maximum Text Width** separately via `textSizing.maxWidth` in pixels.
+  Use [text sizing](./references/modifiers.md#text-sizing) for padding, width-only limits,
+  wrapping and minima. Preserve old fitting settings unless asked to change them.
+  Test long and short data with `ograf_validate_project` and `check:"text"`.
 - `save_component` creates an asset and links the selected source objects. `instantiate_component`
   defaults to linked inheritance; use `linked:false` for an independent copy. Asset edits propagate
   while local overrides and instance placement survive. Use `reset_component_overrides` to inherit
   again or `make_component_unique` for a separate asset. Export contains ordinary resolved layers.
-- Use `create_repeater` when a finite horizontal or vertical collection should be materialized from
-  selected source layers. It creates ordinary grouped layers and cloned fields with semantic item
-  tags; use runtime data fields normally afterward. It is not a live array-binding primitive.
-- Use `set_runtime_collection` when Reality Hub supplies a variable-length object-item array.
-  Author one contiguous persistent group as the item prototype, bind its properties to scalar item
-  leaves with `sourcePath: ["segment", ...]`, then register explicit `offsetPerItem`, capacity 1..100,
-  and `overflow: "truncate"`. Every instance shares the prototype lifecycle and absolute loop phase;
-  array updates replace by index and remain deterministic under scheduled `goToTime()` seeking.
-  Scalar arrays are schema-only, and scroll/pagination/keyed move animation are not supported.
+- `create_repeater` materializes editable copies for a fixed count. For a variable object
+  array use `set_runtime_collection`, a contiguous persistent-group prototype and item-relative
+  `sourcePath`. Set `offsetPerItem`, capacity 1–100 and `overflow:"truncate"`.
+  All rows share lifecycle and loop phase. For stable identity and movement use `itemKeyPath`.
+  Use `sortPath`, `sortDirection`, `pageSize` and zero-based `page` for ordered windows.
+  Without keys, updates replace by index. Scalar arrays remain schema-only.
 - Use property tracks independently. Changing `x` must not create or retime `opacity`, `rotation`, or another layer's keys.
 - Ordinary `add_layer` output starts at opacity 1 on every default lifecycle key. Author hidden
   Start/End opacity explicitly when an entrance or exit is intended; semantic recipes continue to
@@ -324,8 +298,10 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
 - Use exact `layerName` and `fieldKey` selectors when they reduce UUID payload; ambiguity is an
   error. A selector can resolve a layer or field created earlier in the same atomic batch. Use IDs
   for long-lived references and surgical key edits.
-- Register reusable image payloads once with `add_asset`, then use `asset:<id>` in image elements,
-  image sequences, or image-url defaults. Do not repeat base64 in layer definitions.
+- Register images once with `add_asset`. Reuse `asset:<id>` for image sources, sequences
+  and image-url defaults. For **Match by name**, set `imageLookup:"embedded-name"` on
+  an image source binding or Rule property action. Read [image lookup](./references/tool-workflows.md#image-lookup)
+  for exact matching, value maps and the playout picker.
 - Use `add_asset`/`update_asset` metadata for packaged fonts and source attachments: family,
   weight/style, safe relative package path, original name, and license details. Identical payloads
   are deduplicated. Do not remove a resource until its reported layer/field/font uses are retargeted.
@@ -410,6 +386,7 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
   per axis and title/graphics safe is inset 5% per axis, with pixel margins rounded to the nearest
   integer. At 1920x1080 this is 67/38 px and 96/54 px; at 3840x2160 it is 134/76 px and 192/108 px.
   Use the bounds returned by scene inspection rather than reviving legacy 5%/10% assumptions.
+- For [nested layer groups](./references/layer-motion.md#layer-groups) use `group_layers` with a name.
 - Use `set_timeline_group` to organize two or more related timeline rows after their stable layer
   IDs are known. This is recommended for multi-part lower thirds, repeated forecast/day cells, and
   other compositions with many independently animated layers. Rename and color groups for legible
@@ -468,12 +445,6 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
   the MCP origin for a standalone server, or localhost:5173 for the separate Vite development setup.
 
 ## References
-
-Use this skill for editable HTML5 broadcast graphics, including Lottie layers, shader and Media
-paints, exposed shader animation, procedural patterns, composable effects, semantic scene
-authoring, Brand Kits, repeaters, GDD collections, reusable components, `.ogs` templates and sets,
-inherited defaults, layer/source/canvas crops, `.ograf.zip` packages,
-per-property animation, Animate In/Out, data binding, and interactive visual rules.
 
 - [Editable SVG, PSD and Figma imports](./references/design-imports.md) for supported editable
   objects, image fallbacks and the separate single-image MCP SVG-bundle workflow.

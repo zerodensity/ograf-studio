@@ -10,6 +10,7 @@ import { resolveAgentBridgeUrl } from './agentBridgeUrl';
 import {
   createComponentGraphContext,
   getTotalFrames,
+  randomUuid,
   type Project,
 } from '@ograf-editor/scene-model';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
@@ -212,7 +213,7 @@ export function sendNodosPreset(request: {
   preset: unknown;
   files: NodosPackageFile[];
 }): Promise<NodosSendResult> {
-  const requestId = crypto.randomUUID();
+  const requestId = randomUuid();
   return new Promise((resolve) => {
     pendingNodosSends.set(requestId, resolve);
     if (!sendNodosPayload?.({ type: 'nodos.send', requestId, ...request })) {
@@ -227,7 +228,7 @@ export function sendNodosPreset(request: {
 
 /** Asks Studio's server for the structs, tables and enums of the Nodos engine at `address`. */
 export function requestNodosTypes(address: string): Promise<NodosTypesResult> {
-  const requestId = crypto.randomUUID();
+  const requestId = randomUuid();
   return new Promise((resolve) => {
     pendingNodosTypes.set(requestId, resolve);
     if (!sendNodosPayload?.({ type: 'nodos.types', requestId, address })) {
@@ -292,7 +293,7 @@ export function sendAgentChat(
     text.trim() ||
     (areaReferences.length ? 'Apply the instructions for the attached numbered areas.' : '');
   if (!sendChatPayload || !messageText) return;
-  const turnId = crypto.randomUUID();
+  const turnId = randomUuid();
   const selection = useSelectionStore.getState();
   const timeline = useTimelineStore.getState();
   const activity = useAgentBridgeStatus.getState().activity;
@@ -566,16 +567,19 @@ export function useAgentBridge(): void {
       socket.send(JSON.stringify(payload));
       return true;
     };
-    const componentGraphContext = () => {
+    const editorSetContext = () => {
       const { projectSet, activeTemplateId } = useProjectSetStore.getState();
       const active = projectSet?.templates.find((template) => template.id === activeTemplateId);
-      if (!projectSet || !active) return null;
-      return createComponentGraphContext(
-        active.project.id,
-        projectSet.templates.map((template) => template.id),
-        projectSet.transitionLogic,
-        componentLibraryFromTemplates(projectSet),
-      );
+      if (!projectSet || !active) return { componentGraphContext: null };
+      return {
+        componentGraphContext: createComponentGraphContext(
+          active.project.id,
+          projectSet.templates.map((template) => template.id),
+          projectSet.transitionLogic,
+          componentLibraryFromTemplates(projectSet),
+        ),
+        nodosTextureSlotLabels: projectSet.nodosTextureSlotLabels,
+      };
     };
     const unsubscribeGraph = useProjectSetStore.subscribe((state, previous) => {
       if (
@@ -583,7 +587,7 @@ export function useAgentBridge(): void {
         state.activeTemplateId === previous.activeTemplateId
       )
         return;
-      send({ type: 'editor.component-graph', componentGraphContext: componentGraphContext() });
+      send({ type: 'editor.component-graph', ...editorSetContext() });
     });
     const syncProject = () => {
       window.clearTimeout(syncTimer);
@@ -591,7 +595,7 @@ export function useAgentBridge(): void {
       send({
         type: 'editor.project',
         project: useProjectStore.getState().project,
-        componentGraphContext: componentGraphContext(),
+        ...editorSetContext(),
         reason: 'UI edit',
       });
     };
@@ -629,7 +633,7 @@ export function useAgentBridge(): void {
         send({
           type: 'editor.hello',
           project: useProjectStore.getState().project,
-          componentGraphContext: componentGraphContext(),
+          ...editorSetContext(),
           capabilities: [
             'template-sets-v1',
             TEMPLATE_TRANSFER_CAPABILITY,
@@ -795,7 +799,7 @@ export function useAgentBridge(): void {
             send({
               type: 'editor.project',
               project: useProjectStore.getState().project,
-              componentGraphContext: componentGraphContext(),
+              ...editorSetContext(),
               reason: `Rejected unsafe editor update: ${detail}`,
             });
             return;
@@ -949,7 +953,7 @@ export function useAgentBridge(): void {
                     ...(message.request.action === 'transfer-commit'
                       ? {
                           project: useProjectStore.getState().project,
-                          componentGraphContext: componentGraphContext(),
+                          ...editorSetContext(),
                         }
                       : {}),
                   });
@@ -976,7 +980,7 @@ export function useAgentBridge(): void {
                   ...(message.request.action === 'command'
                     ? {
                         project: useProjectStore.getState().project,
-                        componentGraphContext: componentGraphContext(),
+                        ...editorSetContext(),
                       }
                     : {}),
                 });

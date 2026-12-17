@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Project } from '@ograf-editor/scene-model';
+import { projectWithNodosLabels, type Project } from '@ograf-editor/scene-model';
 import { sendNodosPreset, useAgentBridgeStatus } from './agentBridge';
 import { buildNodosPreset } from './exportPackage';
 import { nodosTemplatePresetName } from './nodosPreset';
@@ -125,6 +125,7 @@ function inputs(): Map<string, TemplateInput> {
         projectSet.assetSlots,
         projectSet.assets,
         projectSet.componentAssets,
+        projectSet.nodosTextureSlotLabels,
       ]
     : [];
   const sources = new Map(projectSet?.templates.map((template) => [template.id, template]));
@@ -164,9 +165,11 @@ function sameInput(a: TemplateInput | undefined, b: TemplateInput): boolean {
 function playedProject(template: NodosTemplate): Project {
   const { projectSet, activeTemplateId } = useProjectSetStore.getState();
   const active = useProjectStore.getState().project;
-  return projectSet && (template.id !== activeTemplateId || active.id !== template.project.id)
-    ? resolveProjectSetTemplate(projectSet, template.id)
-    : template.project;
+  const project =
+    projectSet && (template.id !== activeTemplateId || active.id !== template.project.id)
+      ? resolveProjectSetTemplate(projectSet, template.id)
+      : template.project;
+  return projectWithNodosLabels(project, projectSet);
 }
 function setStatus(templateId: string, message: string): void {
   useNodos.setState((state) => ({ status: { ...state.status, [templateId]: message } }));

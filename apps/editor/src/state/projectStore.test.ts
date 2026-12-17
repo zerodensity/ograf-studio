@@ -9,11 +9,44 @@ import {
   getEffectStack,
   createLayerOfKind,
   createDefaultGradient,
+  parseEditablePath,
 } from '@ograf-editor/scene-model';
 import { getActiveComposition, useProjectStore } from './projectStore';
 
 describe('project store authoring', () => {
   beforeEach(() => useProjectStore.getState().newProject());
+  it('applies native polygon controls and protects their geometry until path conversion', () => {
+    const store = useProjectStore.getState();
+    const id = store.addLayer('polygon');
+    const element = () => {
+      const shape = useProjectStore
+        .getState()
+        .project.compositions[0]!.layers.find((layer) => layer.id === id)!.element;
+      if (shape.type !== 'path') throw new Error('Expected polygon path geometry.');
+      return shape;
+    };
+    store.updateLayerElement(id, {
+      parametricShape: { kind: 'polygon', sides: 8 },
+      strokeWidth: 5,
+    });
+    expect(element()).toMatchObject({
+      parametricShape: { kind: 'polygon', sides: 8 },
+      strokeWidth: 5,
+    });
+    expect(parseEditablePath(element().d)[0]!.nodes).toHaveLength(8);
+    const staged = element();
+    expect(() => store.updateLayerElement(id, { d: 'M 0 0 L 100 100 Z' })).toThrow(/Convert/);
+    expect(element()).toBe(staged);
+    store.toggleLayerLock(id);
+    store.updateLayerElement(id, { parametricShape: { kind: 'polygon', sides: 9 } });
+    expect(element()).toBe(staged);
+    expect(() => store.editLayerPath(id, { action: 'convert' })).toThrow(/Unlock/);
+    store.toggleLayerLock(id);
+    store.editLayerPath(id, { action: 'convert' });
+    expect(element().parametricShape).toBeUndefined();
+    expect(element().d).toBe(staged.d);
+    expect(element().strokeWidth).toBe(5);
+  });
   it('uses standard chart paints and resets to dataset colors without stale shader fields', () => {
     const store = useProjectStore.getState();
     const project = structuredClone(store.project);

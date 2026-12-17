@@ -7,11 +7,13 @@ import {
   createFieldDefinition,
   createImageElement,
   createLayerKeyframe,
+  createMediaPaint,
   createLayerVisualRule,
   createProject,
   createTextElement,
   createTickerElement,
   createTickerLayer,
+  projectWithNodosLabels,
   type Composition,
   type Project,
 } from '@ograf-editor/scene-model';
@@ -304,6 +306,43 @@ describe('Nodos packaging on the current Studio export contract', () => {
     const certified = gates.certify.mock.calls[0]![0] as ExportArtifacts;
     expect(certified.descriptor!.functions![0]!.source).toBe('({state})=>({state})');
     expect(quote.defaultValue).toEqual({ label: 'Edited while exporting', secret: 99 });
+  });
+
+  it('shares data and texture display names between a child HTML export and its Nodos preset', async () => {
+    const project = createProject({ name: 'Live camera', supportsNonRealTime: false });
+    const main = project.compositions[0]!;
+    const headline = createFieldDefinition('text', { key: 'headline', label: 'Başlık' });
+    main.dataFields = [headline];
+    main.nodosInputFieldIds = [headline.id];
+    main.backgroundPaint = createMediaPaint({
+      source: { kind: 'live', inputType: 'nodos', tag: 'TextureInput2' },
+    });
+    const set = createProjectSet('Broadcast', project);
+    const label = 'Camera </script> ②';
+    set.nodosTextureSlotLabels = { TextureInput2: label, TextureInput3: 'Unused' };
+    const snapshot = projectWithNodosLabels(project, set);
+    const preset = await buildNodosPreset(snapshot, main, options);
+    const standalone = await createCertifiedProjectHtml(
+      snapshot,
+      main,
+      getExportProfile('realtime'),
+    );
+    for (const html of [
+      text(preset.files.find((file) => file.path === 'nodos.html')!.base64),
+      await standalone.blob.text(),
+    ]) {
+      const inputs = html.match(
+        /<script id="nodos-inputs" type="application\/json">([\s\S]*?)<\/script>/,
+      );
+      expect(JSON.parse(inputs![1]!)).toEqual([
+        { name: 'headline', type: 'string', displayName: 'Başlık' },
+        { name: 'TextureInput2', type: 'nos.sys.vulkan.Texture', displayName: label },
+      ]);
+      expect(html).not.toContain(label);
+      expect(html).not.toContain('Unused');
+    }
+    expect(project.nodosTextureSlotLabels).toBeUndefined();
+    expect(set.templates[0]!.project.nodosTextureSlotLabels).toBeUndefined();
   });
 
   it('resolves compact-set shared controls, resources and inherited settings before packaging', async () => {

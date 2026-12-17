@@ -1,5 +1,9 @@
 import { isGradientPaint as isAnimatorGradient } from '@ograf-editor/scene-model';
-import { supportsTextAnimatorColor, textAnimationCarriesUpdate } from '@ograf-editor/scene-model';
+import {
+  isElementImageSourceBinding,
+  supportsTextAnimatorColor,
+  textAnimationCarriesUpdate,
+} from '@ograf-editor/scene-model';
 import { canvasFrame, useCanvasViewStore } from '../state/canvasViewStore';
 import { FontLibraryDialog } from './FontLibraryDialog';
 import { FrameDurationControl } from './FrameDurationControl';
@@ -34,9 +38,10 @@ import {
   effectParameterValue,
   modifierParameterValue,
 } from '@ograf-editor/scene-model';
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { LayerMaskEditor } from './LayerMaskEditor';
-import { TilingPatternEditor } from './TilingPatternEditor';
+import { PatternNumberInput, TilingPatternEditor } from './TilingPatternEditor';
+import { ParametricShapeProperties } from './ParametricShapeProperties';
 import { PatternInstanceActions } from './PatternResources';
 import { usePathEditStore } from '../state/pathEditStore';
 import { useProjectSetStore } from '../state/projectSetStore';
@@ -58,6 +63,7 @@ import { useShaderParameterPreviewStore } from '../state/shaderParameterPreviewS
 import { openShaderResourceEditor } from '../state/shaderEditorRequest';
 import {
   bindableProperties,
+  getImageLookupPreview,
   resolveDesignerElement,
   resolveDesignerEffects,
   resolveDesignerTransform,
@@ -67,10 +73,12 @@ import { nextBindingProperty, playoutProperty } from '../state/bindingFieldCreat
 import type {
   AnimatableLayerProperty,
   BlendMode,
+  Composition,
   CornerRadii,
   DesignTokenTargetProperty,
   DesignTokenType,
   Layer,
+  LayerBinding,
   LayerTransform,
   ShaderPaintSlot,
   ShaderParameterValue,
@@ -86,6 +94,7 @@ import {
   createLayerPropertyKeyframe,
   findLayerKeyframeAtFrame,
   getLayerPropertyValueAtFrame,
+  supportsAnimatedStroke,
   getTotalFrames,
   imageSequenceFrameIndex,
   sampleImageSequenceSourceFrame,
@@ -119,7 +128,12 @@ import { Panel } from './Panel';
 import { alphaPercentToOpacity, opacityToAlphaPercent } from './alphaControl';
 import { EasingPicker } from './EasingPicker';
 import { FONT_OPTIONS } from './fontOptions';
-import { measureAutoSizedText } from './textAutoSize';
+import {
+  legacyTextSizingLabel,
+  measuredTextTransform,
+  shouldAutoSizeTextBox,
+} from './textAutoSize';
+import { TextSizingProperties, TextSizingSelect } from './TextSizingProperties';
 import { PaintEditor } from './PaintEditor';
 import { moveLayerToZOrder } from '../state/layerZOrder';
 import { PropertiesFilter } from './PropertiesFilter';
@@ -331,14 +345,6 @@ const ENUM_MAPPING_OPTIONS: Record<string, Array<{ value: string; label: string 
   overflowPolicy: [
     { value: 'visible', label: 'Visible' },
     { value: 'clip', label: 'Clip' },
-    { value: 'ellipsis', label: 'Ellipsis' },
-  ],
-  autoFit: [
-    { value: 'auto-size', label: 'Auto size box' },
-    { value: 'shrink-to-fit', label: 'Shrink text to box' },
-    { value: 'fit-to-width', label: 'Fit to width' },
-    { value: 'squeeze', label: 'Squeeze' },
-    { value: 'fixed', label: 'Fixed box' },
   ],
 };
 
@@ -757,9 +763,80 @@ function TypographyPropertyOrigin({
   );
 }
 
+const ImageLookupControl = memo(function ImageLookupControl({
+  composition,
+  layer,
+  binding,
+  index,
+}: {
+  composition: Composition;
+  layer: Layer;
+  binding: LayerBinding;
+  index: number;
+}) {
+  const field = composition.dataFields.find((candidate) => candidate.id === binding.fieldId);
+  const testValue = useTestDataStore((state) => state.values[binding.fieldId]);
+  const setTestValue = useTestDataStore((state) => state.setValue);
+  const setLayerBindings = useProjectStore((state) => state.setLayerBindings);
+  const imagePreview = getImageLookupPreview(field, binding, testValue, composition.assets);
+  const matchByName = binding.imageLookup === 'embedded-name';
+  const selectedImage = matchByName ? imagePreview.selectedName : undefined;
+
+  return (
+    <PropertyRow
+      help="Match a resource name or original filename in this template. Choosing an image updates Test Data for the bound field."
+      className="inspector-row"
+    >
+      <span>Image lookup</span>
+      <select
+        aria-label={`Binding ${index + 1} image lookup`}
+        disabled={layer.isLocked}
+        value={
+          selectedImage !== undefined ? `image:${selectedImage}` : matchByName ? 'match' : 'field'
+        }
+        onChange={(event) => {
+          const choice = event.currentTarget.value;
+          const isImageChoice = choice.startsWith('image:');
+          const value = isImageChoice
+            ? imagePreview.previewValueForName(choice.slice('image:'.length))
+            : undefined;
+          if (isImageChoice && value === undefined) return;
+          const imageLookup = choice === 'field' ? undefined : 'embedded-name';
+          if (binding.imageLookup !== imageLookup)
+            setLayerBindings(
+              layer.id,
+              layer.bindings.map((candidate, candidateIndex) =>
+                candidateIndex === index ? { ...candidate, imageLookup } : candidate,
+              ),
+            );
+          if (value !== undefined)
+            setTestValue(binding.fieldId, value, composition.layers, composition.dataFields);
+        }}
+      >
+        <option value="field">Use field value</option>
+        <option value="match" disabled={selectedImage !== undefined}>
+          Match by name
+        </option>
+        {imagePreview.names.length > 0 && (
+          <optgroup label="Test with an embedded image">
+            {imagePreview.names.map((name) => (
+              <option key={name} value={`image:${name}`}>
+                {name}
+              </option>
+            ))}
+          </optgroup>
+        )}
+      </select>
+    </PropertyRow>
+  );
+});
+
 export function InspectorPanel() {
   const { window } = useEditorWindow();
   const composition = useActiveComposition();
+  const projectId = useProjectStore((state) => state.project.id);
+  const documentLoadRevision = useProjectStore((state) => state.documentLoadRevision);
+  const activeTemplateId = useProjectSetStore((state) => state.activeTemplateId);
   const testValues = useTestDataStore((state) => state.values);
   const playheadFrame = useTimelineStore((s) => s.currentFrame);
   const viewMode = useCanvasViewStore((s) => s.mode);
@@ -794,6 +871,7 @@ export function InspectorPanel() {
   const toggleLayerLock = useProjectStore((s) => s.toggleLayerLock);
   const writeLayerParent = useProjectStore((s) => s.setLayerParent);
   const setLayerClipChildren = useProjectStore((s) => s.setLayerClipChildren);
+  const setTransformChildren = useProjectStore((s) => s.setTransformChildren);
   const setLayerConstraints = useProjectStore((s) => s.setLayerConstraints);
   const writeLayerAutoLayout = useProjectStore((s) => s.setLayerAutoLayout);
   const setLayerUpdateTransition = useProjectStore((s) => s.setLayerUpdateTransition);
@@ -853,7 +931,12 @@ export function InspectorPanel() {
     try {
       return {
         ...authoredLayer,
-        element: resolveDesignerElement(authoredLayer, testValues, composition.dataFields),
+        element: resolveDesignerElement(
+          authoredLayer,
+          testValues,
+          composition.dataFields,
+          composition.assets,
+        ),
         effects: resolveDesignerEffects(
           authoredLayer,
           authoredLayer.effects,
@@ -864,7 +947,7 @@ export function InspectorPanel() {
     } catch {
       return authoredLayer;
     }
-  }, [authoredLayer, testValues, composition.dataFields]);
+  }, [authoredLayer, testValues, composition.assets, composition.dataFields]);
   const lottieInspection = useMemo(
     () =>
       layer?.element.type === 'lottie' && layer.element.animationData
@@ -904,6 +987,7 @@ export function InspectorPanel() {
     : undefined;
   const playoutField = composition.dataFields.find((field) => field.id === playoutFieldId) ?? null;
   const pathStretchInsets = layer.element.type === 'path' ? layer.element.stretchInsets : undefined;
+  const parametricShape = layer.element.type === 'path' ? layer.element.parametricShape : undefined;
   const selectedTextElement = layer.element.type === 'text' ? layer.element : null;
   const textAnimationOwnsUpdate =
     selectedTextElement !== null && textAnimationCarriesUpdate(selectedTextElement.textAnimation);
@@ -1049,10 +1133,9 @@ export function InspectorPanel() {
     authoredPaint !== undefined
       ? getPaintAtFrame(authoredPaint, getResolvedLayerAnimationTracks(layer), currentFrame)
       : null;
-  const evaluatedTextStrokeWidth =
-    layer.element.type === 'text'
-      ? getLayerPropertyValueAtFrame(layer, 'strokeWidth', currentFrame)
-      : 0;
+  const evaluatedStrokeWidth = supportsAnimatedStroke(layer.element)
+    ? getLayerPropertyValueAtFrame(layer, 'strokeWidth', currentFrame)
+    : 0;
   const transformInputValue = (key: keyof LayerTransform): number => {
     if (isLiveTransform) return pose[key];
     const value =
@@ -1091,10 +1174,14 @@ export function InspectorPanel() {
 
   const setTextElement = (patch: Partial<TextElement>) => {
     if (layer.element.type !== 'text') return;
+    if (patch.fontSize !== undefined && patch.fontSize < layer.element.minFontSize)
+      patch = { ...patch, minFontSize: patch.fontSize };
     const next = { ...layer.element, ...patch };
     if (!setElement(patch)) return;
-    if (next.autoFit === 'auto-size') {
-      updateLayerTransform(layer.id, roundedFrame, measureAutoSizedText(next));
+    // A deliberate mode change disables an existing Max Text Width modifier in this edit.
+    if (patch.autoFit === 'auto-size' || shouldAutoSizeTextBox(layer, next)) {
+      const changed = measuredTextTransform(next, authoredPose);
+      if (Object.keys(changed).length) updateLayerTransform(layer.id, roundedFrame, changed);
     }
   };
 
@@ -1113,11 +1200,14 @@ export function InspectorPanel() {
   ) => {
     if (layer.element.type !== 'text') return;
     updateLayerTextStroke(layer.id, roundedFrame, patch);
-    if (patch.strokeWidth !== undefined && layer.element.autoFit === 'auto-size') {
+    if (patch.strokeWidth !== undefined && shouldAutoSizeTextBox(layer, layer.element)) {
       updateLayerTransform(
         layer.id,
         roundedFrame,
-        measureAutoSizedText({ ...layer.element, strokeWidth: Math.max(0, patch.strokeWidth) }),
+        measuredTextTransform(
+          { ...layer.element, strokeWidth: Math.max(0, patch.strokeWidth) },
+          authoredPose,
+        ),
       );
     }
   };
@@ -1150,7 +1240,7 @@ export function InspectorPanel() {
         ?.dataUri
     : sequenceFrames[0];
   const selectedFontFamily = layer.element.type === 'text' ? layer.element.fontFamily : '';
-  const selectedFontSize = layer.element.type === 'text' ? layer.element.fontSize : 1;
+
   const importedFontOptions = composition.assets
     .filter((asset) => asset.kind === 'font')
     .map((asset) => ({
@@ -1459,7 +1549,7 @@ export function InspectorPanel() {
           title={
             layer.element.type === 'text' && layer.element.clock
               ? 'Text appearance'
-              : elementSectionLabel(layer.element.type)
+              : elementSectionLabel(parametricShape?.kind ?? layer.element.type)
           }
         >
           {layer.element.type === 'ticker' && (
@@ -1870,7 +1960,7 @@ export function InspectorPanel() {
                   type="number"
                   min={0}
                   step={0.5}
-                  value={evaluatedTextStrokeWidth}
+                  value={evaluatedStrokeWidth}
                   onChange={(event) =>
                     setTextStroke({ strokeWidth: Math.max(0, Number(event.target.value)) })
                   }
@@ -2036,29 +2126,6 @@ export function InspectorPanel() {
                     onChange={(e) => setTextElement({ baselineShift: Number(e.target.value) })}
                   />
                 </PropertyRow>
-                <PropertyRow
-                  help={
-                    'Smallest font size allowed by Shrink text to box. The text will not shrink below this size.'
-                  }
-                  className="inspector-row"
-                >
-                  <span>Minimum size</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={selectedFontSize}
-                    value={layer.element.minFontSize}
-                    disabled={layer.element.autoFit !== 'shrink-to-fit'}
-                    onChange={(e) =>
-                      setTextElement({
-                        minFontSize: Math.max(
-                          1,
-                          Math.min(selectedFontSize, Number(e.target.value)),
-                        ),
-                      })
-                    }
-                  />
-                </PropertyRow>
               </div>
               <PropertyRow
                 help={'Vertical alignment of text inside its box: top, middle or bottom.'}
@@ -2101,102 +2168,130 @@ export function InspectorPanel() {
                   <option value="capitalize">Capitalize</option>
                 </select>
               </PropertyRow>
-              <PropertyRow
-                help={
-                  'Choose how text fits its box. Auto size changes the box; Shrink reduces the font; Fit to width scales proportionally; Squeeze stretches characters; Fixed keeps the box.'
+              <TextSizingProperties
+                key={layer.id}
+                layer={layer}
+                onChange={(patch) =>
+                  patch.autoFit
+                    ? runDiscreteHistoryStep(() => setTextElement(patch), 'Change text sizing')
+                    : setTextElement(patch)
                 }
-                className="inspector-row"
-              >
-                <span>Text sizing</span>
-                <select
-                  value={layer.element.autoFit}
-                  onChange={(event) =>
-                    setTextElement({ autoFit: event.target.value as TextElement['autoFit'] })
-                  }
-                >
-                  <option value="auto-size">Auto size box</option>
-                  <option value="shrink-to-fit">Shrink text to box</option>
-                  <option value="fit-to-width">Fit to width</option>
-                  <option value="squeeze">Squeeze</option>
-                  <option value="fixed">Fixed box</option>
-                </select>
-              </PropertyRow>
-              <PropertyRow
-                help={
-                  'Choose how text that exceeds the box is shown: visible outside it, clipped, or shortened with an ellipsis.'
-                }
-                className="inspector-row"
-              >
-                <span>Overflow</span>
-                <select
-                  value={layer.element.overflowPolicy}
-                  onChange={(event) =>
-                    setTextElement({
-                      overflowPolicy: event.target.value as TextElement['overflowPolicy'],
-                    })
-                  }
-                >
-                  <option value="visible">Visible</option>
-                  <option value="clip">Clip</option>
-                  <option value="ellipsis">Ellipsis</option>
-                </select>
-              </PropertyRow>
-              {layer.element.overflowPolicy === 'clip' &&
-                !layer.element.crawl &&
-                !layer.textPath && (
-                  <>
-                    <PropertyRow
-                      help="Expand the clipping box on the left and right without moving the text."
-                      className="inspector-row"
+              />
+              {legacyTextSizingLabel(layer, layer.element) && (
+                <>
+                  <PropertyRow
+                    help={
+                      'Control overflow for this existing layer. Choose a new text sizing mode to use the new fit controls.'
+                    }
+                    className="inspector-row"
+                  >
+                    <span>Overflow</span>
+                    <select
+                      value={layer.element.overflowPolicy}
+                      onChange={(event) =>
+                        setTextElement({
+                          overflowPolicy: event.target.value as TextElement['overflowPolicy'],
+                        })
+                      }
                     >
-                      <span>Horizontal clip margin</span>
-                      <input
-                        aria-label="Horizontal clip margin"
-                        type="number"
-                        min={0}
-                        max={MAX_TEXT_CLIP_MARGIN}
-                        step="any"
-                        value={layer.element.clipMarginX ?? 0}
-                        disabled={layer.isLocked}
-                        onChange={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          if (Number.isFinite(value))
-                            setElement({
-                              clipMarginX: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
-                            });
-                        }}
-                      />
-                    </PropertyRow>
-                    <PropertyRow
-                      help="Expand the clipping box above and below without moving the text."
-                      className="inspector-row"
-                    >
-                      <span>Vertical clip margin</span>
-                      <input
-                        aria-label="Vertical clip margin"
-                        type="number"
-                        min={0}
-                        max={MAX_TEXT_CLIP_MARGIN}
-                        step="any"
-                        value={layer.element.clipMarginY ?? 0}
-                        disabled={layer.isLocked}
-                        onChange={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          if (Number.isFinite(value))
-                            setElement({
-                              clipMarginY: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
-                            });
-                        }}
-                      />
-                    </PropertyRow>
-                  </>
-                )}
-              <p className="inspector-hint">
-                Auto size changes the authored box. Shrink only reduces text to its minimum-size
-                floor. Fit to width scales proportionally. Squeeze fills the box by deforming glyph
-                width and height independently.
-              </p>
+                      <option value="visible">Visible</option>
+                      <option value="clip">Clip</option>
+                      {layer.element.overflowPolicy === 'ellipsis' && (
+                        <option disabled hidden value="ellipsis">
+                          Legacy · Ellipsis
+                        </option>
+                      )}
+                    </select>
+                  </PropertyRow>
+                  {layer.element.overflowPolicy === 'clip' &&
+                    !layer.element.crawl &&
+                    !layer.textPath && (
+                      <>
+                        <PropertyRow
+                          help="Expand the clipping box on the left and right without moving the text."
+                          className="inspector-row"
+                        >
+                          <span>Horizontal clip margin</span>
+                          <input
+                            aria-label="Horizontal clip margin"
+                            type="number"
+                            min={0}
+                            max={MAX_TEXT_CLIP_MARGIN}
+                            step="any"
+                            value={layer.element.clipMarginX ?? 0}
+                            disabled={layer.isLocked}
+                            onChange={(event) => {
+                              const value = Number(event.currentTarget.value);
+                              if (Number.isFinite(value))
+                                setElement({
+                                  clipMarginX: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
+                                });
+                            }}
+                          />
+                        </PropertyRow>
+                        <PropertyRow
+                          help="Expand the clipping box above and below without moving the text."
+                          className="inspector-row"
+                        >
+                          <span>Vertical clip margin</span>
+                          <input
+                            aria-label="Vertical clip margin"
+                            type="number"
+                            min={0}
+                            max={MAX_TEXT_CLIP_MARGIN}
+                            step="any"
+                            value={layer.element.clipMarginY ?? 0}
+                            disabled={layer.isLocked}
+                            onChange={(event) => {
+                              const value = Number(event.currentTarget.value);
+                              if (Number.isFinite(value))
+                                setElement({
+                                  clipMarginY: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
+                                });
+                            }}
+                          />
+                        </PropertyRow>
+                      </>
+                    )}
+                </>
+              )}
             </>
+          )}
+
+          {parametricShape && (
+            <ParametricShapeProperties
+              key={JSON.stringify([
+                projectId,
+                documentLoadRevision,
+                activeTemplateId,
+                composition.id,
+                layer.id,
+                parametricShape.kind,
+              ])}
+              shape={parametricShape}
+              locked={layer.isLocked}
+              onChange={(parameter, value) => {
+                const current = useProjectStore.getState();
+                const selection = useSelectionStore.getState();
+                if (
+                  current.project.id !== projectId ||
+                  current.documentLoadRevision !== documentLoadRevision ||
+                  useProjectSetStore.getState().activeTemplateId !== activeTemplateId ||
+                  current.activeCompositionId !== composition.id ||
+                  selection.selectedLayerId !== layer.id ||
+                  selection.selectedLayerIds.length !== 1
+                )
+                  return false;
+                const target = current.project.compositions
+                  .find((candidate) => candidate.id === composition.id)
+                  ?.layers.find((candidate) => candidate.id === layer.id);
+                if (target?.isLocked || target?.element.type !== 'path') return false;
+                const shape = target.element.parametricShape;
+                if (shape?.kind !== parametricShape.kind || !Object.hasOwn(shape, parameter))
+                  return false;
+                return setElement({ parametricShape: { ...shape, [parameter]: value } });
+              }}
+            />
           )}
 
           {['rectangle', 'ellipse', 'path'].includes(layer.element.type) && (
@@ -2210,28 +2305,32 @@ export function InspectorPanel() {
                 }
                 onClick={() => usePathEditStore.getState().start(layer.id)}
               >
-                Edit as path
+                {parametricShape ? 'Convert to Path' : 'Edit as path'}
               </button>
             </div>
           )}
           {layer.element.type === 'path' && (
             <>
-              <p className="inspector-hint">
-                Edit points on the canvas with Edit as path, or enter SVG commands below.
-              </p>
-              <PropertyRow
-                help={
-                  "SVG path commands from a path's d attribute. These commands define the vector shape; paste path data rather than a complete SVG document."
-                }
-                className="inspector-row inspector-row-stacked"
-              >
-                <span>Path Data (d)</span>
-                <textarea
-                  rows={3}
-                  value={layer.element.d}
-                  onChange={(e) => setElement({ d: e.target.value })}
-                />
-              </PropertyRow>
+              {!parametricShape && (
+                <>
+                  <p className="inspector-hint">
+                    Edit points on the canvas with Edit as path, or enter SVG commands below.
+                  </p>
+                  <PropertyRow
+                    help={
+                      "SVG path commands from a path's d attribute. These commands define the vector shape; paste path data rather than a complete SVG document."
+                    }
+                    className="inspector-row inspector-row-stacked"
+                  >
+                    <span>Path Data (d)</span>
+                    <textarea
+                      rows={3}
+                      value={layer.element.d}
+                      onChange={(e) => setElement({ d: e.target.value })}
+                    />
+                  </PropertyRow>
+                </>
+              )}
               <PaintEditor
                 layerId={layer.id}
                 onEditShader={() => editLayerShader('fill')}
@@ -2246,24 +2345,26 @@ export function InspectorPanel() {
                 }
                 onChange={(fill) => updateLayerPaint(layer.id, roundedFrame, fill)}
               />
-              <PropertyRow
-                help={
-                  'Rule for filling overlapping path contours. Even-odd commonly creates holes; Nonzero uses contour direction to decide which regions are filled.'
-                }
-                className="inspector-row"
-              >
-                <span>Fill rule</span>
-                <select
-                  aria-label="Path fill rule"
-                  value={layer.element.fillRule}
-                  onChange={(e) =>
-                    setElement({ fillRule: e.target.value as 'nonzero' | 'evenodd' })
+              {!parametricShape && (
+                <PropertyRow
+                  help={
+                    'Rule for filling overlapping path contours. Even-odd commonly creates holes; Nonzero uses contour direction to decide which regions are filled.'
                   }
+                  className="inspector-row"
                 >
-                  <option value="nonzero">Nonzero winding</option>
-                  <option value="evenodd">Even-odd holes</option>
-                </select>
-              </PropertyRow>
+                  <span>Fill rule</span>
+                  <select
+                    aria-label="Path fill rule"
+                    value={layer.element.fillRule}
+                    onChange={(e) =>
+                      setElement({ fillRule: e.target.value as 'nonzero' | 'evenodd' })
+                    }
+                  >
+                    <option value="nonzero">Nonzero winding</option>
+                    <option value="evenodd">Even-odd holes</option>
+                  </select>
+                </PropertyRow>
+              )}
               <PropertyRow
                 help={
                   'Color of the vector path outline. Stroke Width determines whether and how strongly it is drawn.'
@@ -2276,6 +2377,7 @@ export function InspectorPanel() {
                 <ColorInput
                   label="Stroke color"
                   value={layer.element.strokeColor}
+                  disabled={layer.isLocked}
                   onChange={(color) => setElement({ strokeColor: color })}
                   onTokenSelect={(id) => bindDesignToken(layer.id, id, 'strokeColor')}
                 />
@@ -2291,84 +2393,91 @@ export function InspectorPanel() {
                 </span>
                 <input
                   type="number"
-                  value={layer.element.strokeWidth}
-                  onChange={(e) => setElement({ strokeWidth: Number(e.target.value) })}
+                  min={0}
+                  step={0.05}
+                  value={evaluatedStrokeWidth}
+                  disabled={layer.isLocked}
+                  onChange={(e) => setElement({ strokeWidth: Math.max(0, Number(e.target.value)) })}
                 />
               </PropertyRow>
-              <PropertyRow
-                help={
-                  "Width of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed width."
-                }
-                className="inspector-row"
-              >
-                <span>ViewBox Width</span>
-                <input
-                  type="number"
-                  value={layer.element.viewBoxWidth}
-                  onChange={(e) => setElement({ viewBoxWidth: Number(e.target.value) })}
-                />
-              </PropertyRow>
-              <PropertyRow
-                help={
-                  "Height of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed height."
-                }
-                className="inspector-row"
-              >
-                <span>ViewBox Height</span>
-                <input
-                  type="number"
-                  value={layer.element.viewBoxHeight}
-                  onChange={(e) => setElement({ viewBoxHeight: Number(e.target.value) })}
-                />
-              </PropertyRow>
-              <PropertyRow
-                help="Preserve fixed edge bands while stretching the path center, useful for bars with angled ends or fixed corners."
-                className="inspector-row inspector-checkbox-row"
-              >
-                <span>Preserve design</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(layer.element.stretchInsets)}
-                  onChange={(event) =>
-                    setElement({
-                      stretchInsets: event.target.checked
-                        ? { left: 20, right: 20, top: 0, bottom: 0 }
-                        : undefined,
-                    })
-                  }
-                />
-              </PropertyRow>
-              {pathStretchInsets
-                ? (
-                    [
-                      ['left', 'Fixed left'],
-                      ['right', 'Fixed right'],
-                      ['top', 'Fixed top'],
-                      ['bottom', 'Fixed bottom'],
-                    ] as const
-                  ).map(([property, label]) => (
-                    <PropertyRow
-                      help={`${label} source region and destination size in pixels.`}
-                      className="inspector-row"
-                      key={property}
-                    >
-                      <span>{label}</span>
-                      <input
-                        type="number"
-                        min={0}
-                        value={pathStretchInsets[property]}
-                        onChange={(event) =>
-                          setElement({
-                            stretchInsets: {
-                              ...pathStretchInsets,
-                              [property]: Math.max(0, Number(event.target.value)),
-                            },
-                          })
-                        }
-                      />
-                    </PropertyRow>
-                  ))
-                : null}
+              {!parametricShape && (
+                <>
+                  <PropertyRow
+                    help={
+                      "Width of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed width."
+                    }
+                    className="inspector-row"
+                  >
+                    <span>ViewBox Width</span>
+                    <input
+                      type="number"
+                      value={layer.element.viewBoxWidth}
+                      onChange={(e) => setElement({ viewBoxWidth: Number(e.target.value) })}
+                    />
+                  </PropertyRow>
+                  <PropertyRow
+                    help={
+                      "Height of the path's internal SVG coordinate system. It maps the path coordinates into the layer's displayed height."
+                    }
+                    className="inspector-row"
+                  >
+                    <span>ViewBox Height</span>
+                    <input
+                      type="number"
+                      value={layer.element.viewBoxHeight}
+                      onChange={(e) => setElement({ viewBoxHeight: Number(e.target.value) })}
+                    />
+                  </PropertyRow>
+                  <PropertyRow
+                    help="Preserve fixed edge bands while stretching the path center, useful for bars with angled ends or fixed corners."
+                    className="inspector-row inspector-checkbox-row"
+                  >
+                    <span>Preserve design</span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(layer.element.stretchInsets)}
+                      onChange={(event) =>
+                        setElement({
+                          stretchInsets: event.target.checked
+                            ? { left: 20, right: 20, top: 0, bottom: 0 }
+                            : undefined,
+                        })
+                      }
+                    />
+                  </PropertyRow>
+                  {pathStretchInsets
+                    ? (
+                        [
+                          ['left', 'Fixed left'],
+                          ['right', 'Fixed right'],
+                          ['top', 'Fixed top'],
+                          ['bottom', 'Fixed bottom'],
+                        ] as const
+                      ).map(([property, label]) => (
+                        <PropertyRow
+                          help={`${label} source region and destination size in pixels.`}
+                          className="inspector-row"
+                          key={property}
+                        >
+                          <span>{label}</span>
+                          <input
+                            type="number"
+                            min={0}
+                            value={pathStretchInsets[property]}
+                            onChange={(event) =>
+                              setElement({
+                                stretchInsets: {
+                                  ...pathStretchInsets,
+                                  [property]: Math.max(0, Number(event.target.value)),
+                                },
+                              })
+                            }
+                          />
+                        </PropertyRow>
+                      ))
+                    : null}
+                </>
+              )}
             </>
           )}
           {layer.element.type === 'pattern' && (
@@ -2446,7 +2555,58 @@ export function InspectorPanel() {
               {composition.patterns
                 .filter((p) => layer.element.type === 'pattern' && p.id === layer.element.patternId)
                 .map((p) => (
-                  <TilingPatternEditor key={p.id} pattern={p} frameRate={composition.frameRate} />
+                  <div key={p.id}>
+                    {p.cellReveal && (
+                      <PropertyRow
+                        as="div"
+                        className="inspector-row"
+                        help="Move the wave through the shared grid. Each linked pattern layer has its own threshold keys."
+                      >
+                        <span>Reveal threshold</span>
+                        <div className="inspector-animated-value">
+                          <PatternNumberInput
+                            label="Reveal threshold"
+                            step={0.1}
+                            disabled={layer.isLocked}
+                            value={getLayerPropertyValueAtFrame(
+                              layer,
+                              'revealThreshold',
+                              currentFrame,
+                            )}
+                            onChange={(value) => {
+                              if (
+                                !autoKeyframe &&
+                                !isLayerPropertyAnimated(layer, 'revealThreshold')
+                              ) {
+                                setElement({ revealThreshold: value });
+                                return;
+                              }
+                              pauseAtPropertyFrame();
+                              runDiscreteHistoryStep(() => {
+                                const state = useProjectStore.getState();
+                                const id = state.addLayerPropertyKeyframe(
+                                  layer.id,
+                                  'revealThreshold',
+                                  roundedFrame,
+                                );
+                                state.updateLayerPropertyKeyframeValue(
+                                  layer.id,
+                                  'revealThreshold',
+                                  id,
+                                  value,
+                                );
+                                useSelectionStore
+                                  .getState()
+                                  .selectLayerKeyframe(layer.id, id, 'revealThreshold');
+                              }, 'Set reveal threshold');
+                            }}
+                          />
+                          {propertyKeyControl('revealThreshold', 'Reveal threshold')}
+                        </div>
+                      </PropertyRow>
+                    )}
+                    <TilingPatternEditor pattern={p} frameRate={composition.frameRate} />
+                  </div>
                 ))}
             </>
           )}
@@ -2778,6 +2938,10 @@ export function InspectorPanel() {
               const field = composition.dataFields.find(
                 (candidate) => candidate.id === binding.fieldId,
               );
+              const isImageSource = isElementImageSourceBinding(
+                layer.element,
+                binding.targetProperty,
+              );
               const sourcePaths = field
                 ? listFieldLeafPaths(field, { fromArrayItem: field.type === 'array' })
                 : [];
@@ -2785,13 +2949,16 @@ export function InspectorPanel() {
                 <div className="inspector-binding" key={`${binding.targetProperty}:${index}`}>
                   <PropertyRow
                     help={
-                      'Data field that supplies a value during playback. Its default is used unless runtime data overrides it.'
+                      isImageSource
+                        ? 'The field key is the variable name to use in playout data.'
+                        : 'Data field that supplies a value during playback. Its default is used unless runtime data overrides it.'
                     }
                     className="inspector-row"
                   >
                     <span>Field</span>
                     <select
                       aria-label={`Binding ${index + 1} field`}
+                      title={isImageSource ? field?.key : undefined}
                       value={binding.fieldId}
                       onChange={(event) => {
                         const nextField = composition.dataFields.find(
@@ -2823,7 +2990,9 @@ export function InspectorPanel() {
                     >
                       {composition.dataFields.map((field) => (
                         <option key={field.id} value={field.id}>
-                          {field.label || field.key}
+                          {isImageSource && field.label && field.label !== field.key
+                            ? `${field.key} · ${field.label}`
+                            : field.label || field.key}
                         </option>
                       ))}
                     </select>
@@ -2878,7 +3047,17 @@ export function InspectorPanel() {
                             : undefined;
                         const bindings = layer.bindings.map((candidate, candidateIndex) =>
                           candidateIndex === index
-                            ? { ...candidate, targetProperty, valueMap: nextValueMap }
+                            ? {
+                                ...candidate,
+                                targetProperty,
+                                valueMap: nextValueMap,
+                                imageLookup: isElementImageSourceBinding(
+                                  layer.element,
+                                  targetProperty,
+                                )
+                                  ? candidate.imageLookup
+                                  : undefined,
+                              }
                             : candidate,
                         );
                         setLayerBindings(layer.id, bindings);
@@ -2965,12 +3144,23 @@ export function InspectorPanel() {
                               value={mappingValue}
                               onChange={(event) => updateMapping(event.target.value)}
                             />
+                          ) : binding.targetProperty === 'autoFit' ? (
+                            <TextSizingSelect
+                              label={`Binding ${index + 1} map ${option.label}`}
+                              value={mappingValue}
+                              onChange={updateMapping}
+                            />
                           ) : enumOptions ? (
                             <select
                               aria-label={`Binding ${index + 1} map ${option.label}`}
                               value={mappingValue}
                               onChange={(event) => updateMapping(event.target.value)}
                             >
+                              {!enumOptions.some((entry) => entry.value === mappingValue) && (
+                                <option disabled hidden value={mappingValue}>
+                                  {mappingValue}
+                                </option>
+                              )}
                               {enumOptions.map((value) => (
                                 <option key={value.value} value={value.value}>
                                   {value.label}
@@ -2987,6 +3177,14 @@ export function InspectorPanel() {
                         </PropertyRow>
                       );
                     })}
+                  {isImageSource && (
+                    <ImageLookupControl
+                      composition={composition}
+                      layer={layer}
+                      binding={binding}
+                      index={index}
+                    />
+                  )}
                   <div className="inspector-binding-actions">
                     {field?.type === 'select' && (
                       <label className="inspector-binding-mode">
@@ -3312,6 +3510,22 @@ export function InspectorPanel() {
                 </PropertyRow>
               </>
             ) : null}
+            <PropertyRow
+              help="Use this frame as the reference for child positions. Moving, rotating or scaling this layer then transforms its descendants together."
+              className="inspector-row inspector-checkbox-row"
+            >
+              <span>Transform children</span>
+              <input
+                type="checkbox"
+                aria-label="Transform children"
+                disabled={layer.isLocked || layer.isGuide}
+                checked={!!layer.childTransformReference}
+                onChange={(event) => {
+                  const enabled = event.target.checked;
+                  applyLayoutChange(() => setTransformChildren(layer.id, enabled, currentFrame));
+                }}
+              />
+            </PropertyRow>
             <PropertyRow
               help={
                 "Clip child layers at this parent layer's bounds. Use it to keep moving content inside a panel or lower-third background."

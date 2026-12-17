@@ -14,13 +14,15 @@ import {
   OGrafExportCertificationError,
   prepareProjectExportFiles,
 } from './exportPackage';
-import { RUNTIME_PACKAGE_LICENSES } from '@ograf-editor/codegen';
+import { RUNTIME_PACKAGE_LICENSES, validatePackageLayout } from '@ograf-editor/codegen';
 import {
   certificationSeekTimestamps,
   canvasPixelSignatures,
   certifyExportArtifacts,
   certifyProject,
 } from './ografCompatibility';
+import { buildCoordinatedProjectSetArtifacts } from './coordinatedCompile';
+import { createTransitionLogicNewsExample } from '../examples/transitionLogicNews';
 
 it('offers real-time export recovery only for an isolated non-real-time replay failure', () => {
   const replayError =
@@ -43,6 +45,73 @@ it('offers real-time export recovery only for an isolated non-real-time replay f
       checks: [{ ...lifecycle, errors: [...errors, 'load() returned error 500'] }],
     }).nonRealtimeReplayFailed,
   ).toBe(false);
+});
+
+describe('coordinated dock thumbnail integrity', () => {
+  const path = 'assets/dock-thumbnails/template-1.png';
+  const resource = { path, data: 'iVBORw0KGgo=', base64: true, mimeType: 'image/png' };
+
+  function fixture() {
+    const artifacts = buildCoordinatedProjectSetArtifacts(
+      createTransitionLogicNewsExample(1_760_000_000_000),
+    );
+    const discovery = artifacts.manifest.v_ografDiscovery;
+    if (discovery?.kind !== 'package') throw new Error('Expected coordinated discovery catalog.');
+    return { artifacts, child: discovery.catalog.templates[0]! };
+  }
+
+  it('allows a legacy manifest and an existing partial Live mapping', () => {
+    const { artifacts, child } = fixture();
+    expect(validatePackageLayout(artifacts)).toEqual([]);
+    artifacts.manifest.v_ografDockThumbnails = { [child.id]: path };
+    artifacts.resources.push(resource);
+    expect(validatePackageLayout(artifacts)).toEqual([]);
+  });
+
+  it('rejects unknown children and paths outside the packaged thumbnail namespace', () => {
+    const { artifacts, child } = fixture();
+    artifacts.manifest.v_ografDockThumbnails = {
+      unknown: path,
+      [child.id]: 'assets/dock-thumbnails/%2e%2e/other.png',
+    };
+    expect(validatePackageLayout(artifacts)).toEqual([
+      'Dock thumbnail references unknown child template "unknown".',
+      expect.stringContaining(
+        `"${child.name}" (template ID "${child.id}") must use a safe PNG path`,
+      ),
+    ]);
+  });
+
+  it('reports the child whose PNG is missing or unreadable before executing the runtime', async () => {
+    const { artifacts, child } = fixture();
+    artifacts.manifest.v_ografDockThumbnails = { [child.id]: path };
+    const label = `Dock thumbnail for "${child.name}" (template ID "${child.id}")`;
+
+    const missing = await certifyExportArtifacts(artifacts);
+    expect(missing.valid).toBe(false);
+    expect(missing.checks.find((check) => check.id === 'package')?.errors).toEqual([
+      `${label} is missing from the package at "${path}".`,
+    ]);
+
+    artifacts.resources.push(resource);
+    const decode = vi.fn().mockRejectedValue(new Error('Unable to decode truncated PNG'));
+    vi.stubGlobal('createImageBitmap', decode);
+    try {
+      const unreadable = await certifyExportArtifacts(artifacts);
+      expect(decode).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ type: 'image/png' }),
+      );
+      expect(unreadable.valid).toBe(false);
+      expect(unreadable.checks.find((check) => check.id === 'package')?.errors).toEqual([
+        `${label} is not a readable PNG at "${path}".`,
+      ]);
+      expect(unreadable.checks.find((check) => check.id === 'module')?.errors).toEqual([
+        'Not run because project, manifest, or package validation failed.',
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
 
 describe('canvas pixel certification', () => {

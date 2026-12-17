@@ -11,6 +11,7 @@ import {
 } from './loopRendering';
 import { applyCompositionFrameLayout, finishCompositionFrame } from './compositionFrame';
 import type { CompiledModifierContext } from './modifierRendering';
+import { associateRuntimeImageNames } from './runtimeImageNames';
 
 /** Composition-frame keys extend the player; independent local loops retain their own clocks. */
 function descriptorDurationFrames(descriptor: CompiledGraphicDescriptor): number {
@@ -33,6 +34,7 @@ export function buildRuntimeTimeline(
   dataProvider: () => Record<string, unknown> = () => ({}),
   modifierContextProvider?: () => CompiledModifierContext,
 ): FramePlayer {
+  associateRuntimeImageNames(descriptor);
   const renderFrame = (frame: number): void => {
     const elapsedMs = (frame / descriptor.frameRate) * 1000;
     const data = dataProvider();

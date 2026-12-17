@@ -3,12 +3,15 @@ import {
   createCertifiedCoordinatedHtml,
   createCertifiedCoordinatedPackage,
 } from './coordinatedExport';
+import { sha256Hex } from './sha256Hex';
 import { exportFailure } from './certifiedArtifactSave';
 import type { CoordinatedExportRequest } from '@ograf-editor/agent-tools/template-set-storage';
 import {
+  authoredMediaPaint,
   hasElementMediaPaint,
   isMediaPaint,
   normalizeCanvasCrop,
+  randomUuid,
   requireOutputLayer,
   resolveOutputLayer,
   type FieldValue,
@@ -95,7 +98,7 @@ import {
   resetCompositionBackground,
 } from './brandKitStyles';
 
-const epoch = crypto.randomUUID();
+const epoch = randomUuid();
 let revision = 0;
 const unsubscribeProject = useProjectStore.subscribe((state, previous) => {
   if (state.project !== previous.project) revision += 1;
@@ -276,6 +279,7 @@ function snapshot(
           id: set.id,
           name: set.name,
           outputLayer: resolveOutputLayer(set.outputLayer),
+          nodosTextureSlotLabels: set.nodosTextureSlotLabels,
           storage: {
             defaultArchiveMode: 'compact',
             archiveSchemaVersion,
@@ -367,6 +371,13 @@ function snapshot(
   return result;
 }
 
+/** Apply the same live-input routing contract as standalone authoring operations. */
+function authoredBackground(style: BackgroundStyle, kit?: DesignSystem): BackgroundStyle {
+  if (!isMediaPaint(style.paint) || style.paint.source?.kind !== 'live') return style;
+  const previous = kit?.backgrounds?.find((item) => item.id === style.id);
+  return { ...style, paint: authoredMediaPaint(style.paint, previous?.paint) };
+}
+
 export function handleTemplateSetRequest(request: {
   action: 'read' | 'command';
   expectedRevision?: string;
@@ -439,7 +450,7 @@ export function handleTemplateSetRequest(request: {
             typography: [...(set.brandKit.typography ?? []), style],
           });
       } else {
-        const style = operation.style as BackgroundStyle;
+        const style = authoredBackground(operation.style as BackgroundStyle, set.brandKit);
         if (set.brandKit.backgrounds?.some((item) => item.id === style.id))
           updateBackgroundStyle('set', style.id, style);
         else
@@ -491,11 +502,19 @@ export function handleTemplateSetRequest(request: {
       if (operation.asDefault) setDefaultBackgroundStyle(operation.styleId as string | null);
       else applyBackgroundStyle(operation.styleId as string | null);
       break;
-    case 'set_background_paint':
+    case 'set_background_paint': {
+      const editor = useProjectStore.getState();
+      const current = editor.project.compositions.find(
+        (item) => item.id === editor.activeCompositionId,
+      );
+      const paint = operation.paint as Paint | null;
       updateCompositionBackgroundPaint(
-        operation.paint === null ? undefined : (operation.paint as Paint),
+        isMediaPaint(paint) && paint.source?.kind === 'live'
+          ? authoredMediaPaint(paint, current?.backgroundPaint)
+          : (paint ?? undefined),
       );
       break;
+    }
     case 'reset_background':
       resetCompositionBackground();
       break;
@@ -523,9 +542,19 @@ export function handleTemplateSetRequest(request: {
       );
       break;
     }
-    case 'set_brand_kit':
-      replaceSharedBrandKit(operation.brandKit as DesignSystem);
+    case 'set_brand_kit': {
+      const kit = operation.brandKit as DesignSystem;
+      const previous = requireSet().brandKit;
+      replaceSharedBrandKit(
+        kit.backgrounds
+          ? {
+              ...kit,
+              backgrounds: kit.backgrounds.map((style) => authoredBackground(style, previous)),
+            }
+          : kit,
+      );
       break;
+    }
     case 'upsert_brand_token': {
       const set = requireSet();
       if (!set.brandKit) throw new Error('Create the master Brand Kit first.');
@@ -718,8 +747,7 @@ export async function archiveTemplateSetForBridge(
     );
   const buffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(buffer);
-  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-  const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+  const sha256 = await sha256Hex(buffer);
   const chunks: string[] = [];
   for (let offset = 0; offset < bytes.length; offset += 0x6000)
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x6000))));
@@ -769,13 +797,17 @@ export async function exportCoordinatedSetForBridge(
     stage = 'certification';
     const build =
       format === 'html' ? createCertifiedCoordinatedHtml : createCertifiedCoordinatedPackage;
-    const { blob, artifacts, compatibility } = await build(set, getExportProfile(request.profile), {
-      onProgress: (next) => {
-        stage = next;
-        progress.push(next);
-        options.onProgress?.(`Coordinated export: ${next}`);
+    const { blob, artifacts, compatibility, fontWarnings } = await build(
+      set,
+      getExportProfile(request.profile),
+      {
+        onProgress: (next) => {
+          stage = next;
+          progress.push(next);
+          options.onProgress?.(`Coordinated export: ${next}`);
+        },
       },
-    });
+    );
     stage = 'snapshot';
     check();
     stage = 'verification';
@@ -783,8 +815,7 @@ export async function exportCoordinatedSetForBridge(
       throw new Error('Coordinated output exceeds the 64 MiB MCP transfer limit.');
     const buffer = await blob.arrayBuffer();
     const bytes = new Uint8Array(buffer);
-    const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buffer));
-    const sha256 = [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+    const sha256 = await sha256Hex(buffer);
     const chunks: string[] = [];
     for (let offset = 0; offset < bytes.length; offset += 0x6000)
       chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 0x6000))));
@@ -806,6 +837,7 @@ export async function exportCoordinatedSetForBridge(
         .filter((template) => !includedTemplateIds.includes(template.id))
         .map(({ id, name }) => ({ id, name })),
       certification: compatibility,
+      ...(fontWarnings?.length ? { fontWarnings } : {}),
       archiveBase64: chunks.join(''),
       archiveBytes: bytes.length,
       sha256,

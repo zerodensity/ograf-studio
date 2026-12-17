@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { AgentAreaReference } from '@ograf-editor/agent-tools/chat-references';
+import { randomUuid } from '@ograf-editor/scene-model';
 import { useProjectStore } from '../state/projectStore';
 import { useTimelineStore } from '../state/timelineStore';
 import { useAgentBridgeStatus } from '../state/agentBridge';
@@ -307,7 +308,7 @@ export function AreaReferenceCapture({
                 clearDrawing();
                 event.currentTarget.releasePointerCapture(event.pointerId);
                 if (selection && selection.rect.width >= 2 && selection.rect.height >= 2) {
-                  const id = crypto.randomUUID();
+                  const id = randomUuid();
                   setAreas((current) =>
                     [...current, { id, ...selection, instruction: '' }].slice(0, maxAreas),
                   );

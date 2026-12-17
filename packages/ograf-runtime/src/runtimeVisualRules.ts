@@ -6,6 +6,7 @@ import {
   firedVisualRuleDataRules,
   firedVisualRuleEventRules,
   interpolateVisualRuleValue,
+  isElementImageSourceBinding,
   isVisualRuleEdgeDataRule,
   isLayerRuleProperty,
   isVisualRuleSideEffectAction,
@@ -16,6 +17,7 @@ import {
   mergeVisualRuleEffects,
   parseEffectProperty,
   readElementDataValue,
+  resolveEmbeddedImageNameSource,
   releaseVisualRuleOverrides,
   visualRuleConditions,
   visualRuleConditionsHold,
@@ -45,6 +47,7 @@ import type {
 } from '@ograf-editor/ograf-types';
 import { runtimeCollectionItemSelection } from './runtimeCollections';
 import { resolveLayerBindingEffects, resolveLayerBindingElement } from './runtimeBindings';
+import { runtimeImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
 import type { RuntimePointerPosition } from './runtimePointer';
 
 type RuntimeData = Record<string, unknown>;
@@ -156,14 +159,39 @@ function isEffectProperty(property: string): boolean {
   return property === 'dropShadowColor' || Boolean(parseEffectProperty(property));
 }
 
+function resolveRuleImageSources(
+  layer: CompiledLayer,
+  effect: RuntimeVisualRuleEffect | null | undefined,
+  imageNameSources?: RuntimeImageNameSources,
+): RuntimeVisualRuleEffect | undefined {
+  if (!effect?.imageLookups) return effect ?? undefined;
+  const { imageLookups, ...resolved } = effect;
+  const properties = { ...effect.properties };
+  const transitionFrames = { ...effect.transitionFrames };
+  for (const [property, mode] of Object.entries(imageLookups)) {
+    if (mode !== 'embedded-name' || !isElementImageSourceBinding(layer.element, property)) continue;
+    const source = resolveEmbeddedImageNameSource(
+      properties[property],
+      imageNameSources ?? runtimeImageNames(layer),
+    );
+    if (source === undefined) {
+      delete properties[property];
+      delete transitionFrames[property];
+    } else properties[property] = source;
+  }
+  return { ...resolved, properties, transitionFrames };
+}
+
 export function resolveVisualRuleElement(
   layer: CompiledLayer,
   data: RuntimeData,
   element: Element = layer.element,
   effect: RuntimeVisualRuleEffect | null | undefined = visualRuleEffectFor(layer, data),
+  imageNameSources?: RuntimeImageNameSources,
 ): Element {
   let resolved = element;
-  for (const [property, value] of Object.entries(effect?.properties ?? {})) {
+  const resolvedEffect = resolveRuleImageSources(layer, effect, imageNameSources);
+  for (const [property, value] of Object.entries(resolvedEffect?.properties ?? {})) {
     if (isEffectProperty(property)) continue;
     try {
       resolved = applyElementDataValue(resolved, property, value);
@@ -285,6 +313,7 @@ export class RuntimeVisualRules {
   readonly #frameRate: number;
   readonly #baseTransform: ((layer: CompiledLayer, at: number) => LayerTransform) | undefined;
   readonly #dataKeysByTarget = new Map<string, Set<string>>();
+  readonly #namedImageTargets = new Set<string>();
   #overrides = new Map<string, VisualRuleEffect>();
   #hovered = new Set<string>();
   #hoverEntries = new Set<CompiledLayerVisualRule>();
@@ -317,6 +346,15 @@ export class RuntimeVisualRules {
           if (!isVisualRuleStateAction(action)) continue;
           for (const target of visualRuleActionTargets(this.engine, action, host.layerId, rule)) {
             if (target !== host.layerId) targeted.add(target);
+            const targetLayer = this.#layers.get(target);
+            if (
+              rule.enabled &&
+              action.type === 'property' &&
+              action.imageLookup === 'embedded-name' &&
+              targetLayer &&
+              isElementImageSourceBinding(targetLayer.element, action.targetProperty)
+            )
+              this.#namedImageTargets.add(target);
             const byTarget = this.#dataKeysByTarget.get(target) ?? new Set<string>();
             for (const key of keys) byTarget.add(key);
             this.#dataKeysByTarget.set(target, byTarget);
@@ -448,6 +486,29 @@ export class RuntimeVisualRules {
       rule: fired.rule,
       ...(fired.entered ? { sideEffectsOnly: true } : {}),
     }));
+  }
+
+  /** Predicts image selection for decoding before committing a coordinated data update. */
+  previewImageRuleEffects(
+    previous: RuntimeData,
+    current: RuntimeData,
+  ): ReadonlyMap<string, VisualRuleEffect | null> | undefined {
+    if (!this.#namedImageTargets.size) return undefined;
+    previous = this.#withPointer(previous);
+    current = this.#withPointer(current);
+    const states = collectVisualRuleStates(this.engine, current, this.#hovered);
+    const overrides = releaseVisualRuleOverrides(
+      this.engine,
+      this.#overrides,
+      { data: previous, hovered: this.#hovered },
+      { data: current, hovered: this.#hovered },
+    );
+    return new Map(
+      [...this.#namedImageTargets].map((target) => [
+        target,
+        mergeVisualRuleEffects(states.get(target), overrides.get(target)) ?? null,
+      ]),
+    );
   }
 
   /** A coordinated template starts Off: matching data actions become active on its first Take. */
@@ -594,7 +655,11 @@ export class RuntimeVisualRules {
     const next = new Map<string, VisualRuleEffect>();
     for (const layerId of new Set([...states.keys(), ...this.#overrides.keys()])) {
       const merged = mergeVisualRuleEffects(states.get(layerId), this.#overrides.get(layerId));
-      if (merged) next.set(layerId, merged);
+      const layer = this.#layers.get(layerId);
+      if (!layer) continue;
+      // Store image URLs in the shown effect so transitions cannot reuse unresolved names.
+      const resolved = resolveRuleImageSources(layer, merged);
+      if (resolved) next.set(layerId, resolved);
     }
     for (const layerId of new Set([...next.keys(), ...this.#shown.keys()])) {
       const layer = this.#layers.get(layerId);

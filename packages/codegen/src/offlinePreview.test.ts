@@ -48,6 +48,11 @@ describe('self-contained offline OGraf preview', () => {
         '',
       ) +
         '\n' +
+        readFileSync(
+          new URL('../../ui-kit/src/playoutImageFile.js', import.meta.url),
+          'utf8',
+        ).replace(/^export /gm, '') +
+        '\n' +
         "function isPreviewPresented(viewport) { return viewport?.hasAttribute('data-preview-overlay') === true; }" +
         '\n' +
         controlsRuntime +

@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <title>OGraf Live Preview</title>
+    <script>
+      // The output link is on air in a browser source and the dock link sits in a narrow panel:
+      // mark them before the first paint.
+      if (location.pathname.startsWith('/output/')) document.documentElement.dataset.output = '';
+      else if (location.pathname === '/dock/' || new URLSearchParams(location.search).has('dock'))
+        document.documentElement.dataset.dock = '';
+    </script>
     <link rel="stylesheet" href="./preview-controls.css" />
     <style>
       @font-face {
@@ -27,6 +34,14 @@
         --bg-panel-raised: #353535;
         --mono: ui-monospace, Consolas, monospace;
       }
+      /* On air: only the graphic, over whatever the browser source is layered on. */
+      :root[data-output],
+      :root[data-output] #layout {
+        background: transparent;
+      }
+      :root[data-output] :is(#shared-pointer, #feedback, #controls) {
+        display: none !important;
+      }
       #layout {
         margin: 0;
         box-sizing: border-box;
@@ -38,8 +53,15 @@
         place-content: center;
         overflow: hidden;
       }
-      #stage > div {
+      :is(#stage, #preview-stage) > div {
         width: min(100vw, var(--graphic-width, 100vw)) !important;
+      }
+      /* The dock's own preview copy and the two monitor names show only beside it. */
+      #preview-stage,
+      #dock-templates,
+      #dock-workflow-toolbar,
+      .monitor-caption {
+        display: none;
       }
       #stage[data-switching='true'] > * {
         visibility: hidden;
@@ -89,6 +111,531 @@
         min-width: 0;
         resize: vertical;
       }
+      /* The Dock shows Preview on its own or alongside Program. */
+      :root[data-dock] #layout {
+        display: grid;
+        /* Keep the monitor columns in place and give only the selected edge a sidebar. */
+        grid-template-columns: var(--dock-rail-width, 0px) minmax(0, 1fr) minmax(0, 1fr) 0;
+        grid-template-rows: auto auto auto auto minmax(0, 1fr);
+        align-items: stretch;
+        justify-items: stretch;
+      }
+      :root[data-dock] #layout[data-templates-position='right'] {
+        grid-template-columns: 0 minmax(0, 1fr) minmax(0, 1fr) var(--dock-rail-width, 0px);
+      }
+      :root[data-dock] #stage {
+        position: relative;
+        inset: auto;
+        grid-area: 3 / 2 / auto / 4;
+      }
+      :root[data-dock] #layout[data-preview] #stage {
+        grid-column: 3;
+        border-left: 1px solid #2a2f38;
+      }
+      :root[data-dock] #layout:where([data-preview], [data-dock-workflow='single']) #preview-stage {
+        position: relative;
+        display: grid;
+        place-content: center;
+        overflow: hidden;
+        grid-area: 3 / 2;
+      }
+      :root[data-dock] #layout[data-preview] .monitor-caption,
+      :root[data-dock] #layout[data-dock-workflow='single'] .monitor-caption {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 6px;
+        margin: 0;
+        padding: 3px 6px;
+        border-top: 2px solid;
+        background: #14181f;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+      }
+      .monitor-caption > span {
+        color: #c2c8d3;
+        font: 400 11px var(--mono);
+        letter-spacing: 0;
+        text-transform: none;
+        white-space: nowrap;
+      }
+      /* The monitor names carry each copy's state, so the pop-up's own heading is not needed. */
+      :root[data-dock] #layout[data-preview] .preview-fullscreen-data-heading,
+      :root[data-dock] #layout[data-dock-workflow='single'] .preview-fullscreen-data-heading {
+        display: none;
+      }
+      #dock-transport {
+        display: none;
+      }
+      :root[data-dock] #dock-transport:not(:empty) {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+      }
+      #layout:is([data-dock-workflow='single'], :not([data-preview])) #dock-transport {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      #dock-transport > .deck-row {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-row: 1;
+        align-content: start;
+        min-width: 0;
+        gap: 4px;
+      }
+      #dock-transport > [data-deck='preview'] {
+        grid-column: 1;
+      }
+      #dock-transport > .deck-row[data-deck='program'] {
+        grid-column: -2 / -1;
+      }
+      #dock-transport :is(.dock-transport-update, #dock-program-take) {
+        grid-column: 1 / -1;
+      }
+      #dock-transport button {
+        min-width: 0;
+        white-space: normal;
+      }
+      #preview-caption {
+        grid-area: 2 / 2;
+        color: #7fdc97;
+      }
+      #program-caption {
+        grid-area: 2 / 3;
+        color: #ff8f8f;
+      }
+      :root[data-dock] #feedback {
+        grid-area: 4 / 2 / auto / 4;
+        margin: 6px;
+        max-height: min(20vh, 96px);
+        overflow: auto;
+        overflow-wrap: anywhere;
+      }
+      :root[data-dock] #controls {
+        position: static;
+        grid-area: 5 / 2 / auto / 4;
+        min-height: 0;
+        width: auto;
+        max-height: none;
+        border: 0;
+        border-top: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 0;
+        background: #14181f;
+        box-shadow: none;
+        backdrop-filter: none;
+      }
+      /* A narrow dock wraps a long field name instead of cutting its end off. */
+      :root[data-dock] #controls .preview-data-row > span:first-child {
+        padding: 3px 5px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      :root[data-dock] #move-controls {
+        pointer-events: none;
+      }
+      :root[data-dock] :is(#move-controls > span, #fullscreen, #controls-hint) {
+        display: none !important;
+      }
+      :root[data-dock] #layout[data-role='operator'] #dock-workflow-toolbar {
+        display: flex;
+        grid-area: 1 / 2 / auto / 4;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 4px 10px;
+        min-width: 0;
+        padding: 3px 6px;
+        border-bottom: 1px solid #343c49;
+        background: #1b2028;
+        font-size: 11px;
+      }
+      #dock-workflow-toolbar > label {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        min-width: 0;
+      }
+      #dock-workflow-toolbar select {
+        box-sizing: border-box;
+        max-width: 100%;
+        min-width: 0;
+        height: 22px;
+        padding: 1px 4px;
+        border: 1px solid #58616d;
+        border-radius: 2px;
+        background: #252d38;
+        color: inherit;
+        font: inherit;
+      }
+      #dock-workflow {
+        width: 152px;
+      }
+      #dock-templates-position {
+        width: 68px;
+      }
+      #layout:not([data-templates]) #dock-templates-position-control {
+        display: none;
+      }
+      #dock-workflow-toolbar select:focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 1px;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'] :is(#preview-stage, #preview-caption) {
+        grid-column: 2 / 4;
+      }
+      :root[data-dock]
+        #layout[data-dock-workflow='single']
+        :is(#stage, #program-caption, #shared-pointer) {
+        display: none !important;
+      }
+      :root[data-dock] #layout[data-templates='expanded'] {
+        --dock-rail-width: var(--dock-templates-width, 164px);
+      }
+      :root[data-dock] #layout[data-templates='collapsed'] {
+        --dock-rail-width: 30px;
+      }
+      :root[data-dock] #dock-templates {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        grid-area: 1 / 1 / -1 / 2;
+        min-width: 0;
+        min-height: 0;
+        overflow: hidden;
+        background: #1b2028;
+        border-right: 1px solid #343c49;
+      }
+      :root[data-dock] #layout[data-templates-position='right'] #dock-templates {
+        grid-column: 4;
+        border-right: 0;
+        border-left: 1px solid #343c49;
+      }
+      #dock-templates-toggle {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        flex: 0 0 auto;
+        width: 100%;
+        min-height: 28px;
+        padding: 4px 6px;
+        border: 0;
+        border-bottom: 1px solid #343c49;
+        color: inherit;
+        background: #252d38;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      #dock-template-list {
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+        padding: 5px;
+      }
+      #layout[data-templates='expanded'] #dock-templates {
+        padding-right: 8px;
+      }
+      #layout[data-templates='expanded'][data-templates-position='right'] #dock-templates {
+        padding-right: 0;
+        padding-left: 8px;
+      }
+      #dock-templates-resize {
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: 8px;
+        box-sizing: border-box;
+        border-left: 1px solid #343c49;
+        background: #252d38;
+        cursor: col-resize;
+        touch-action: none;
+      }
+      #layout[data-templates-position='right'] #dock-templates-resize {
+        left: 0;
+        right: auto;
+        border-left: 0;
+        border-right: 1px solid #343c49;
+      }
+      #dock-templates-resize:is(:hover, :focus-visible, :active) {
+        background: var(--accent);
+      }
+      #layout[data-templates='collapsed']
+        :is(#dock-template-list, .dock-templates-label, #dock-templates-resize) {
+        display: none;
+      }
+      .dock-template-lane {
+        margin: 0 0 8px;
+      }
+      .dock-template-lane > h2 {
+        margin: 0 0 4px;
+        font-size: 11px;
+        overflow-wrap: anywhere;
+        color: #b9c4d4;
+      }
+      .dock-template-card {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        box-sizing: border-box;
+        width: 100%;
+        margin: 0 0 5px;
+        padding: 4px;
+        border: 1px solid #3d4653;
+        border-radius: 3px;
+        background: #252b35;
+        color: inherit;
+        font: inherit;
+        text-align: left;
+        cursor: pointer;
+      }
+      .dock-template-card[data-selected='true'] {
+        border-color: var(--accent);
+        background: #253c4b;
+      }
+      .dock-template-card:disabled {
+        opacity: 0.6;
+        cursor: default;
+      }
+      :is(.dock-template-card, #dock-templates-toggle):focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: -2px;
+      }
+      .dock-template-image {
+        display: block;
+        width: 100%;
+        height: 66px;
+        object-fit: contain;
+        background: repeating-conic-gradient(#303640 0% 25%, #252b35 0% 50%) 0 / 12px 12px;
+      }
+      .dock-template-name {
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      .dock-template-status {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 2px 5px;
+        font-size: 10px;
+      }
+      .dock-template-status [data-deck='preview'] {
+        color: #7fdc97;
+      }
+      .dock-template-status [data-deck='program'] {
+        color: #ff8f8f;
+      }
+      .dock-staged-copy {
+        position: absolute;
+        inset: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .dock-native-deck > legend {
+        overflow-wrap: anywhere;
+      }
+      .dock-native-action-fields {
+        display: contents;
+      }
+      #dock-program-take,
+      #layout[data-dock-workflow='single'] .dock-lane-take {
+        width: 100%;
+        border-color: #bc6767;
+        background: #603139;
+      }
+      :is(.dock-color-field, .dock-number-field) {
+        display: flex;
+        align-items: center;
+        gap: 3px;
+        min-width: 0;
+        margin: 2px 4px;
+      }
+      .dock-color-field {
+        flex-wrap: wrap;
+      }
+      #controls :is(.dock-color-field, .dock-number-field) input {
+        box-sizing: border-box;
+        min-width: 0;
+        height: 22px;
+        margin: 0;
+        padding: 1px 4px;
+        border: 1px solid #58616d;
+        border-radius: 2px;
+        background: #171d25;
+        color: inherit;
+        font: inherit;
+      }
+      #controls .dock-color-field .dock-color-swatch {
+        flex: 0 0 26px;
+        width: 26px;
+        padding: 0;
+        cursor: pointer;
+      }
+      .dock-color-hex {
+        flex: 1 1 64px;
+        width: 64px;
+      }
+      .dock-color-opacity {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        flex: 0 0 62px;
+        min-width: 0;
+      }
+      .dock-color-alpha {
+        width: 100%;
+      }
+      #controls .dock-number-field .dock-number-slider {
+        flex: 1 1 30px;
+        width: 30px;
+        padding: 0;
+        accent-color: var(--accent);
+        cursor: pointer;
+      }
+      .dock-number-value {
+        flex: 0 1 70px;
+        width: 70px;
+      }
+      #controls :is(.dock-color-field, .dock-number-field) [aria-invalid='true'] {
+        border-color: #ef9185;
+      }
+      :is(.dock-color-swatch, .dock-number-slider)[data-unset='true'] {
+        opacity: 0.5;
+      }
+      /* Single monitor keeps the shared graphic mounted, but displays only Preview.
+         Measure the space left by Templates, including when the rail is on the right. */
+      #dock-workspace,
+      #dock-playback {
+        display: contents;
+      }
+      .dock-deck-heading {
+        display: none;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] #dock-workspace {
+        container: dock / inline-size;
+        display: grid;
+        min-width: 0;
+        min-height: 0;
+        grid-area: 2 / 2 / -1 / 4;
+        grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+        grid-template-rows: auto auto auto minmax(0, 1fr);
+        background: #14181f;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] {
+        grid-template-rows: auto minmax(0, 1fr);
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] #preview-caption {
+        grid-area: 1 / 1 / auto / -1;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] #preview-stage {
+        grid-area: 2 / 1 / auto / -1;
+        background: #000;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] #feedback {
+        grid-area: 3 / 1 / auto / -1;
+      }
+      :root[data-dock] #layout[data-dock-workflow='single'][data-role='operator'] #controls {
+        grid-area: 4 / 1 / auto / -1;
+        min-width: 0;
+      }
+      #layout[data-dock-workflow='single'] #dock-transport > .deck-row {
+        grid-column: 1;
+        grid-row: auto;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: 4px;
+      }
+      #layout[data-dock-workflow='single'] #dock-transport .deck-row > button {
+        flex: 1 1 74px;
+        padding-inline: 4px;
+      }
+      #layout[data-dock-workflow='single'] #dock-transport .deck-row > .dock-lane-take {
+        flex-basis: 106px;
+      }
+      #layout[data-dock-workflow='single'] .dock-deck-heading {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        flex: 0 0 100%;
+        min-width: 0;
+        gap: 6px;
+        font-size: 11px;
+      }
+      .dock-deck-heading strong {
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .dock-deck-heading span {
+        color: #c2c8d3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      [data-deck='preview'] .dock-deck-heading strong {
+        color: #7fdc97;
+      }
+      [data-deck='program'] .dock-deck-heading strong {
+        color: #ff8f8f;
+      }
+      #layout[data-dock-workflow='single'] #dock-transport > [data-deck='program'] {
+        border-top: 1px solid #343c49;
+        padding-top: 6px;
+      }
+      #layout[data-dock-workflow='single'] #lane-status {
+        display: none;
+      }
+      @container dock (max-width: 279px) {
+        #operator-fields .preview-data-row:not(:has(> input[type='checkbox'])) {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        #operator-fields .preview-data-row > span:first-child {
+          height: auto;
+          border-right: 0;
+        }
+      }
+      @container dock (min-width: 660px) {
+        :root[data-dock]
+          #layout[data-dock-workflow='single'][data-role='operator']
+          :is(#preview-caption, #preview-stage, #feedback) {
+          grid-column-end: 2;
+        }
+        :root[data-dock] #layout #controls:not([hidden]),
+        #controls > .preview-popup-body:not([hidden]) {
+          display: contents;
+        }
+        #dock-playback {
+          display: flex;
+          flex-direction: column;
+          grid-area: 4 / 1;
+          min-width: 0;
+          overflow: auto;
+          padding: 8px;
+          gap: 6px;
+          border-top: 1px solid #343c49;
+        }
+        #operator-fields {
+          grid-area: 1 / 2 / -1 / 3;
+          min-width: 0;
+          overflow: auto;
+          align-content: start;
+          grid-auto-rows: max-content;
+          padding: 0 9px 9px;
+          border-left: 1px solid #343c49;
+          background: #171d25;
+        }
+        #operator-fields::before {
+          content: 'Properties';
+          position: sticky;
+          top: 0;
+          z-index: 1;
+          padding: 4px 0;
+          font-weight: 700;
+          background: #171d25;
+        }
+        #operator-fields:empty::after {
+          content: 'No editable properties';
+          color: #adb9c9;
+        }
+      }
       [hidden] {
         display: none !important;
       }
@@ -96,40 +643,86 @@
     <script type="module" src="./shared-playout.js"></script>
   </head>
   <body id="layout" class="preview-stage-wrap" data-preview-overlay>
-    <main id="stage" aria-label="Graphic output" tabindex="0"></main>
-    <span id="shared-pointer" aria-hidden="true" hidden></span>
-    <div id="feedback">
-      <h1 id="title">OGraf Live Preview</h1>
-      <p id="status" role="status">Connecting…</p>
-      <p id="error" role="alert" hidden></p>
-      <button id="retry-preview" type="button" hidden>Retry preview</button>
+    <div id="dock-workflow-toolbar" role="toolbar" aria-label="Dock view">
+      <label>
+        <span>View</span>
+        <select id="dock-workflow">
+          <option value="dual">Preview + Program</option>
+          <option value="single">Single monitor</option>
+        </select>
+      </label>
+      <label id="dock-templates-position-control">
+        <span>Templates</span>
+        <select id="dock-templates-position" aria-label="Templates pane position">
+          <option value="left">Left</option>
+          <option value="right">Right</option>
+        </select>
+      </label>
     </div>
-    <aside id="controls" class="preview-fullscreen-data" aria-label="Playout controls" hidden>
-      <div class="preview-popup-body">
-        <header class="preview-fullscreen-data-heading">
-          <button
-            id="move-controls"
-            class="preview-controls-drag-handle"
-            type="button"
-            title="Drag to move"
-          >
-            <span aria-hidden="true">⠿</span><strong>Preview controls</strong>
-          </button>
-          <span id="preview-step" class="preview-step-indicator">Off air</span>
-          <button id="fullscreen" type="button">Fullscreen</button>
-        </header>
-        <label id="viewer-sync-control" class="preview-data-row" hidden>
-          <span>Sync viewers</span>
-          <input id="sync-viewers" type="checkbox" checked />
-        </label>
-        <p id="independent-status" class="preview-fullscreen-data-note" hidden>
-          Independent preview
-        </p>
-        <div id="operator-fields"></div>
-        <p class="preview-fullscreen-data-note">
-          Right-click for controls · Drag to move · D toggles · Escape exits.
-        </p>
-      </div>
+    <aside id="dock-templates" aria-label="Templates" hidden>
+      <button
+        id="dock-templates-toggle"
+        type="button"
+        aria-expanded="true"
+        aria-controls="dock-template-list"
+        title="Collapse templates"
+      >
+        <span id="dock-templates-chevron" aria-hidden="true">◀</span>
+        <strong class="dock-templates-label">Templates</strong>
+      </button>
+      <div id="dock-template-list"></div>
+      <div
+        id="dock-templates-resize"
+        role="separator"
+        tabindex="0"
+        aria-label="Resize Templates pane"
+        aria-orientation="vertical"
+        aria-controls="dock-templates"
+        title="Drag to resize Templates"
+      ></div>
     </aside>
+    <div id="dock-workspace">
+      <p id="preview-caption" class="monitor-caption">Preview <span id="preview-state"></span></p>
+      <p id="program-caption" class="monitor-caption">Program <span id="program-state"></span></p>
+      <section id="preview-stage" aria-label="Preview"></section>
+      <main id="stage" aria-label="Graphic output" tabindex="0"></main>
+      <span id="shared-pointer" aria-hidden="true" hidden></span>
+      <div id="feedback">
+        <h1 id="title">OGraf Live Preview</h1>
+        <p id="status" role="status">Connecting…</p>
+        <p id="error" role="alert" hidden></p>
+        <button id="retry-preview" type="button" hidden>Retry preview</button>
+      </div>
+      <aside id="controls" class="preview-fullscreen-data" aria-label="Playout controls" hidden>
+        <div class="preview-popup-body">
+          <header class="preview-fullscreen-data-heading">
+            <button
+              id="move-controls"
+              class="preview-controls-drag-handle"
+              type="button"
+              title="Drag to move"
+            >
+              <span aria-hidden="true">⠿</span><strong>Preview controls</strong>
+            </button>
+            <span id="preview-step" class="preview-step-indicator">Off air</span>
+            <button id="fullscreen" type="button">Fullscreen</button>
+          </header>
+          <div id="dock-playback">
+            <div id="dock-transport"></div>
+            <label id="viewer-sync-control" class="preview-data-row" hidden>
+              <span>Sync viewers</span>
+              <input id="sync-viewers" type="checkbox" checked />
+            </label>
+            <p id="independent-status" class="preview-fullscreen-data-note" hidden>
+              Independent preview
+            </p>
+          </div>
+          <div id="operator-fields" aria-label="Properties"></div>
+          <p id="controls-hint" class="preview-fullscreen-data-note">
+            Right-click for controls · Drag to move · D toggles · Escape exits.
+          </p>
+        </div>
+      </aside>
+    </div>
   </body>
 </html>

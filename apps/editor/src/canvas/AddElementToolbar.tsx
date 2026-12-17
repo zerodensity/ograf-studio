@@ -3,8 +3,13 @@ import { ColorInput } from '../components/ColorInput';
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { ImagePicker } from '../components/ImagePicker';
-import { defaultTransformFor, parseLottieJson } from '@ograf-editor/scene-model';
+import {
+  defaultTransformFor,
+  parseLottieJson,
+  type ParametricShapeKind,
+} from '@ograf-editor/scene-model';
 import { useActiveComposition, useProjectStore, type NewLayerKind } from '../state/projectStore';
+import { groupLayers, ungroupLayers } from '../state/layerCommands';
 import { useSelectionStore } from '../state/selectionStore';
 import { useTimelineStore } from '../state/timelineStore';
 import { isPersistentGroupSelection } from './groupSelection';
@@ -12,6 +17,7 @@ import { arrangeSelectedLayers, type LayerArrangeAction } from '../state/layerZO
 import './AddElementToolbar.css';
 import { usePatternDialogStore } from '../state/patternDialogStore';
 import { runDiscreteHistoryStep } from '../state/historyStore';
+import { ShapeToolButton } from './ShapeToolButton';
 import { useCanvasBackdropStore, type CanvasBackdropMode } from '../state/canvasBackdropStore';
 import { onAirFrame } from '../state/onAirFrame';
 import { canvasInsertion } from './canvasInsertion';
@@ -40,6 +46,17 @@ const KINDS: { kind: NewLayerKind; label: string }[] = [
   { kind: 'image-sequence', label: 'Image Sequence' },
 ];
 
+const SHAPE_ALTERNATIVES: Record<
+  'rectangle' | 'ellipse',
+  Array<{ kind: ParametricShapeKind; label: string }>
+> = {
+  rectangle: [
+    { kind: 'polygon', label: 'Polygon' },
+    { kind: 'star', label: 'Star' },
+  ],
+  ellipse: [{ kind: 'donut', label: 'Donut' }],
+};
+
 function ElementIcon({ kind }: { kind: NewLayerKind }) {
   return (
     <svg className="element-tool-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -53,6 +70,18 @@ function ElementIcon({ kind }: { kind: NewLayerKind }) {
       )}
       {kind === 'rectangle' && <rect x="3.5" y="5" width="17" height="14" rx="1.4" />}
       {kind === 'ellipse' && <ellipse cx="12" cy="12" rx="8.5" ry="6.8" />}
+      {kind === 'donut' && (
+        <>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="4.25" />
+        </>
+      )}
+      {kind === 'polygon' && (
+        <polygon points="12,3.5 19.36,7.75 19.36,16.25 12,20.5 4.64,16.25 4.64,7.75" />
+      )}
+      {kind === 'star' && (
+        <polygon points="12,3.5 14.5,8.56 20.08,9.37 16.04,13.31 17,18.88 12,16.25 7,18.88 7.96,13.31 3.92,9.37 9.5,8.56" />
+      )}
       {kind === 'text' && (
         <>
           <path d="M4 5.5h16M12 5.5v13M8.2 18.5h7.6" />
@@ -202,8 +231,6 @@ export function AddElementToolbar() {
   const alignLayers = useProjectStore((s) => s.alignLayers);
   const distributeLayers = useProjectStore((s) => s.distributeLayers);
   const reorderLayers = useProjectStore((s) => s.reorderLayers);
-  const groupLayers = useProjectStore((s) => s.groupLayers);
-  const ungroupLayers = useProjectStore((s) => s.ungroupLayers);
   const select = useSelectionStore((s) => s.select);
   const selectMany = useSelectionStore((s) => s.selectMany);
   const selectedLayerIds = useSelectionStore((s) => s.selectedLayerIds);
@@ -221,6 +248,12 @@ export function AddElementToolbar() {
 
   const canArrange = (action: LayerArrangeAction) =>
     arrangementFor(action).some((layerId, index) => layerId !== orderedLayerIds[index]);
+
+  const addPlacedLayer = (kind: NewLayerKind, label: string) => {
+    const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
+    const placement = canvasInsertion(root, composition, kind, selectedLayerIds, currentFrame);
+    runDiscreteHistoryStep(() => select(addLayer(kind, placement)), `Add ${label}`);
+  };
 
   const importLottie = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -331,49 +364,55 @@ export function AddElementToolbar() {
         <option value="countdown">Countdown</option>
       </select>
       <div className="element-tools" role="group" aria-label="Add element">
-        {KINDS.map(({ kind, label }) => (
-          <button
-            key={kind}
-            type="button"
-            className="element-tool-button"
-            data-editor-shortcuts="allow"
-            aria-label={`Add ${label}`}
-            title={`Add ${label}`}
-            data-tooltip={label}
-            onClick={() => {
-              if (kind === 'image') {
-                const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
-                const placement = canvasInsertion(
-                  root,
-                  composition,
-                  kind,
-                  selectedLayerIds,
-                  currentFrame,
-                );
-                const size = defaultTransformFor(kind);
-                setImagePlacement({
-                  position: { x: placement.x + size.width / 2, y: placement.y + size.height / 2 },
-                  groupId: placement.groupId,
-                  parentId: placement.parentId,
-                });
-                setImagePickerOpen(true);
-              } else if (kind === 'pattern') usePatternDialogStore.getState().open();
-              else {
-                const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
-                const placement = canvasInsertion(
-                  root,
-                  composition,
-                  kind,
-                  selectedLayerIds,
-                  currentFrame,
-                );
-                runDiscreteHistoryStep(() => select(addLayer(kind, placement)), `Add ${label}`);
-              }
-            }}
-          >
-            <ElementIcon kind={kind} />
-          </button>
-        ))}
+        {KINDS.map(({ kind, label }) =>
+          kind === 'rectangle' || kind === 'ellipse' ? (
+            <ShapeToolButton
+              key={kind}
+              label={label}
+              addDefault={() => addPlacedLayer(kind, label)}
+              items={[{ kind, label }, ...SHAPE_ALTERNATIVES[kind]].map((shape) => ({
+                id: shape.kind,
+                label: shape.label,
+                icon: <ElementIcon kind={shape.kind} />,
+                onSelect: () => addPlacedLayer(shape.kind, shape.label),
+              }))}
+            >
+              <ElementIcon kind={kind} />
+            </ShapeToolButton>
+          ) : (
+            <button
+              key={kind}
+              type="button"
+              className="element-tool-button"
+              data-editor-shortcuts="allow"
+              aria-label={`Add ${label}`}
+              title={`Add ${label}`}
+              data-tooltip={label}
+              onClick={() => {
+                if (kind === 'image') {
+                  const root = toolbarRef.current?.closest('.canvas-stage') ?? null;
+                  const placement = canvasInsertion(
+                    root,
+                    composition,
+                    kind,
+                    selectedLayerIds,
+                    currentFrame,
+                  );
+                  const size = defaultTransformFor(kind);
+                  setImagePlacement({
+                    position: { x: placement.x + size.width / 2, y: placement.y + size.height / 2 },
+                    groupId: placement.groupId,
+                    parentId: placement.parentId,
+                  });
+                  setImagePickerOpen(true);
+                } else if (kind === 'pattern') usePatternDialogStore.getState().open();
+                else addPlacedLayer(kind, label);
+              }}
+            >
+              <ElementIcon kind={kind} />
+            </button>
+          ),
+        )}
         <button
           type="button"
           className="element-tool-button"

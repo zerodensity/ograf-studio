@@ -100,6 +100,34 @@ describe('layer editing commands', () => {
     expect(firstCopy.element).toEqual(source.element);
   });
 
+  it.each([true, false])(
+    'keeps duplicated parent and mask IDs independent on reopen (grouped %s)',
+    (grouped) => {
+      const s = useProjectStore.getState();
+      const face = s.addLayer('rectangle'),
+        rim = s.addLayer('ellipse'),
+        mask = s.addLayer('rectangle');
+      s.setLayerParent(rim, face);
+      s.setLayerParent(mask, face);
+      s.setLayerMask(rim, { sourceLayerId: mask, mode: 'alpha', inverted: false });
+      if (grouped) s.groupLayers([face, rim, mask]);
+      s.setTransformChildren(face, true, 0);
+      const [second, band, clip] = s.duplicateLayers([face]);
+      const layer = (id: string) => activeComposition().layers.find((item) => item.id === id)!;
+      const start = getLayerTransformAtFrame(layer(second!), 0);
+      const local = getLayerTransformAtFrame(layer(band!), 0);
+      s.updateLayerTransform(second!, 0, { x: start.x + 80, width: start.width / 2, rotation: 35 });
+      const saved = JSON.parse(JSON.stringify(useProjectStore.getState().project));
+      s.loadProject(saved);
+      expect(layer(second!).childTransformReference).toMatchObject(start);
+      expect(layer(clip!).parentId).toBe(second);
+      expect(layer(band!).mask?.sourceLayerId).toBe(clip);
+      expect(getLayerTransformAtFrame(layer(band!), 0)).toEqual(local);
+      expect(getLayerTransformAtFrame(layer(face), 0)).toEqual(start);
+      expect(getLayerTransformAtFrame(layer(second!), 0).x).toBe(start.x + 80);
+    },
+  );
+
   it('duplicates a complete persistent group at the exact authored position', () => {
     const store = useProjectStore.getState();
     const parentId = store.addLayer('rectangle');

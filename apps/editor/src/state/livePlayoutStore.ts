@@ -6,7 +6,7 @@ import {
   type LivePlayoutOperation,
 } from '@ograf-editor/agent-tools/playout';
 import type { CoordinatedPlayoutSnapshot } from '@ograf-editor/ograf-types';
-import type { TransitionLogicDefinition } from '@ograf-editor/scene-model';
+import { randomUuid, type TransitionLogicDefinition } from '@ograf-editor/scene-model';
 import {
   createCoordinatedPreviewRuntime,
   runCoordinatedPreviewCommand,
@@ -45,7 +45,7 @@ export interface LivePlayoutState {
   snapshot: CoordinatedPlayoutSnapshot | null;
   recentCommands: LivePlayoutCommandStatus[];
 }
-const epoch = crypto.randomUUID();
+const epoch = randomUuid();
 let revision = 0;
 export const useLivePlayoutStore = create<LivePlayoutState>(() => ({
   sessionId: null,
@@ -162,7 +162,7 @@ async function loadSource(source: ProjectSetDocument): Promise<void> {
     runtime = next;
     sourceStamp = stamp;
     useLivePlayoutStore.setState({
-      sessionId: crypto.randomUUID(),
+      sessionId: randomUuid(),
       loading: false,
       sourceSetId: source.id,
       sourceSetName: source.name,
@@ -298,7 +298,7 @@ function admitCommand(input: unknown, requestId: string, expectedRevision?: stri
 
 export function runLivePlayoutCommand(operation: LivePlayoutOperation): Promise<void> {
   try {
-    return admitCommand(operation, crypto.randomUUID()).completion;
+    return admitCommand(operation, randomUuid()).completion;
   } catch (cause) {
     useLivePlayoutStore.setState({ error: cause instanceof Error ? cause.message : String(cause) });
     return Promise.reject(cause);

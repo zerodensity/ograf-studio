@@ -266,6 +266,8 @@ function installFrameCueLog(graphic) {
   const fpsBadge = document.getElementById('fps-overlay');
   const fpsToggle = document.getElementById('fps-enabled');
   const objectUrls = [];
+  const imageFileNames = new Map();
+  const imageReads = new Map();
   let graphic;
   let nodosBinding;
   let moduleUrl;
@@ -497,7 +499,103 @@ function installFrameCueLog(graphic) {
     parent.appendChild(group);
     return group;
   }
-  function fieldRows(parent, properties, values, onChange, prefix) {
+  function abortOfflineImageReads(parent) {
+    for (const [row, request] of imageReads) {
+      if (parent && !parent.contains(row)) continue;
+      request.abort();
+      imageReads.delete(row);
+    }
+  }
+  function addOfflineImagePicker(row, input, value, schema, name, context, onPick) {
+    const group = document.createElement('span');
+    group.className = 'preview-image-input';
+    const fileInput = document.createElement('input');
+    fileInput.type = 'file';
+    const extensions = schema.gddOptions?.extensions;
+    fileInput.accept =
+      (Array.isArray(extensions) &&
+        extensions
+          .filter((extension) => typeof extension === 'string' && /^\.?[a-z0-9]+$/i.test(extension))
+          .map((extension) => extension.replace(/^\.?/, '.'))
+          .join(',')) ||
+      PLAYOUT_IMAGE_FILE_ACCEPT;
+    fileInput.hidden = true;
+    fileInput.setAttribute('aria-label', `Local image for ${name}`);
+    const choose = button('Choose image…', () => fileInput.click());
+    choose.setAttribute('aria-label', `Choose image for ${name}`);
+    const status = document.createElement('small');
+    status.setAttribute('role', 'status');
+    const selectedName = imageFileNames.get(value);
+    let selectedStatus =
+      selectedName || (String(value).startsWith('data:image/') ? 'Embedded image' : '');
+    if (selectedStatus) input.value = '';
+    input.placeholder = 'Image URL';
+    const showStatus = (message, isError = false) => {
+      status.textContent = message;
+      status.title = message;
+      status.hidden = !message;
+      status.className = isError ? 'preview-image-error' : '';
+    };
+    showStatus(selectedStatus);
+    input.addEventListener('input', () => {
+      abortOfflineImageReads(row);
+      selectedStatus = '';
+      showStatus(selectedStatus);
+      choose.removeAttribute('aria-busy');
+    });
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files?.[0];
+      fileInput.value = '';
+      if (!file) return;
+      abortOfflineImageReads(row);
+      const request = new AbortController();
+      imageReads.set(row, request);
+      choose.setAttribute('aria-busy', 'true');
+      showStatus(`Loading ${file.name}…`);
+      let objectUrl;
+      let retained = false;
+      const current = () =>
+        !disposed &&
+        row.isConnected &&
+        imageReads.get(row) === request &&
+        context.isCurrent?.() !== false;
+      try {
+        const picked = await readPlayoutImageFile(file, document, {
+          signal: request.signal,
+          makeObjectUrl: (image) => (objectUrl = URL.createObjectURL(image)),
+        });
+        if (!current()) return;
+        // Scheduled replay can return to any previously selected file during this preview.
+        objectUrls.push(objectUrl);
+        imageFileNames.set(picked.value, picked.name);
+        retained = true;
+        input.value = '';
+        input.setAttribute('aria-invalid', 'false');
+        selectedStatus = picked.name;
+        showStatus(selectedStatus);
+        onPick(picked.value);
+      } catch (error) {
+        if (current()) {
+          const message = error?.message || String(error);
+          showStatus(message, true);
+          say(message, true);
+        }
+      } finally {
+        if (objectUrl && !retained) URL.revokeObjectURL(objectUrl);
+        if (imageReads.get(row) === request) {
+          if (!current()) showStatus(selectedStatus);
+          choose.removeAttribute('aria-busy');
+          imageReads.delete(row);
+        }
+      }
+    });
+    group.appendChild(input);
+    group.appendChild(choose);
+    group.appendChild(fileInput);
+    group.appendChild(status);
+    row.appendChild(group);
+  }
+  function fieldRows(parent, properties, values, onChange, prefix, imageContext) {
     for (const [key, schema] of Object.entries(properties || {})) {
       if (!schema || schema.hidden === true) continue;
       const path = [...(prefix || []), key];
@@ -507,10 +605,15 @@ function installFrameCueLog(graphic) {
       value = valueFor(schema, value);
       if (schema.type === 'object' && schema.properties) {
         const group = heading(parent, schema.title || key);
-        fieldRows(group, schema.properties, values, onChange, path);
+        fieldRows(group, schema.properties, values, onChange, path, imageContext);
         continue;
       }
-      const label = document.createElement('label');
+      const imageField =
+        imageContext &&
+        schema.type === 'string' &&
+        schema.gddType === 'file-path/image-path' &&
+        !Array.isArray(schema.enum);
+      const label = document.createElement(imageField ? 'div' : 'label');
       label.className = 'row preview-data-row';
       if (schema.description) label.title = schema.description;
       const text = document.createElement('span');
@@ -648,6 +751,19 @@ function installFrameCueLog(graphic) {
           color.appendChild(percent);
         }
         label.appendChild(color);
+      } else if (imageField) {
+        addOfflineImagePicker(
+          label,
+          input,
+          value,
+          schema,
+          schema.title || key,
+          imageContext,
+          (next) => {
+            setPath(values, path, next);
+            onChange(path, next);
+          },
+        );
       } else label.appendChild(input);
       parent.appendChild(label);
     }
@@ -655,9 +771,16 @@ function installFrameCueLog(graphic) {
   function showData(schema, initial) {
     if (!schema?.properties) return;
     const group = heading(dataPanel, 'Data');
-    fieldRows(group, schema.properties, initial, (path, value) => {
-      run('Data update', () => call('updateAction', { data: patchFor(path, value, initial) }));
-    });
+    fieldRows(
+      group,
+      schema.properties,
+      initial,
+      (path, value) => {
+        run('Data update', () => call('updateAction', { data: patchFor(path, value, initial) }));
+      },
+      undefined,
+      {},
+    );
   }
   function showLanes(slotSchema, initial) {
     const group = heading(lanes, 'Playout transitions');
@@ -804,6 +927,7 @@ function installFrameCueLog(graphic) {
         renderedSelection = selectedId;
         for (const detail of section.querySelectorAll('details[data-form-key]'))
           expanded.set(detail.dataset.stateId, detail.open);
+        abortOfflineImageReads(section);
         section.replaceChildren();
         const makeForm = (stateId, onAir) => {
           const formSchema = stateSchema(stateId);
@@ -824,16 +948,27 @@ function installFrameCueLog(graphic) {
           dataStatus.textContent = onAir ? 'On air' : 'Next';
           summary.appendChild(dataStatus);
           detail.appendChild(summary);
-          fieldRows(detail, fields, values, (path, value) => {
-            const patch = patchFor(path, value, values);
-            staged(stateId, patch);
-            if (!onAir) {
-              say(`${laneName} data staged for the next Take.`);
-              return;
-            }
-            attempted.set(stateId, JSON.stringify(drafts.get(stateId)));
-            run(`Update ${laneName}`, () => updateLane(stateId, patch));
-          });
+          fieldRows(
+            detail,
+            fields,
+            values,
+            (path, value) => {
+              const patch = patchFor(path, value, values);
+              staged(stateId, patch);
+              if (!onAir) {
+                say(`${laneName} data staged for the next Take.`);
+                return;
+              }
+              attempted.set(stateId, JSON.stringify(drafts.get(stateId)));
+              run(`Update ${laneName}`, () => updateLane(stateId, patch));
+            },
+            undefined,
+            {
+              isCurrent: () =>
+                select.value === stateId &&
+                (selectionFor(graphic.getPlayoutSnapshot?.())?.stateId === stateId) === onAir,
+            },
+          );
           section.appendChild(detail);
         };
         if (selectedId) makeForm(selectedId, selectedId === active?.stateId);
@@ -969,6 +1104,7 @@ function installFrameCueLog(graphic) {
   async function cleanup() {
     if (disposed) return;
     disposed = true;
+    abortOfflineImageReads();
     fpsMonitor?.dispose();
     fpsMonitor = undefined;
     fpsToggle.removeEventListener('change', refreshFpsVisibility);

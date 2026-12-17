@@ -3,6 +3,33 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { normalizeTicker, getTickerLayout, sampleTicker } from './ticker';
 
 export const MAX_TICKER_PLAYBACK_INSTANCES = 2048;
+/**
+ * A speed change starts this long after its update and the crawl keeps its pace until then.
+ * The new pace is then already drawn when it starts, so no frame steps or stands still.
+ */
+export const TICKER_SPEED_CHANGE_LEAD_MS = 100;
+/** Distance travelled over time: `speedBefore` up to the anchor, `speed` from the anchor on. */
+export interface TickerMotion {
+  anchorTime: number;
+  anchorTravel: number;
+  speed: number;
+  speedBefore: number;
+}
+export function tickerTravelAt(motion: TickerMotion, time: number): number {
+  const speed = time < motion.anchorTime ? motion.speedBefore : motion.speed;
+  return motion.anchorTravel + ((time - motion.anchorTime) * speed) / 1000;
+}
+/** Change pace after the lead without moving the crawl. A change still waiting is replaced. */
+export function changeTickerSpeed(motion: TickerMotion, time: number, speed: number): TickerMotion {
+  if (speed === motion.speed) return motion;
+  const speedBefore = time < motion.anchorTime ? motion.speedBefore : motion.speed;
+  return {
+    anchorTime: time + TICKER_SPEED_CHANGE_LEAD_MS,
+    anchorTravel: tickerTravelAt(motion, time) + (TICKER_SPEED_CHANGE_LEAD_MS * speedBefore) / 1000,
+    speed,
+    speedBefore,
+  };
+}
 
 /** A version is content plus its inherited shaping context, never an item ID alone. */
 export function tickerItemRevision(
@@ -48,6 +75,7 @@ export interface TickerPlaybackSample {
   translation: number;
   offset: number;
   period: number;
+  motion: TickerMotion;
 }
 export interface TickerPlaybackOptions {
   /** Prepare well before the item can reach the viewport. Defaults to two seconds, at least 128 px. */
@@ -81,8 +109,7 @@ interface UpdateEvent {
 interface Core {
   element: TickerElement;
   width: number;
-  anchorTime: number;
-  anchorTravel: number;
+  motion: TickerMotion;
   lastTime: number;
   preparedThrough: number;
   passes: Pass[];
@@ -114,7 +141,7 @@ function periodOf(element: TickerElement) {
   return element.items.reduce((total, item) => total + item.width + element.gap, 0);
 }
 function travelAt(core: Core, time: number) {
-  return core.anchorTravel + ((time - core.anchorTime) * core.element.speedPixelsPerSecond) / 1000;
+  return tickerTravelAt(core.motion, time);
 }
 function lead(state: TickerPlaybackState, preparation: boolean) {
   const speed = state.core.element.speedPixelsPerSecond;
@@ -166,8 +193,12 @@ function makeCore(element: TickerElement, width: number, time: number): Core {
   return {
     element,
     width,
-    anchorTime: time,
-    anchorTravel: 0,
+    motion: {
+      anchorTime: time,
+      anchorTravel: 0,
+      speed: element.speedPixelsPerSecond,
+      speedBefore: element.speedPixelsPerSecond,
+    },
     lastTime: time,
     preparedThrough: time,
     passes,
@@ -208,6 +239,7 @@ export function cloneTickerPlayback(state: TickerPlaybackState): TickerPlaybackS
     options: { ...state.options },
     core: {
       ...state.core,
+      motion: { ...state.core.motion },
       element: clone(state.core.element),
       passes: clone(state.core.passes),
       previous: new Map([...state.core.previous].map(([id, value]) => [id, clone(value)])),
@@ -389,10 +421,9 @@ function applyUpdate(
     core.width !== width;
   if (!feedChanged) {
     // A transport speed or stationary fade/background adjustment must not retire prepared
-    // future copies or change their admission order. Anchor distance before changing speed.
+    // future copies or change their admission order.
     core.element = element;
-    core.anchorTravel = travel;
-    core.anchorTime = time;
+    core.motion = changeTickerSpeed(core.motion, time, element.speedPixelsPerSecond);
     return;
   }
   core.generation++;
@@ -439,8 +470,7 @@ function applyUpdate(
   core.element = element;
   core.versions = new Map(element.items.map((item) => [item.id, candidate(item, element, '')]));
   core.width = width;
-  core.anchorTravel = travel;
-  core.anchorTime = time;
+  core.motion = changeTickerSpeed(core.motion, time, element.speedPixelsPerSecond);
   const order = flowItems(element);
   const last = core.passes.at(-1);
   const anchorIndex = last ? order.findIndex((item) => item.id === last.item.id) : -1;
@@ -522,5 +552,6 @@ export function sampleTickerPlayback(
     translation,
     offset: translation,
     period: periodOf(core.element),
+    motion: { ...core.motion },
   };
 }

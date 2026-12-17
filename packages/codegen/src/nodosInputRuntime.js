@@ -23,6 +23,8 @@ function createNodosInputBinding(contract, initialData, report) {
       liveMediaElementTag,
       class extends HTMLElement {
         getFrame() {
+          // Another layer or template may bind a Nodos pin with this same name.
+          if (this.dataset.inputType === 'other') return null;
           return targets.get(this.dataset.sourceTag)?.shadowRoot?.querySelector('canvas') ?? null;
         }
       },

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { FieldValue } from '@ograf-editor/scene-model';
 import { useEditorWindow } from '../layout/EditorWindow';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { useFitZoom } from '../canvas/useFitZoom';
 import { transparencyCheckerboardStyle } from '../canvas/compositionBackground';
 import { useProjectStore } from '../state/projectStore';
@@ -352,6 +353,7 @@ export function PresenterPanel() {
               />
             </div>
           </div>
+          <TextFitNotice target={stageRef} session={live.sessionId} />
           {(!live.sessionId || (!live.onAir && !live.busy)) && (
             <div className="template-preview-empty">
               <span>
@@ -427,6 +429,8 @@ export function PresenterPanel() {
               {live.fields.length > 0 ? (
                 <fieldset disabled={live.loading}>
                   <PreviewDataFields
+                    scopeKey={JSON.stringify([live.sessionId, live.selectedEntryId])}
+                    disabled={live.loading}
                     fields={live.fields}
                     values={dataDraft}
                     onChange={(key, value) => {

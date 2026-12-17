@@ -7,6 +7,7 @@ import {
   createTextElement,
   createImageElement,
   createImageSequenceElement,
+  createPathElement,
   getPaintAtFrame,
   paintToCss,
   type LayerAnimationTracks,
@@ -152,6 +153,7 @@ class FakeElement {
 
 const document = {
   createElement: (tag: string): FakeElement => new FakeElement(tag.toUpperCase(), document),
+  createElementNS: (_namespace: string, tag: string): FakeElement => document.createElement(tag),
 };
 const dom = (element: FakeElement) => element as unknown as HTMLElement;
 
@@ -161,6 +163,38 @@ const stopTracks: LayerAnimationTracks = {
     { id: 'end', frame: 10, value: 0.5, easing: 'linear' },
   ],
 };
+
+describe('path stroke rendering', () => {
+  beforeEach(() => vi.stubGlobal('document', document));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it.each([false, true])(
+    'updates the same SVG nodes through zero and back (sliced: %s)',
+    (sliced) => {
+      const host = document.createElement('div');
+      const path = createPathElement({
+        strokeColor: '#abc123',
+        ...(sliced ? { stretchInsets: { top: 8, bottom: 8, left: 8, right: 8 } } : {}),
+      });
+      const track: LayerAnimationTracks = {
+        strokeWidth: [
+          { id: 'start', frame: 0, value: 0, easing: 'linear' },
+          { id: 'end', frame: 10, value: 2.5, easing: 'linear' },
+        ],
+      };
+      renderElementContent(dom(host), path);
+      const paths = host.querySelectorAll('path');
+      expect(paths).toHaveLength(sliced ? 9 : 1);
+      for (const frame of [5, 10, 0, 5]) {
+        applyAnimatedPaint(dom(host), track, frame);
+        for (const node of paths) {
+          expect(node.getAttribute('stroke-width')).toBe(String(frame / 4));
+          expect(node.getAttribute('stroke')).toBe(frame ? '#abc123' : 'none');
+        }
+      }
+    },
+  );
+});
 
 describe('content opacity across a re-render', () => {
   beforeEach(() => vi.stubGlobal('document', document));
@@ -211,6 +245,102 @@ describe('gradient glyph clipping across paint sampling', () => {
     Reflect.deleteProperty(document, 'body');
     Reflect.deleteProperty(document, 'createRange');
     Reflect.deleteProperty(document, 'fonts');
+    Reflect.deleteProperty(document, 'defaultView');
+  });
+
+  it('uses fractional auto-size dimensions and checks loaded fonts before flagging overflow', async () => {
+    const host = document.createElement('div');
+    host.clientWidth = 213;
+    host.clientHeight = 64;
+    let naturalWidth = 181.34375;
+    const listeners = new Map<string, () => void>();
+    Object.assign(document, {
+      defaultView: {
+        getComputedStyle: (node: FakeElement) => ({
+          width: node === host ? '213.34375px' : `${naturalWidth}px`,
+          height: '64px',
+        }),
+      },
+      fonts: {
+        status: 'loaded',
+        ready: Promise.resolve(),
+        addEventListener: (name: string, callback: () => void) => listeners.set(name, callback),
+        removeEventListener: (name: string) => listeners.delete(name),
+      },
+    });
+    renderElementContent(
+      dom(host),
+      createTextElement({
+        autoFit: 'auto-size',
+        content: 'OSLO',
+        fontSize: 64,
+        textSizing: { paddingLeft: 18, paddingRight: 14, maxWidth: 181.34375 },
+      }),
+    );
+    await Promise.resolve();
+    const text = host.firstElementChild!;
+    expect(text.dataset.ografFitOverflow).toBe('false');
+    expect(text.style.left).toBe('18px');
+    const changed = vi.fn();
+    Object.assign(text, { dispatchEvent: changed });
+    naturalWidth = 205;
+    listeners.get('loadingdone')!();
+    listeners.get('loadingdone')!();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed.mock.calls[0]![0].type).toBe('ograf-text-fit-status');
+    expect(text.dataset.ografFitOverflow).toBe('true');
+    expect(text.style.transform).toBe('scale(1, 1)');
+    const removed = vi.fn();
+    Object.assign(host, { dispatchEvent: removed });
+    disposeElementContent(dom(host));
+    await Promise.resolve();
+    expect(removed).toHaveBeenCalledOnce();
+    expect(listeners.size).toBe(0);
+  });
+
+  it('starts a horizontal refit from the shaped text each time, preserving its baseline', () => {
+    const host = document.createElement('div');
+    host.clientWidth = 320;
+    host.clientHeight = 84;
+    Object.assign(document, {
+      defaultView: {
+        getComputedStyle: (node: FakeElement) =>
+          node === host
+            ? {}
+            : {
+                width: node.textContent === 'OSLO' ? '200px' : '400px',
+                height: '64px',
+              },
+      },
+    });
+    for (const word of ['OSLO', 'COPENHAGEN', 'OSLO']) {
+      renderElementContent(
+        dom(host),
+        createTextElement({
+          content: word,
+          autoFit: 'horizontal-fit',
+          textSizing: { maxWidth: 280 },
+          fontSize: 64,
+          letterSpacing: 2,
+          textAlign: 'right',
+          verticalAlign: 'middle',
+          baselineShift: 4,
+        }),
+      );
+      const text = host.firstElementChild!;
+      const long = word === 'COPENHAGEN';
+      expect(text.style).toMatchObject({
+        top: '14px',
+        left: long ? '40px' : '120px',
+        transform: long ? 'scale(0.7, 1)' : 'scale(1, 1)',
+        fontSize: '64px',
+        letterSpacing: '2px',
+        whiteSpace: 'pre',
+        overflow: 'visible',
+      });
+      expect(text.textContent).toBe(word);
+    }
+    disposeElementContent(dom(host));
   });
 
   it('keeps transparent images and image sequences clear of host-page image backgrounds', () => {

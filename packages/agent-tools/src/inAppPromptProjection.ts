@@ -12,6 +12,7 @@ export const STRIPPED_IN_APP_GUIDANCE = [
   '## Template sets and cropping',
   'Template-set operations require the connected editor.',
   './references/template-sets-and-crops.md',
+  './references/setup.md',
   'editor.connected',
   'editor.responsive',
   'certificationReady',
@@ -71,7 +72,7 @@ function projectSource(source: string): string {
     .map((paragraph) =>
       paragraph
         // The in-app agent has tools, not access to the distributable skill's relative files.
-        .replace(/\[([^\]]+)\]\(\.\/references\/[^)]+\)/g, '$1')
+        .replace(/\[([^\]]+)\]\(\.\/[^)]+\)/g, '$1')
         .replace(/[ \t]+/g, ' ')
         .trim(),
     )

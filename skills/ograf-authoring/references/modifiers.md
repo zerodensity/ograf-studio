@@ -1,5 +1,50 @@
 # Smart layout modifiers
 
+## Text sizing
+
+Read `elementSchemas.text` in `ograf_get_capabilities` with `sections:["elements"]`.
+Use one mode in **Properties → Text sizing**. The separate **Maximum Text Width** limits
+content in pixels. Clear it for no extra cap. Reserve room inside a plate with **Text padding (px)**.
+The smaller of the cap and the box width minus side padding wins. Top and bottom padding
+reduce usable height. Text aligns within that area.
+
+| Mode                              | When to choose it                                                                                                                                                                             |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Horizontal Fit · `horizontal-fit` | Default for new single-line text. Long names compress horizontally. Short names, height and baseline stay unchanged. Optional `minScaleX` is a ratio (0.8 means 80%). Leave unset by default. |
+| Auto Size Box · `auto-size`       | Keep type size and move the box edges around the text alignment anchor. The optional cap limits content width without reducing the type.                                                      |
+| Shrink to Fit · `shrink-to-fit`   | Scale both axes down together only if needed. Set `wrap:true` to reflow lines.                                                                                                                |
+| Fit to Width · `fit-to-width`     | Increase or decrease both axes proportionally. Fixed height can limit enlargement.                                                                                                            |
+
+Both proportional modes use the element's `minFontSize` in pixels. Use `widthOnly:true`
+to ignore the height constraint. A minimum or a capped Auto Size Box can leave overflow.
+Inspect Studio and Preview warnings and review the full text. Warnings stay off Program.
+Check the longest value, empty text, a short value again and a mixed-language sample after
+the font loads. Check hold, live update and exit in the actual renderer.
+
+For MCP creation, use `add_layer.element`. For edits, read the layer first. The following
+changes a 320 × 84 px title. Thirty pixels on either side leave 260 px, even with a 280 px cap.
+
+```json
+{
+  "type": "update_element",
+  "layerId": "TITLE_ID",
+  "patch": {
+    "autoFit": "horizontal-fit",
+    "textSizing": { "maxWidth": 280, "paddingLeft": 30, "paddingRight": 30 }
+  }
+}
+```
+
+Supply the complete `textSizing` object when editing it. Preserve any other active options.
+Omit `maxWidth` to remove the cap. Insets are `paddingLeft`, `paddingRight`, `paddingTop`
+and `paddingBottom`. Do not add a second fitting modifier. Leave old Fixed, Ellipsis,
+two-axis Squeeze and Max Text Width stacks as saved until the designer selects a replacement.
+An explicit switch disables the old width modifier. Review its animation and bindings first.
+Use Shrink to Fit with Width only for equivalent proportional width limits. Text paths and
+crawls keep their own layout.
+
+## Smart layout
+
 Discover `elements` capabilities and inspect the composition before authoring. `modifiers` in the
 capability result lists types, numeric ranges, `staticParameters` and `splinePath` controls;
 project reads with `include:["elements"]` retain
@@ -36,10 +81,9 @@ Create the title, backing and logo first, then use their returned IDs:
 ```json
 [
   {
-    "type": "add_modifier",
+    "type": "update_element",
     "layerId": "TITLE_ID",
-    "modifierType": "max-text-width",
-    "params": { "maxWidth": 720, "mode": "squeeze" }
+    "patch": { "autoFit": "auto-size", "textSizing": { "maxWidth": 720 } }
   },
   {
     "type": "add_modifier",
@@ -71,8 +115,8 @@ Create the title, backing and logo first, then use their returned IDs:
 
 Auto Size preserves its authored anchor; position the backing intentionally or add Follow to
 position it relative to the title. Size and Follow can coexist on the same object when their
-dependencies do not cycle. Squeeze changes horizontal glyph scale only; Shrink scales both axes
-and respects `minFontSize`, so a legibility floor can prevent complete fitting.
+dependencies do not cycle. This chain sizes the backing around an Auto Size Box. A fixed-width
+title with Horizontal Fit keeps its box and is usually best with a fixed backing.
 
 For Hide on Empty use source `{kind:"layer",layerId:"TEXT_ID",property:"content"}` or
 `{kind:"field",fieldId:"FIELD_ID",sourcePath:[]}`. Image layers use property `src`. An omitted
@@ -158,7 +202,7 @@ under an outside container are arranged as children too.
   owning the same axis are rejected. Stacking order
   does not override dependency order or change layer paint order.
 - Auto Size/Follow geometry owners cannot simultaneously be driven by Auto Layout or a Motion Path
-  in this milestone. Max Text Width can participate in Auto Layout.
+  in this milestone. Existing Max Text Width modifiers can participate in Auto Layout.
 - Guide references cannot export. Retarget/remove consumers before deleting referenced artwork.
 - Components and copied groups remap internal references. Saving/copying a subgroup reference is
   rejected if flattening the existing component group would silently widen its membership.

@@ -4,7 +4,7 @@ import {
   compileDescriptor,
   discoveryModuleErrors,
   EXPORTED_RESOURCE_URLS_KEY,
-  validatePackageLayout,
+  inspectPackageLayout,
   type ExportArtifacts,
   type ExportProfile,
 } from '@ograf-editor/codegen';
@@ -18,13 +18,18 @@ import type {
 } from '@ograf-editor/ograf-types';
 import {
   lottiePlayerFrameAtTime,
+  randomUuid,
   getElementShaderPaints,
   type Composition,
   type Element,
   type Project,
 } from '@ograf-editor/scene-model';
 import { validateManifest } from '@ograf-editor/validation';
-import { createCertificationResourceUrls } from './certificationResources';
+import {
+  createCertificationResourceUrls,
+  decodePackagedDockThumbnails,
+} from './certificationResources';
+import { sha256Hex } from './sha256Hex';
 import { awaitExportOperation } from './exportAbort';
 import {
   certificationMethodTiming,
@@ -244,10 +249,7 @@ export async function canvasPixelSignatures(
   // Take every snapshot in the same synchronous turn before hashing can yield to rendering.
   const signatures = await Promise.all(
     snapshots.map(async ({ width, height, pixels }) => {
-      const digest = await crypto.subtle.digest('SHA-256', pixels as Uint8Array<ArrayBuffer>);
-      const hash = [...new Uint8Array(digest)]
-        .map((value) => value.toString(16).padStart(2, '0'))
-        .join('');
+      const hash = await sha256Hex(pixels);
       return `${width}x${height}:${hash}`;
     }),
   );
@@ -282,7 +284,7 @@ export async function importModuleInRealm(
   signal?: AbortSignal,
 ): Promise<{ default?: CustomElementConstructor }> {
   signal?.throwIfAborted();
-  const resultKey = `__ografCertification_${crypto.randomUUID().replaceAll('-', '_')}`;
+  const resultKey = `__ografCertification_${randomUuid().replaceAll('-', '_')}`;
   const eventName = `${resultKey}_ready`;
   return new Promise((resolve, reject) => {
     const script = realm.document.createElement('script');
@@ -790,7 +792,7 @@ async function validateModuleAndLifecycle(
     );
     if (moduleErrors.length) return { moduleErrors, lifecycleErrors };
 
-    const tagName = `ograf-compatibility-${crypto.randomUUID()}`;
+    const tagName = `ograf-compatibility-${randomUuid()}`;
     realm.window.customElements.define(tagName, graphicModule.default);
     const methodProbe = realm.document.createElement(tagName) as CallableGraphic;
     const requiredMethods: (keyof Graphic)[] = [
@@ -1059,7 +1061,9 @@ export async function certifyExportArtifacts(
   }
   const projectErrors = [...artifacts.projectErrors, ...policyErrors];
   const manifestErrors = validateManifest(artifacts.manifest).errors;
-  const packageErrors = validatePackageLayout(artifacts);
+  const { errors: packageErrors, dockThumbnails } = inspectPackageLayout(artifacts);
+  if (!manifestErrors.length && !packageErrors.length && dockThumbnails.length)
+    packageErrors.push(...(await decodePackagedDockThumbnails(dockThumbnails, signal)));
   const staticChecksPassed =
     artifacts.valid &&
     manifestErrors.length === 0 &&

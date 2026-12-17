@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PATTERN_PRESETS,
+  CELL_SHAPES,
+  CELL_EASINGS,
+  createCellReveal,
   createTilingPattern,
+  type PatternCellReveal,
   getPatternPresetPatch,
   patternRows,
   type PatternSymbol,
@@ -29,7 +33,17 @@ function SymbolPreview({ symbol }: { symbol: PatternSymbol }) {
   );
 }
 
-function NumberControl({
+interface PatternNumberProps {
+  label: string;
+  value: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  disabled?: boolean;
+  onChange: (value: number) => void;
+}
+
+export function PatternNumberInput({
   label,
   value,
   min,
@@ -37,17 +51,7 @@ function NumberControl({
   step = 1,
   disabled = false,
   onChange,
-  hint,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  disabled?: boolean;
-  onChange: (value: number) => void;
-  hint?: string;
-}) {
+}: PatternNumberProps) {
   const formatted = String(Number(value.toFixed(3)));
   const [draft, setDraft] = useState(formatted);
   useEffect(() => setDraft(formatted), [formatted]);
@@ -55,7 +59,10 @@ function NumberControl({
     if (draft === formatted) return;
     const number = Number(draft);
     if (draft.trim() && Number.isFinite(number)) {
-      const next = Math.max(min, Math.min(max, step === 1 ? Math.round(number) : number));
+      const next = Math.max(
+        min ?? -Infinity,
+        Math.min(max ?? Infinity, step === 1 ? Math.round(number) : number),
+      );
       if (Math.abs(next - value) > 1e-6) onChange(next);
       // A rejected shared-resource edit must not leave an uncommitted number displayed here.
       // Successful writes deliver the new formatted prop through the effect above.
@@ -63,22 +70,28 @@ function NumberControl({
     } else setDraft(formatted);
   };
   return (
+    <input
+      type="number"
+      aria-label={label}
+      value={draft}
+      min={min}
+      max={max}
+      step={step}
+      disabled={disabled}
+      onChange={(event) => setDraft(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') event.currentTarget.blur();
+      }}
+    />
+  );
+}
+
+function NumberControl({ hint, ...props }: PatternNumberProps & { hint?: string }) {
+  return (
     <label className="pattern-control" title={hint}>
-      <span>{label}</span>
-      <input
-        type="number"
-        aria-label={`Pattern ${label}`}
-        value={draft}
-        min={min}
-        max={max}
-        step={step}
-        disabled={disabled}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={commit}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') event.currentTarget.blur();
-        }}
-      />
+      <span>{props.label}</span>
+      <PatternNumberInput {...props} label={`Pattern ${props.label}`} />
     </label>
   );
 }
@@ -249,12 +262,9 @@ export function TilingPatternEditor({
     update({ sequence });
   };
 
-  return (
-    <div className="tiling-pattern-editor">
-      <p className="pattern-editor-hint">
-        Shared geometry and motion. Edits update every linked pattern; each layer keeps its own Fill
-        and Outline.
-      </p>
+  const cells = pattern.cellReveal;
+  const header = (
+    <>
       <label className="pattern-control">
         <span>Name</span>
         <input
@@ -263,7 +273,146 @@ export function TilingPatternEditor({
           onChange={(event) => update({ name: event.target.value })}
         />
       </label>
-      <PatternPreview pattern={pattern} frameRate={frameRate} showControls />
+      <label className="pattern-control">
+        <span>Geometry</span>
+        <select
+          aria-label="Pattern geometry"
+          value={cells?.shape ?? 'rows'}
+          onChange={(event) => {
+            const shape = event.target.value;
+            update({
+              cellReveal:
+                shape === 'rows'
+                  ? null
+                  : createCellReveal({ ...cells, shape: shape as PatternCellReveal['shape'] }),
+            });
+          }}
+        >
+          <option value="rows">Symbol rows</option>
+          {CELL_SHAPES.map((shape) => (
+            <option key={shape} value={shape}>
+              {shape[0]!.toUpperCase() + shape.slice(1)} reveal
+            </option>
+          ))}
+        </select>
+      </label>
+      <PatternPreview pattern={pattern} frameRate={frameRate} showControls={!cells} />
+    </>
+  );
+  if (cells) {
+    const changeCell = (patch: Partial<PatternCellReveal>) =>
+      update({ cellReveal: { ...cells, ...patch } });
+    return (
+      <div className="tiling-pattern-editor">
+        {header}
+        <section className="pattern-editor-section" aria-label="Cell reveal">
+          <h3>Shared grid</h3>
+          <p className="pattern-editor-hint">
+            Animate Reveal threshold on each pattern layer. Lower values grow the cells.
+          </p>
+          <div className="pattern-controls-grid">
+            <NumberControl
+              label="Cell size"
+              value={cells.cellSize}
+              min={16}
+              max={4096}
+              step={0.1}
+              onChange={(cellSize) => changeCell({ cellSize })}
+            />
+            <NumberControl
+              label="Band width"
+              value={cells.bandWidth}
+              min={1}
+              max={65536}
+              step={0.1}
+              onChange={(bandWidth) => changeCell({ bandWidth })}
+            />
+            <NumberControl
+              label="Origin X"
+              value={cells.originX}
+              min={-65536}
+              max={65536}
+              step={0.1}
+              onChange={(originX) => changeCell({ originX })}
+            />
+            <NumberControl
+              label="Origin Y"
+              value={cells.originY}
+              min={-65536}
+              max={65536}
+              step={0.1}
+              onChange={(originY) => changeCell({ originY })}
+            />
+            <NumberControl
+              label="Direction X"
+              value={cells.directionX}
+              min={-16}
+              max={16}
+              step={0.01}
+              onChange={(directionX) => changeCell({ directionX })}
+            />
+            <NumberControl
+              label="Direction Y"
+              value={cells.directionY}
+              min={-16}
+              max={16}
+              step={0.01}
+              onChange={(directionY) => changeCell({ directionY })}
+            />
+          </div>
+          <label className="pattern-control">
+            <span>Coordinates</span>
+            <select
+              aria-label="Cell coordinates"
+              value={cells.coordinates}
+              onChange={(e) =>
+                changeCell({ coordinates: e.target.value as PatternCellReveal['coordinates'] })
+              }
+            >
+              <option value="local">Layer</option>
+              <option value="composition">Composition</option>
+            </select>
+          </label>
+          <label className="pattern-control">
+            <span>Growth easing</span>
+            <select
+              aria-label="Cell growth easing"
+              value={cells.easing}
+              onChange={(e) =>
+                changeCell({ easing: e.target.value as PatternCellReveal['easing'] })
+              }
+            >
+              {CELL_EASINGS.map((easing) => (
+                <option value={easing} key={easing}>
+                  {easing}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pattern-control">
+            <span>Invert</span>
+            <input
+              type="checkbox"
+              checked={cells.invert}
+              onChange={(e) => changeCell({ invert: e.target.checked })}
+            />
+          </label>
+        </section>
+        {error && (
+          <p className="pattern-editor-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className="tiling-pattern-editor">
+      <p className="pattern-editor-hint">
+        Shared geometry and motion. Edits update every linked pattern; each layer keeps its own Fill
+        and Outline.
+      </p>
+      {header}
 
       <details className="pattern-preset-picker" aria-label="Pattern presets">
         <summary>Change preset</summary>

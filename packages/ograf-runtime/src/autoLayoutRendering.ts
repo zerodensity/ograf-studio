@@ -1,4 +1,8 @@
-import { applyAutoLayoutTransforms, DEFAULT_LAYER_AUTO_LAYOUT } from '@ograf-editor/scene-model';
+import {
+  applyAutoLayoutTransforms,
+  autoSizeTextBounds,
+  DEFAULT_LAYER_AUTO_LAYOUT,
+} from '@ograf-editor/scene-model';
 import type { CompiledGraphicDescriptor } from '@ograf-editor/ograf-types';
 import type { CompiledLayerVisualState } from './loopRendering';
 import { isRuntimeCollectionLayerActive } from './runtimeCollections';
@@ -20,7 +24,7 @@ export function needsMeasuredAutoSizeTextBounds(
     !layer.textPath &&
     layer.element.type === 'text' &&
     layer.element.autoFit === 'auto-size' &&
-    (!!layer.mask || !!getTextClipMargins(layer.element))
+    (!!layer.element.textSizing || !!layer.mask || !!getTextClipMargins(layer.element))
   );
 }
 
@@ -112,8 +116,9 @@ export function applyCompiledAutoLayout(
       // A shape mask or text clip margin needs the current Auto Size box outside layout flow.
       if (state && needsMeasuredAutoSizeTextBounds(layer)) {
         const size = measured.get(layer.id)!;
-        state.transform.width = size.width;
-        state.transform.height = size.height;
+        const box = autoSizeTextBounds(resolvedElement, state.transform, size);
+        Object.assign(state.transform, box);
+        measured.set(layer.id, { width: box.width, height: box.height });
       }
     }
   }

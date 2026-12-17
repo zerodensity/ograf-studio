@@ -287,6 +287,34 @@ textarea {
 .row [aria-invalid='true'] {
   border-color: #ffb4ab;
 }
+.preview-image-input {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 3px 4px;
+  min-width: 0;
+  margin: 2px 3px;
+}
+.row .preview-image-input input {
+  width: 100%;
+  margin: 0;
+}
+.preview-image-input button {
+  min-height: 22px;
+  white-space: nowrap;
+}
+.preview-image-input small {
+  grid-column: 1 / -1;
+  color: var(--ograf-controls-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-image-input .preview-image-error {
+  color: #ff9d9d;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .color-value-input {
   display: flex;
   align-items: center;

@@ -400,7 +400,10 @@ export function convertLayerToPath(layer: Layer, frame = 0): void {
   const error = pathConversionError(layer);
   if (error) throw new Error(error);
   const el = layer.element;
-  if (el.type === 'path') return;
+  if (el.type === 'path') {
+    delete el.parametricShape;
+    return;
+  }
   if (el.type !== 'rectangle' && el.type !== 'ellipse') throw new Error('Unsupported shape.');
   const { width, height } = getLayerTransformAtFrame(layer, frame);
   if (el.strokeWidth >= Math.min(width, height))
@@ -481,4 +484,5 @@ export function applyPathEdit(layer: Layer, edit: PathEdit, frame = 0): void {
     throw new Error('Convert the shape to a path before editing anchors.');
   layer.element.d = editPathGeometry(layer.element.d, edit);
   layer.element.overflow = 'visible';
+  delete layer.element.parametricShape;
 }

@@ -4,16 +4,18 @@ import type { Server } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { OGRAF_CLIENT_SETUP } from '@ograf-editor/agent-tools';
 import { loadAuthoringSkills } from './authoringSkills';
+import { createStudioNetworkPreferences } from './studioNetworkPreferences';
 import { createOGrafAuthoringHost } from './index';
 import { assertStaticEditorRoot } from './staticEditor';
 import { exportBundledAuthoringSkill, formatStandaloneSetupPrompt } from './standaloneSetup';
-import { formatTerminalQr } from './terminalQr';
+import { formatTerminalLinks, showTerminalQr } from './terminalQr';
 import {
   createSharedPlayoutHost,
   loadSharedPlayoutAssets,
   type SharedPlayoutAssetPaths,
   type SharedPlayoutHost,
 } from './sharedPlayout';
+import { loadSharedPlayoutOperatorKey } from './sharedPlayoutOperatorKey';
 import {
   OGRAF_STUDIO_REPOSITORY_URL,
   OGRAF_STUDIO_STANDALONE_VERSION,
@@ -98,14 +100,41 @@ async function main(): Promise<void> {
   let sharedPlayout: SharedPlayoutHost | undefined;
   if (options.playout) {
     try {
+      const operatorKey = await loadSharedPlayoutOperatorKey().catch((error: unknown) => {
+        console.warn(
+          `The operator and dock links will change at the next start: ${error instanceof Error ? error.message : String(error)}`,
+        );
+        return undefined;
+      });
       sharedPlayout = createSharedPlayoutHost(
         options.playout.host,
         await loadSharedPlayoutAssets(embeddedPlayoutAssets),
+        {},
+        operatorKey,
+        { requireDockPairing: options.playout.requireDockPairing },
       );
     } catch (error) {
       warnPlayoutUnavailable(error);
     }
   }
+  let closing = false;
+  let closeQr: ((clear?: boolean) => void) | undefined;
+  const refreshTerminal = () => {
+    if (closing || !sharedPlayout) return;
+    closeQr?.(true);
+    const current = sharedPlayout.entryLinks();
+    console.log(formatTerminalLinks(current));
+    closeQr = showTerminalQr(current, shutdown);
+  };
+  const networkPreferences =
+    sharedPlayout && options.playout
+      ? createStudioNetworkPreferences(
+          sharedPlayout,
+          options.playout,
+          Boolean(options.playoutHostOverride),
+          refreshTerminal,
+        )
+      : undefined;
   const authoringSkills = await loadAuthoringSkills(embeddedSkillAsset);
   const { httpServer, workspace, closeMcp } = createOGrafAuthoringHost({
     ...(embeddedEditorAssets ? { embeddedEditorAssets } : { editorRoot }),
@@ -113,15 +142,13 @@ async function main(): Promise<void> {
     bundledAuthoringSkill: Boolean(embeddedSkillAsset),
     authoringSkills,
     sharedPlayout,
+    networkPreferences,
   });
   await listen(httpServer, options.port, '127.0.0.1');
-  if (sharedPlayout && options.playout) {
-    try {
-      await listen(sharedPlayout.httpServer, options.playout.port, options.playout.host);
-    } catch (error) {
-      warnPlayoutUnavailable(error);
-      sharedPlayout = undefined;
-    }
+  if (networkPreferences) {
+    await networkPreferences.start().catch(warnPlayoutUnavailable);
+    const notice = networkPreferences.status().notice;
+    if (notice) console.warn(notice);
   }
 
   const baseUrl = `http://127.0.0.1:${options.port}`;
@@ -133,21 +160,8 @@ async function main(): Promise<void> {
   console.log(`Editor:    ${baseUrl}/`);
   console.log(`MCP:       ${baseUrl}/mcp`);
   console.log(`Health:    ${baseUrl}/health`);
-  if (sharedPlayout) {
-    const viewerUrl = sharedPlayout.viewerEntryUrl();
-    console.log(`Viewer:    ${viewerUrl.href}`);
-    if (
-      !viewerUrl.hostname.startsWith('127.') &&
-      viewerUrl.hostname !== '[::1]' &&
-      process.stdout.isTTY &&
-      process.env.TERM !== 'dumb' &&
-      process.env.NO_COLOR === undefined
-    ) {
-      const qr = formatTerminalQr(viewerUrl.href);
-      if ((process.stdout.columns ?? 80) >= qr.columns) console.log(qr.text);
-      else console.log(`Widen the terminal to ${qr.columns} columns to scan the viewer QR.`);
-    }
-  }
+  const links = sharedPlayout?.httpServer.listening ? sharedPlayout.entryLinks() : undefined;
+  if (links) console.log(formatTerminalLinks(links));
   console.log(`Workspace: ${workspace.root}`);
   if (embeddedSkillAsset)
     console.log(
@@ -156,22 +170,26 @@ async function main(): Promise<void> {
   console.log('Press Ctrl+C to stop.');
   if (options.openBrowser) openDefaultBrowser(`${baseUrl}/`);
 
-  let closing = false;
-  const shutdown = () => {
+  function shutdown() {
     if (closing) return;
     closing = true;
+    closeQr?.();
     sharedPlayout?.disconnectClients();
-    const listeners = sharedPlayout ? [httpServer, sharedPlayout.httpServer] : [httpServer];
+    const listeners = sharedPlayout?.httpServer.listening
+      ? [httpServer, sharedPlayout.httpServer]
+      : [httpServer];
     void closeMcp()
       .catch(() => undefined)
       .then(() => Promise.allSettled(listeners.map(closeServer)))
       .then(() => process.exit(0));
-  };
+  }
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+  if (links) closeQr = showTerminalQr(links, shutdown);
 }
 
-void main().catch((error: unknown) => {
+// Keep the packaged entry point pending through skill loading and listener startup.
+await main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

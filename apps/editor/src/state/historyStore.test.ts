@@ -171,6 +171,85 @@ describe('editor history store', () => {
     expect(history.getHistorySnapshot()).toMatchObject({ canUndo: true, canRedo: false });
   });
 
+  it('keeps slow live shape input in one history step', () => {
+    const id = useProjectStore.getState().addLayer('donut');
+    const project = () => useProjectStore.getState().project;
+    const before = project();
+    history.resetHistory();
+    const edit = history.beginFocusedHistoryEdit('Edit shape geometry');
+    edit.apply(() =>
+      useProjectStore
+        .getState()
+        .updateLayerElement(id, { parametricShape: { kind: 'donut', holeRatio: 0.6 } }),
+    );
+    expect(project()).not.toBe(before);
+    vi.advanceTimersByTime(2_000);
+    expect(edit.isActive()).toBe(true);
+    edit.apply(() =>
+      useProjectStore
+        .getState()
+        .updateLayerElement(id, { parametricShape: { kind: 'donut', holeRatio: 0.8 } }),
+    );
+    const changed = project();
+    edit.commit();
+    expect(history.getHistorySnapshot().past).toEqual([
+      expect.objectContaining({ label: 'Edit shape geometry' }),
+    ]);
+    history.undo();
+    expect(project()).toBe(before);
+    history.redo();
+    expect(project()).toBe(changed);
+  });
+
+  it('cancels the owned set and project changes without consuming redo history', () => {
+    const project = () => useProjectStore.getState().project;
+    const session = useProjectSetStore.getState();
+    const before = project();
+    const set = createProjectSet('Editing session', before);
+    session.setProjectSet(set);
+    session.setActiveTemplateId(set.activeTemplateId ?? null);
+    try {
+      history.resetHistory();
+      history.runDiscreteHistoryStep(() =>
+        useProjectStore.getState().setProjectMeta({ name: 'Redo' }),
+      );
+      history.undo();
+      const original = history.getHistorySnapshot();
+
+      const edit = history.beginFocusedHistoryEdit('Focused edit');
+      edit.apply(() => {
+        session.setProjectSet({ ...set, name: 'Preview set name' });
+        useProjectStore.getState().setProjectMeta({ name: 'Preview project name' });
+      });
+      expect(project().name).toBe('Preview project name');
+      edit.cancel();
+      expect(project()).toBe(before);
+      expect(useProjectSetStore.getState().projectSet).toEqual(set);
+      expect(history.getHistorySnapshot()).toEqual(original);
+    } finally {
+      session.clearProjectSet();
+    }
+  });
+
+  it('separates a remote change from an active edit and ignores later stale cancellation', () => {
+    const project = () => useProjectStore.getState().project;
+    const edit = history.beginFocusedHistoryEdit('Focused edit');
+    edit.apply(() => useProjectStore.getState().setProjectMeta({ name: 'Live edit' }));
+    const remote = { ...project(), description: 'Remote edit' };
+    history.applyRemoteProjectUpdate(remote, { source: 'agent', reason: 'Description' });
+
+    expect(edit.isActive()).toBe(false);
+    edit.cancel();
+    expect(
+      edit.apply(() => useProjectStore.getState().setProjectMeta({ name: 'Stale input' })),
+    ).toBeUndefined();
+    expect(project()).toEqual(remote);
+    expect(history.getHistorySnapshot().past.map(({ label }) => label)).toEqual([
+      'Focused edit',
+      'AI: Description',
+    ]);
+  });
+
   it('undoes explicit property enabling and playhead edits without restoring implicit lifecycle keys', () => {
     const id = useProjectStore.getState().addLayer('rectangle');
     const layer = () =>

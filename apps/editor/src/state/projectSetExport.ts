@@ -9,12 +9,14 @@ import {
   stageCertifiedArtifacts,
 } from './certifiedArtifactSave';
 import {
+  resolveExportFonts,
   STUDIO_RUNTIME_LICENSE_PATH,
   STUDIO_RUNTIME_LICENSE_TEXT,
   type ExportProfile,
 } from '@ograf-editor/codegen';
-import type { Project } from '@ograf-editor/scene-model';
+import { projectWithNodosLabels, type Project } from '@ograf-editor/scene-model';
 import { createCertifiedProjectPackage } from './exportPackage';
+import { reviewExportFonts, type ExportFontOptions } from './exportFonts';
 import { generateExportZip } from './exportZip';
 import type { OGrafCompatibilityResult } from './ografCompatibility';
 import { saveBlobToFile } from './fileIO';
@@ -63,7 +65,7 @@ interface SetExportOptions {
   prepareOnly?: boolean;
 }
 
-type SetPreparationOptions = Pick<SetExportOptions, 'format' | 'onProgress' | 'signal'>;
+type SetPreparationOptions = ExportFontOptions & Pick<SetExportOptions, 'format' | 'onProgress'>;
 
 interface PreparedSetExport {
   files: ExportFile[];
@@ -186,9 +188,10 @@ export async function retryCertifiedCoordinatedSave(
 async function prepareCoordinatedSetExport(
   set: ProjectSetDocument,
   profile: ExportProfile | undefined,
-  { format = 'zip', onProgress, signal }: SetPreparationOptions,
+  { format = 'zip', onProgress, signal, onFontWarnings }: SetPreparationOptions,
 ): Promise<PreparedSetExport> {
-  const buildOptions = onProgress || signal ? { onProgress, signal } : undefined;
+  const buildOptions =
+    onProgress || signal || onFontWarnings ? { onProgress, signal, onFontWarnings } : undefined;
   const suffix = profile?.fileNameSuffix ?? '';
   let files: ExportFile[];
   let packaged: Awaited<ReturnType<typeof createCertifiedCoordinatedPackage>>;
@@ -324,32 +327,47 @@ const SET_ZIP_FILE_TYPES = [
 async function prepareIndependentSetExport(
   set: ProjectSetDocument,
   profile: ExportProfile | undefined,
-  { onProgress, signal }: SetPreparationOptions,
+  { onProgress, signal, onFontWarnings }: SetPreparationOptions,
 ): Promise<PreparedSetExport> {
   const zip = new JSZip();
   zip.file(STUDIO_RUNTIME_LICENSE_PATH, STUDIO_RUNTIME_LICENSE_TEXT);
   const templates: ProjectSetExportResult['templates'] = [];
   const certifications: ProjectSetExportResult['certifications'] = [];
 
-  for (const [index, template] of set.templates.entries()) {
-    if (onProgress) {
-      onProgress(`template ${index + 1} of ${set.templates.length}`);
-      // Leave a task boundary before resolving and compiling the next template.
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    }
+  // Resolve inherited typography first, then fetch each missing font once across the set.
+  onProgress?.('fonts');
+  const sources = [];
+  for (const template of set.templates) {
+    // Keep cancellation responsive while resolving large batches.
+    if (signal && sources.length) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     signal?.throwIfAborted();
-    const resolved = resolveProjectSetTemplate(set, template.id);
+    const resolved = projectWithNodosLabels(resolveProjectSetTemplate(set, template.id), set);
     const composition = resolved.compositions.find(
       (item) => item.id === resolved.mainCompositionId,
     );
     if (!composition)
       throw new Error(`Template "${template.name}" has no main composition to export.`);
+    sources.push({ template, resolved, composition });
+  }
+  const warnings = await resolveExportFonts(
+    sources.map(({ composition }) => composition),
+    { signal },
+  );
+  await reviewExportFonts(warnings, { signal, onFontWarnings });
 
+  for (const [index, { template, resolved, composition }] of sources.entries()) {
+    if (onProgress) {
+      onProgress(`template ${index + 1} of ${set.templates.length}`);
+      // Leave a task boundary before compiling the next template.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+    signal?.throwIfAborted();
     let packaged: Awaited<ReturnType<typeof createCertifiedProjectPackage>>;
     try {
-      packaged = signal
-        ? await createCertifiedProjectPackage(resolved, composition, profile, { signal })
-        : await createCertifiedProjectPackage(resolved, composition, profile);
+      packaged = await createCertifiedProjectPackage(resolved, composition, profile, {
+        signal,
+        skipFontResolution: true,
+      });
     } catch (error) {
       signal?.throwIfAborted();
       throw new Error(

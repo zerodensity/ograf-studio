@@ -160,7 +160,13 @@ export function initializeDataConnectionRuntime(): () => void {
   let activeKeys = new Set<string>();
   const previewUpdates = createDataConnectionUpdateQueue();
   const sharedLifetime = new AbortController();
-  let singleFeed: { publicationId: string; values: Record<string, FieldValue> } | undefined;
+  let singleFeed:
+    | {
+        publicationId: string;
+        manifestRevision: number | undefined;
+        values: Record<string, FieldValue>;
+      }
+    | undefined;
   const consumerStatuses = new Map<string, { statusKey: string; status: DataConnectionStatus }>();
   const publish = () => {
     const statuses: Record<string, DataConnectionStatus> = {};
@@ -221,7 +227,7 @@ export function initializeDataConnectionRuntime(): () => void {
     const projectSetState = useProjectSetStore.getState();
     const set = projectSetState.projectSet;
     const preview = behaviorPreviewDataSource();
-    const { publicationId, publishedSource } = useSharedPlayoutEditor.getState();
+    const { publicationId, publishedSource, manifestRevision } = useSharedPlayoutEditor.getState();
     const destinations: CoordinatedConnectionDestination[] = [];
     if (preview && preview.source.id === set?.id) {
       destinations.push({
@@ -264,12 +270,18 @@ export function initializeDataConnectionRuntime(): () => void {
       publicationId &&
       publishedSource &&
       'composition' in publishedSource &&
+      (!('plainSet' in publishedSource) || manifestRevision !== undefined) &&
       publishedSource.project.id === editor.project.id &&
       publishedSource.composition.id === composition.id
         ? publishedSource.composition
         : null;
-    if (sharedSingle && publicationId && singleFeed?.publicationId !== publicationId)
-      singleFeed = { publicationId, values: fieldValues(sharedSingle) };
+    if (
+      sharedSingle &&
+      publicationId &&
+      (singleFeed?.publicationId !== publicationId ||
+        singleFeed.manifestRevision !== manifestRevision)
+    )
+      singleFeed = { publicationId, manifestRevision, values: fieldValues(sharedSingle) };
     if (!sharedSingle) singleFeed = undefined;
     const consumers: DataConnectionConsumer[] = [];
     const declared = new Map<string, DataConnectionStatus>();
@@ -328,6 +340,7 @@ export function initializeDataConnectionRuntime(): () => void {
           const latest = useSharedPlayoutEditor.getState();
           return (
             latest.publicationId === publicationId &&
+            latest.manifestRevision === manifestRevision &&
             open.documentLoadRevision === editor.documentLoadRevision &&
             open.project.id === editor.project.id &&
             open.activeCompositionId === composition.id &&
@@ -342,7 +355,7 @@ export function initializeDataConnectionRuntime(): () => void {
         consumers.push({
           key: `shared:${publicationId}:${statusKey}`,
           statusKey,
-          version: JSON.stringify([editor.documentLoadRevision, connectionStamp]),
+          version: JSON.stringify([editor.documentLoadRevision, manifestRevision, connectionStamp]),
           connection,
           fields: sharedSingle.dataFields,
           previous: () => feed.values,
@@ -360,7 +373,7 @@ export function initializeDataConnectionRuntime(): () => void {
             validateChartConnectionUpdate(sharedSingle, changed, 'editor');
             const applied = await previewUpdates.enqueue({
               slotId: `shared-graphic:${publicationId}`,
-              identity: publicationId,
+              identity: JSON.stringify([publicationId, manifestRevision]),
               data: patch,
               valid,
               update(data) {
@@ -369,6 +382,7 @@ export function initializeDataConnectionRuntime(): () => void {
                   { kind: 'graphic' },
                   data,
                   sharedLifetime.signal,
+                  ...(manifestRevision === undefined ? [] : ([manifestRevision] as const)),
                 );
               },
             });
@@ -559,6 +573,7 @@ export function initializeDataConnectionRuntime(): () => void {
     useSharedPlayoutEditor.subscribe((next, previous) => {
       if (
         next.publicationId !== previous.publicationId ||
+        next.manifestRevision !== previous.manifestRevision ||
         next.publishedSource !== previous.publishedSource ||
         (next.liveSnapshot !== previous.liveSnapshot &&
           previewRoutingStamp(next.liveSnapshot) !== previewRoutingStamp(previous.liveSnapshot))

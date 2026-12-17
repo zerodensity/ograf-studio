@@ -6,6 +6,7 @@ import {
   type MediaPaint,
 } from '@ograf-editor/scene-model';
 import { createShaderPaintMask } from './shaderPaintMask';
+import type { DecodedImage } from './decodedImage';
 import type { ImageSequenceFrameOptions } from './imageSequencePlayback';
 import { textClipPadding } from './textClipMargins';
 import { renderTextAnimationAtFrame } from './textAnimationRendering';
@@ -16,6 +17,7 @@ interface RenderOptions {
   shaderBackingSize?: { width: number; height: number };
   lottieBackingSize?: { width: number; height: number };
   requiresImageAlpha?: boolean;
+  stagedImage?: DecodedImage | undefined;
   frameRate?: number;
 }
 
@@ -69,6 +71,10 @@ interface MountedMediaPaint {
 }
 
 const mountedMediaPaints = new WeakMap<HTMLElement, MountedMediaPaint>();
+
+export function mediaPaintBaseHost(container: HTMLElement): HTMLElement | undefined {
+  return mountedMediaPaints.get(container)?.baseHost;
+}
 
 export function mediaFitRect(
   source: { width: number; height: number },
@@ -503,6 +509,7 @@ export function mountMediaPaintContent(
     const live = container.ownerDocument.createElement(LIVE_MEDIA_ELEMENT_TAG) as LiveMediaElement;
     live.dataset.ografMediaLive = 'true';
     live.dataset.sourceTag = paint.source.tag;
+    if (paint.source.inputType) live.dataset.inputType = paint.source.inputType;
     live.dataset.version = '1';
     Object.assign(live.style, {
       position: 'absolute',

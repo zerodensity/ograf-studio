@@ -13,6 +13,7 @@ import { requireOutputLayer } from '@ograf-editor/scene-model';
 export type SettingsScope = 'studio' | 'template-set' | 'template';
 export type SettingsSection =
   | 'workspace'
+  | 'network'
   | 'export'
   | 'assistant'
   | 'plugins'
@@ -25,7 +26,7 @@ export type SettingsSection =
   | 'guides';
 
 export const SETTINGS_SCOPE_SECTIONS: Record<SettingsScope, readonly SettingsSection[]> = {
-  studio: ['workspace', 'export', 'assistant', 'plugins', 'nodos'],
+  studio: ['workspace', 'network', 'export', 'assistant', 'plugins', 'nodos'],
   'template-set': ['output', 'timing', 'canvas', 'inheritance', 'plugins'],
   template: ['output', 'background', 'canvas', 'guides', 'plugins'],
 };

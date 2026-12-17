@@ -1,3 +1,4 @@
+import { sha256Hex } from './sha256Hex';
 import { HTML_FILE_TYPES, type ExportFile } from './offlinePreviewPackage';
 
 const EXPORT_FILE_TYPES: Record<ExportFile['format'], FilePickerAcceptType[]> = {
@@ -126,16 +127,10 @@ export async function verifySavedExportFile(
   for (let offset = 0; matches && offset < blob.size; offset += chunkSize) {
     const end = offset + chunkSize;
     const [expected, actual] = await Promise.all([
-      blob
-        .slice(offset, end)
-        .arrayBuffer()
-        .then((bytes) => crypto.subtle.digest('SHA-256', bytes)),
-      saved
-        .slice(offset, end)
-        .arrayBuffer()
-        .then((bytes) => crypto.subtle.digest('SHA-256', bytes)),
+      blob.slice(offset, end).arrayBuffer().then(sha256Hex),
+      saved.slice(offset, end).arrayBuffer().then(sha256Hex),
     ]);
-    matches = String(new Uint8Array(expected)) === String(new Uint8Array(actual));
+    matches = expected === actual;
   }
   if (!matches) throw new Error('Saved file checksum differs from the prepared export.');
 }

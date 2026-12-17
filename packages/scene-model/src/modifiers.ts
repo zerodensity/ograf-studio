@@ -1,4 +1,5 @@
 import { createId } from './id';
+import { autoSizeTextBounds } from './textSizing';
 import { attachTransformToMotionPath } from './motionPath';
 import type {
   AnimatableLayerProperty,
@@ -185,6 +186,14 @@ export interface ModifierEvaluationInput {
 export function getLayerModifiers(layer: ModifierHost): LayerModifier[] {
   return layer.modifiers ?? [];
 }
+export function anchorsTextBox(modifier: LayerModifier): boolean {
+  return (
+    modifier.enabled &&
+    modifier.type === 'max-text-width' &&
+    !!modifier.params.anchor &&
+    modifier.params.anchor !== 'none'
+  );
+}
 export function modifierProperty(
   modifier: Pick<LayerModifier, 'id'> | string,
   param: string,
@@ -283,7 +292,7 @@ export function geometryReferenceErrors(value: unknown): string[] {
 }
 const GRID_CORNERS = ['top-left', 'top-right', 'bottom-left', 'bottom-right'];
 const OTHER_MODIFIER_PARAMS: Record<LayerModifierType, readonly string[]> = {
-  'max-text-width': ['mode'],
+  'max-text-width': ['mode', 'anchor'],
   'auto-size': ['source', 'width', 'height'],
   'auto-follow': ['source', 'axisX', 'axisY'],
   'hide-empty': ['source', 'target', 'trimWhitespace', 'invert'],
@@ -353,6 +362,12 @@ export function modifierStackErrors(value: unknown, element?: Element): string[]
     if (type === 'max-text-width') {
       if (!['squeeze', 'shrink'].includes(String(params.mode)))
         errors.push('Max Text Width mode must be squeeze or shrink.');
+      if (
+        params.anchor !== undefined &&
+        (typeof params.anchor !== 'string' ||
+          !['none', 'left', 'center', 'right'].includes(params.anchor))
+      )
+        errors.push('Max Text Width anchor must be none, left, center or right.');
       if (element && element.type !== 'text')
         errors.push('Max Text Width can only be applied to text.');
     } else if (type === 'auto-size' || type === 'auto-follow') {
@@ -685,7 +700,11 @@ function geometryJobs(layers: readonly ModifierLayerNode[]): GeometryJob[] {
     }
     const modifiers = getLayerModifiers(owner).filter((modifier) => modifier.enabled);
     const follow = modifiers.find((modifier) => modifier.type === 'auto-follow');
-    const size = modifiers.find((modifier) => modifier.type === 'auto-size');
+    const size = modifiers.find(
+      (modifier) =>
+        (modifier.type === 'auto-size' && (modifier.params.width || modifier.params.height)) ||
+        (!owner.motionPath && anchorsTextBox(modifier)),
+    );
     for (const modifier of modifiers) {
       if (modifier.type === 'hide-empty' || isContainerModifier(modifier)) continue;
       const add = (axis: GeometryJob['axis'], reads: string[], writes: string[]) =>
@@ -780,11 +799,7 @@ function geometryJobs(layers: readonly ModifierLayerNode[]): GeometryJob[] {
       });
     }
     // An arranged child is positioned by its container after sizing; it keeps no anchor of its own.
-    if (
-      size?.type === 'auto-size' &&
-      (size.params.width || size.params.height) &&
-      !arranged.has(owner.id)
-    )
+    if (size && !arranged.has(owner.id))
       for (const axis of ['x', 'y'] as const) {
         if (
           follow?.type === 'auto-follow' &&
@@ -1296,8 +1311,7 @@ export function evaluateLayerModifiers(input: ModifierEvaluationInput): {
     const state = states.get(id);
     if (state?.element.type === 'text' && state.element.autoFit === 'auto-size') {
       const natural = measure(id, state);
-      state.transform.width = natural.width;
-      state.transform.height = natural.height;
+      Object.assign(state.transform, autoSizeTextBounds(state.element, state.transform, natural));
     }
   }
   for (const job of plan.jobs) {
@@ -1318,7 +1332,25 @@ export function evaluateLayerModifiers(input: ModifierEvaluationInput): {
     const modifier = job.modifier,
       transform = state.transform;
     if (!modifier) continue;
-    if (modifier.type === 'max-text-width' && state.element.type === 'text') {
+    if (
+      (job.axis === 'anchor-x' || job.axis === 'anchor-y') &&
+      (modifier.type === 'auto-size' || modifier.type === 'max-text-width')
+    ) {
+      const anchorX =
+        modifier.type === 'auto-size'
+          ? modifier.params.anchorX
+          : modifier.params.anchor === 'right'
+            ? 1
+            : modifier.params.anchor === 'center'
+              ? 0.5
+              : 0;
+      const anchorY = modifier.type === 'auto-size' ? modifier.params.anchorY : 0;
+      const before = input.states.get(job.owner.id)!.transform;
+      const previous = localAnchor(before, anchorX, anchorY, state.scale),
+        current = localAnchor(transform, anchorX, anchorY, state.scale);
+      if (job.axis === 'anchor-x') transform.x += previous.x - current.x;
+      else transform.y += previous.y - current.y;
+    } else if (modifier.type === 'max-text-width' && state.element.type === 'text') {
       const natural = measure(job.owner.id, state),
         params = modifier.params;
       const required = Math.min(1, params.maxWidth / natural.width);
@@ -1336,30 +1368,22 @@ export function evaluateLayerModifiers(input: ModifierEvaluationInput): {
       });
     } else if (modifier.type === 'auto-size') {
       const params = modifier.params;
-      if (job.axis === 'anchor-x' || job.axis === 'anchor-y') {
-        const before = input.states.get(job.owner.id)!.transform;
-        const previous = localAnchor(before, params.anchorX, params.anchorY, state.scale),
-          current = localAnchor(transform, params.anchorX, params.anchorY, state.scale);
-        if (job.axis === 'anchor-x') transform.x += previous.x - current.x;
-        else transform.y += previous.y - current.y;
-      } else {
-        const bounds = boundsFor(params.source, input.layers, states);
-        if (!bounds) continue;
-        const scale = effectiveModifierScale(state.scale);
-        // A collapsed owner cannot fit a world-space source. Retain its safe authored geometry.
-        if (scale === 0) continue;
-        // Width/Height, padding and clamps stay in the owner's authored local units. Only the
-        // referenced composition-space bounds are converted; Follow offsets remain world pixels.
-        const desired =
-          job.axis === 'width'
-            ? bounds.width / scale + params.paddingLeft + params.paddingRight
-            : bounds.height / scale + params.paddingTop + params.paddingBottom;
-        const minimum = job.axis === 'width' ? params.minWidth : params.minHeight;
-        const maximum = job.axis === 'width' ? params.maxWidth : params.maxHeight;
-        const nextSize = Math.max(1, minimum, maximum > 0 ? Math.min(maximum, desired) : desired);
-        if (Number.isFinite(nextSize))
-          transform[job.axis === 'width' ? 'width' : 'height'] = nextSize;
-      }
+      const bounds = boundsFor(params.source, input.layers, states);
+      if (!bounds) continue;
+      const scale = effectiveModifierScale(state.scale);
+      // A collapsed owner cannot fit a world-space source. Retain its safe authored geometry.
+      if (scale === 0) continue;
+      // Width/Height, padding and clamps stay in the owner's authored local units. Only the
+      // referenced composition-space bounds are converted; Follow offsets remain world pixels.
+      const desired =
+        job.axis === 'width'
+          ? bounds.width / scale + params.paddingLeft + params.paddingRight
+          : bounds.height / scale + params.paddingTop + params.paddingBottom;
+      const minimum = job.axis === 'width' ? params.minWidth : params.minHeight;
+      const maximum = job.axis === 'width' ? params.maxWidth : params.maxHeight;
+      const nextSize = Math.max(1, minimum, maximum > 0 ? Math.min(maximum, desired) : desired);
+      if (Number.isFinite(nextSize))
+        transform[job.axis === 'width' ? 'width' : 'height'] = nextSize;
     } else if (job.axis === 'container') {
       arrangeChildren(job.owner, state, children.get(job.owner.id) ?? [], states, children);
     } else if (modifier.type === 'look-at') {

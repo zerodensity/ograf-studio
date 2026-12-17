@@ -10,10 +10,11 @@ export interface StandaloneServerOptions {
   help: boolean;
   printSetupPrompt?: true;
   exportSkillPath?: string;
-  playout?: { host: string; port: number };
+  playoutHostOverride?: true;
+  playout?: { host: string; port: number; requireDockPairing: boolean };
 }
 
-export const OGRAF_STUDIO_STANDALONE_VERSION = '0.40.1';
+export const OGRAF_STUDIO_STANDALONE_VERSION = '0.50.0';
 export const OGRAF_STUDIO_REPOSITORY_URL = 'https://github.com/zerodensity/ograf-studio';
 const ZERO_DENSITY_OD_ASCII = [
   '   ##########      ##########',
@@ -74,7 +75,7 @@ function parsePort(value: string): number {
   return port;
 }
 
-function parsePlayoutHost(value: string): string {
+export function parsePlayoutHost(value: string): string {
   const family = isIP(value);
   if (!family || value.includes('%'))
     throw new Error('--playout-host must be a literal IP address.');
@@ -84,7 +85,7 @@ function parsePlayoutHost(value: string): string {
   return family === 6 ? host.slice(1, -1) : host;
 }
 
-function defaultPlayoutHost(interfaces: ReturnType<typeof networkInterfaces>): string {
+export function defaultPlayoutHost(interfaces: ReturnType<typeof networkInterfaces>): string {
   for (const addresses of Object.values(interfaces)) {
     for (const entry of addresses ?? []) {
       if (entry.internal || entry.family !== 'IPv4') continue;
@@ -125,6 +126,7 @@ export function parseStandaloneServerOptions(
   let playoutPort: number | undefined;
   let playoutHost: string | undefined;
   let noPlayout = false;
+  let requireDockPairing = false;
   const { exportFlag, promptFlag } = OGRAF_CLIENT_SETUP;
 
   for (let index = 0; index < args.length; index += 1) {
@@ -135,6 +137,10 @@ export function parseStandaloneServerOptions(
     }
     if (argument === '--no-open') {
       openBrowser = false;
+      continue;
+    }
+    if (argument === '--require-dock-pairing') {
+      requireDockPairing = true;
       continue;
     }
     if (argument === '--no-playout') {
@@ -184,8 +190,8 @@ export function parseStandaloneServerOptions(
 
   if (printSetupPrompt && exportSkillPath)
     throw new Error(`Choose either ${promptFlag} or ${exportFlag}.`);
-  if (noPlayout && (playoutHost || playoutPort))
-    throw new Error('--no-playout cannot be combined with a shared playout address or port.');
+  if (noPlayout && (playoutHost || playoutPort || requireDockPairing))
+    throw new Error('--no-playout cannot be combined with shared playout options.');
   if (playoutPort === port)
     throw new Error('--playout-port must differ from the editor and MCP port.');
   const defaultPlayoutPort = port <= 65_533 ? port + 2 : port - 2;
@@ -198,9 +204,11 @@ export function parseStandaloneServerOptions(
     ...(exportSkillPath ? { exportSkillPath } : {}),
     ...(!noPlayout
       ? {
+          ...(playoutHost ? { playoutHostOverride: true as const } : {}),
           playout: {
             host: playoutHost ?? defaultPlayoutHost(interfaces),
             port: playoutPort ?? defaultPlayoutPort,
+            requireDockPairing,
           },
         }
       : {}),
@@ -215,6 +223,7 @@ Options:
   --port <number>       HTTP/MCP port (default: 4318)
   --playout-port <number>  Live preview port (default: editor port + 2)
   --playout-host <IP>      Live preview interface IP (default: private LAN IPv4 or loopback)
+  --require-dock-pairing  Require a pairing code for the Dock on this computer
   --no-playout            Disable the live preview listener
   --workspace <path>   Writable project workspace
   --open               Open the editor in the default browser
@@ -226,4 +235,6 @@ Options:
 Repository: ${OGRAF_STUDIO_REPOSITORY_URL}
 
 Environment variables OGRAF_MCP_PORT and OGRAF_WORKSPACE_ROOT remain supported.
+Preferences > Network remembers the playout interface and local Dock pairing.
+Explicit playout options override saved choices at startup. Apply saves new choices.
 The editor and MCP listener binds to 127.0.0.1 only.`;

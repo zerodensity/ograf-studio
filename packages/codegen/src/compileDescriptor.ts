@@ -5,6 +5,7 @@ import {
   compileDataExposure,
   fieldValueForExport,
 } from './compileDataSchema';
+import { mapTickerFeedResources } from './tickerFeedResources';
 import {
   coerceVisualRuleSetDataValue,
   isVisualRuleMouseFieldId,
@@ -20,17 +21,21 @@ import {
   layerModifierGeometryReferences,
   isContainerModifier,
   layerModifierFieldIds,
+  liveInputForPlayback,
   normalizeLayerAutoLayout,
   normalizeTextAnimation,
   textPathCompatibilityErrors,
   textPathReferenceErrors,
   rendererPluginKey,
   validateRendererPluginSnapshot,
+  buildEmbeddedImageNameSources,
+  isElementImageSourceBinding,
   resolveElementAssetReferences,
   resolveAssetValue,
   assetReference,
   resolvePatternElement,
   type Composition,
+  type Layer,
   type VisualRuleAction,
   type VisualRuleCondition,
 } from '@ograf-editor/scene-model';
@@ -70,6 +75,33 @@ export function compileDescriptor(
   const assetUrls = new Map(
     composition.assets.map((asset) => [assetReference(asset.id), asset.dataUri]),
   );
+  const assetUrl = (source: string) => assetUrls.get(source) ?? source;
+  /**
+   * A value map may name an embedded image by its project reference. Playback loads the mapped
+   * value as an address, so the reference becomes the image, as it does in the element's own source.
+   */
+  const compileValueMap = (
+    element: Layer['element'],
+    binding: Layer['bindings'][number],
+  ): NonNullable<Layer['bindings'][number]['valueMap']> => {
+    const valueMap = structuredClone(binding.valueMap!);
+    const tickerFeed = element.type === 'ticker' && binding.targetProperty === 'items';
+    if (!tickerFeed && !isElementImageSourceBinding(element, binding.targetProperty))
+      return valueMap;
+    return Object.fromEntries(
+      Object.entries(valueMap).map(([key, value]) => [
+        key,
+        tickerFeed
+          ? (mapTickerFeedResources(value, assetUrl) as typeof value)
+          : typeof value === 'string'
+            ? assetUrl(value)
+            : value,
+      ]),
+    );
+  };
+  let imageNameSources: Record<string, string> | undefined;
+  const embeddedImageSources = () =>
+    (imageNameSources ??= buildEmbeddedImageNameSources(composition.assets));
   const dataExposure = compileDataExposure(composition.dataFields);
   const modifierGroups = new Set(
     composition.layers.flatMap((layer) =>
@@ -99,6 +131,7 @@ export function compileDescriptor(
     .filter((keyframe) => keyframe.role === 'step')
     .map((keyframe) => keyframe.id);
 
+  const hasTransformParents = composition.layers.some((layer) => layer.childTransformReference);
   const compiledLayerIds = new Set(
     composition.layers
       .filter((layer) => options.includeGuides || !layer.isGuide)
@@ -172,13 +205,7 @@ export function compileDescriptor(
               source:
                 activeMediaSource.kind === 'clip'
                   ? { kind: 'clip' as const, src: activeMediaSource.src }
-                  : {
-                      kind: 'live' as const,
-                      tag: activeMediaSource.tag,
-                      ...(activeMediaSource.fallback
-                        ? { fallback: activeMediaSource.fallback }
-                        : {}),
-                    },
+                  : liveInputForPlayback(activeMediaSource),
               fit: mediaCue.visual.fit,
               ...(mediaCue.visual.crop ? { crop: mediaCue.visual.crop } : {}),
               positionX: mediaCue.visual.positionX,
@@ -266,7 +293,11 @@ export function compileDescriptor(
                 dataKey,
                 targetProperty: migrateShaderBindingTarget(binding.targetProperty),
                 ...(binding.sourcePath?.length ? { sourcePath: [...binding.sourcePath] } : {}),
-                ...(binding.valueMap ? { valueMap: structuredClone(binding.valueMap) } : {}),
+                ...(binding.valueMap ? { valueMap: compileValueMap(element, binding) } : {}),
+                ...(binding.imageLookup === 'embedded-name' &&
+                isElementImageSourceBinding(element, binding.targetProperty)
+                  ? { imageLookup: binding.imageLookup }
+                  : {}),
               },
             ];
       }),
@@ -289,9 +320,11 @@ export function compileDescriptor(
           if (
             action.type === 'property' &&
             action.targetProperty === 'src' &&
-            typeof action.value === 'string'
+            typeof action.value === 'string' &&
+            (action.imageLookup !== 'embedded-name' ||
+              !Object.hasOwn(embeddedImageSources(), action.value))
           )
-            action.value = assetUrls.get(action.value) ?? action.value;
+            action.value = assetUrl(action.value);
           if (
             scopeLayerIds &&
             isVisualRuleStateAction(action) &&
@@ -338,6 +371,10 @@ export function compileDescriptor(
           },
         ];
       }),
+      ...(hasTransformParents && layer.parentId ? { transformParentId: layer.parentId } : {}),
+      ...(layer.childTransformReference
+        ? { childTransformReference: { ...layer.childTransformReference } }
+        : {}),
       clipParentId: clipParent?.id ?? null,
       ...(layer.crop ? { crop: structuredClone(layer.crop) } : {}),
       layoutParentId: layoutParent?.id ?? null,
@@ -416,9 +453,36 @@ export function compileDescriptor(
     }
   }
 
+  const usesImageNameLookup = [
+    ...layers,
+    ...collections.flatMap(({ prototypeLayers }) => prototypeLayers),
+  ].some(
+    (layer) =>
+      layer.bindings?.some((binding) => binding.imageLookup === 'embedded-name') ||
+      layer.visualRules?.some(
+        (rule) =>
+          rule.enabled &&
+          rule.actions.some(
+            (action) =>
+              action.type === 'property' &&
+              action.targetProperty === 'src' &&
+              action.imageLookup === 'embedded-name',
+          ),
+      ),
+  );
   return {
     width: composition.width,
     height: composition.height,
+    ...(usesImageNameLookup
+      ? {
+          imageNameSources: Object.fromEntries(
+            Object.entries(embeddedImageSources()).map(([name, source]) => [
+              name,
+              assetUrl(source),
+            ]),
+          ),
+        }
+      : {}),
     ...(composition.crop ? { crop: { ...composition.crop } } : {}),
     backgroundColor:
       composition.backgroundPaint === undefined ? composition.backgroundColor : 'transparent',
@@ -489,7 +553,9 @@ export function compileDescriptor(
         source.kind === 'clip'
           ? { ...source, src: resolveAssetValue(source.src, composition.assets) }
           : {
-              ...source,
+              id: source.id,
+              name: source.name,
+              ...liveInputForPlayback(source),
               ...(source.fallback
                 ? { fallback: resolveAssetValue(source.fallback, composition.assets) }
                 : {}),
@@ -533,7 +599,7 @@ export function compileDescriptor(
               hasTextAnimationSettings(textAnimation) &&
               textAnimation.customActionId === action.id
             ) {
-              longest = Math.max(longest, textAnimationTotalFrames(textAnimation));
+              longest = Math.max(longest, textAnimationTotalFrames(textAnimation, layer.element));
             }
           }
           const loop = layer.loop;

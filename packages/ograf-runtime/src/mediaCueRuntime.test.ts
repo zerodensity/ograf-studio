@@ -189,6 +189,16 @@ describe('bounded media cue audio transport', () => {
     expect(created[0]!.load).toHaveBeenCalledOnce();
   });
 
+  it.each(['nodos', 'other'] as const)('forwards the %s route on a live cue', async (inputType) => {
+    const { runtime, created } = audioFixture(
+      { sources: [{ id: 'main', name: 'Feed', kind: 'live', tag: 'TextureInput3', inputType }] },
+      true,
+    );
+    await runtime.take('music', 'main', 0);
+    expect(created[0]?.dataset).toMatchObject({ inputType, sourceTag: 'TextureInput3' });
+    runtime.dispose();
+  });
+
   it('does not treat a live-source adapter as a native media clip', async () => {
     const { runtime, created } = audioFixture(
       {

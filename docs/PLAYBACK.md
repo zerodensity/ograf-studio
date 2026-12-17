@@ -37,6 +37,16 @@ State action entries contain `id`, `name` and an optional `schema`. Packaged res
 defaults remain relative to the `main` module; they are not rewritten to temporary blob URLs or
 an inspection host's origin. Resolve them using the package's normal resource handling.
 
+Coordinated ZIP exports include a root `thumbnails` entry for the package and a manifest
+`v_ografDockThumbnails` map for its children. Look up a child using its ID from
+`v_ografDiscovery.catalog.templates`. The mapped value is a PNG path relative to the root
+manifest. Resolve it inside the same package. Older exports may omit the map.
+
+Each child image captures its own composition and default data at the template's thumbnail
+frame, with a transparent matte. The frame defaults to the first OGraf Step, or frame zero
+when the composition has no Step. Renaming or reordering a template preserves its thumbnail
+lookup ID. Studio checks the references and image files during export certification.
+
 Studio validates the extension's shape, version, identities and references. Before saving an
 export, the existing browser certification gate checks its declaration and catalog against the
 actual imported module and its coordinated methods. The catalog is a snapshot of the same final
@@ -94,6 +104,8 @@ Replacing an unfinished data update commits its pending values, data Rules and m
 at the replacement time. Scheduled replay uses that same boundary, including after backward seeks.
 In-place coordinated updates prepare the complete changed-image batch before applying it; shader
 effect layers animate their visible output while retaining the capture input.
+
+A layer whose live content throws during realtime playback stops updating until the next data update or load. The other layers keep playing and later actions still run. The graphic logs the reason and dispatches a bubbling, composed `ograf-content-error` event with `detail.message` and `detail.layerId`. An exact seek still rejects with the error.
 
 Editable `.ogs` documents retain their animation representation. Rebuilding an exported package embeds the frame player in its self-contained runtime bundle.
 

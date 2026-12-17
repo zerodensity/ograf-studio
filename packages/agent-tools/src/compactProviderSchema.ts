@@ -33,6 +33,9 @@ const RESOURCE_KEYS = new Set([
   '$recursiveRef',
 ]);
 const pointerPart = (value: string) => value.replaceAll('~', '~0').replaceAll('/', '~1');
+// Use the full ASCII alphanumeric alphabet before paying for a second character in every $ref.
+const shortName = (index: number) =>
+  '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? index.toString(36);
 
 /** Enumerate schema positions only. Annotation/const/enum/default payloads are never schemas. */
 function schemaChildren(value: Record<string, unknown>): Array<{
@@ -227,11 +230,26 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
     for (const child of schemaChildren(node)) findPointers(child.schema, path + child.path);
   };
   findPointers(root);
-  const normalize = (node: Record<string, unknown>, path = '') => {
+  const movable = (schema: unknown): boolean =>
+    !isRecord(schema) ||
+    (![...RESOURCE_KEYS].some((key) => Object.hasOwn(schema, key)) &&
+      schemaChildren(schema).every((child) => movable(child.schema)));
+  const normalize = (node: Record<string, unknown>, path = '', unionRequired?: unknown[]) => {
     if (path && [...RESOURCE_KEYS].some((key) => Object.hasOwn(node, key))) return;
     for (const child of schemaChildren(node)) {
       const childPath = path + child.path;
-      normalize(child.schema, childPath);
+      const branch = /^\/(anyOf|oneOf)\/\d+$/.test(child.path);
+      normalize(
+        child.schema,
+        childPath,
+        branch
+          ? Array.isArray(node.required) &&
+            !protectedPaths.has(childPath) &&
+            node.$ref === undefined
+            ? node.required
+            : []
+          : undefined,
+      );
       const allOf = child.schema.allOf;
       if (
         !protectedPaths.has(childPath) &&
@@ -245,6 +263,31 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
       }
     }
     if (typeof node.$ref === 'string') return;
+    // In a closed record with no optional keys, the key count already implies every
+    // required name. A strict union may have lifted its discriminator to the parent.
+    // Preserve direct references to a branch and let unions lift common keys first.
+    if (
+      path &&
+      node.additionalProperties === false &&
+      !Object.hasOwn(node, 'patternProperties') &&
+      !Object.hasOwn(node, 'minProperties') &&
+      isRecord(node.properties) &&
+      Array.isArray(node.required) &&
+      !protectedPaths.has(path + '/required') &&
+      unionRequired?.length !== 0
+    ) {
+      const names = Object.keys(node.properties);
+      const required = new Set([...node.required, ...(unionRequired ?? [])]);
+      if (
+        names.length >= 2 &&
+        names.length === required.size &&
+        names.every((name) => required.has(name)) &&
+        wireBytes({ minProperties: names.length }) < wireBytes({ required: node.required })
+      ) {
+        node.minProperties = names.length;
+        delete node.required;
+      }
+    }
     if (
       compactOpenSchemas &&
       isRecord(node.additionalProperties) &&
@@ -252,6 +295,27 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
       !protectedPaths.has(`${path}/additionalProperties`)
     )
       delete node.additionalProperties;
+    // Identical references sometimes survive a generated union after definitions are
+    // consolidated. Only a bare anyOf can become a bare reference (draft-7 ignores
+    // $ref siblings). Never deduplicate oneOf, whose match count matters.
+    const alternatives = node.anyOf;
+    if (
+      compactOpenSchemas &&
+      Object.keys(node).length === 1 &&
+      Array.isArray(alternatives) &&
+      !protectedPaths.has(`${path}/anyOf`) &&
+      typeof alternatives[0]?.$ref === 'string' &&
+      alternatives.every(
+        (branch) =>
+          isRecord(branch) &&
+          Object.keys(branch).length === 1 &&
+          branch.$ref === alternatives[0].$ref,
+      )
+    ) {
+      node.$ref = alternatives[0].$ref;
+      delete node.anyOf;
+      return;
+    }
     for (const keyword of ['anyOf', 'oneOf']) {
       const branches = node[keyword];
       if (
@@ -267,6 +331,26 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
       )
         continue;
       const schemas = branches as Record<string, unknown>[];
+      // A nullable object has the same constraints when written as a type union:
+      // properties, required and additionalProperties are ignored for null.
+      const [object, nil] = schemas;
+      if (
+        compactOpenSchemas &&
+        keyword === 'anyOf' &&
+        Object.keys(node).length === 1 &&
+        schemas.length === 2 &&
+        object?.type === 'object' &&
+        Object.keys(object).every((key) =>
+          ['type', 'properties', 'required', 'additionalProperties'].includes(key),
+        ) &&
+        nil?.type === 'null' &&
+        Object.keys(nil).length === 1 &&
+        movable(object)
+      ) {
+        delete node.anyOf;
+        Object.assign(node, object, { type: ['object', 'null'] });
+        continue;
+      }
       // An empty alternative already accepts every value. Pure enum/const alternatives add
       // no restriction. Keep annotated branches and newer evaluated-property semantics intact.
       if (
@@ -332,10 +416,6 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
             properties.set(name, entries);
           }
         }
-        const movable = (schema: unknown): boolean =>
-          !isRecord(schema) ||
-          (![...RESOURCE_KEYS].some((key) => Object.hasOwn(schema, key)) &&
-            schemaChildren(schema).every((child) => movable(child.schema)));
         const saving = ([name, entries]: [
           string,
           Array<{ holder: Record<string, unknown>; schema: unknown }>,
@@ -408,7 +488,7 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
   let definitions = isRecord(root[definitionKey])
     ? (root[definitionKey] as Record<string, unknown>)
     : undefined;
-  let nextName = Object.keys(definitions ?? {}).length;
+  let nextName = 0;
   // Children are factored first. Then identical parents contain the same compact child refs.
   for (const [, original] of [...groups].sort(([left], [right]) => left.length - right.length)) {
     const current = new Map<string, Candidate[]>();
@@ -423,12 +503,18 @@ function deduplicateSchemas(root: Record<string, unknown>): void {
       const existing = Object.entries(definitions ?? {}).find(
         ([, value]) => JSON.stringify(value) === signature,
       );
-      let name = existing?.[0] ?? nextName.toString(36);
-      while (!existing && Object.hasOwn(definitions ?? {}, name)) name = (++nextName).toString(36);
+      let name = existing?.[0] ?? shortName(nextName);
+      while (!existing && Object.hasOwn(definitions ?? {}, name)) name = shortName(++nextName);
       const reference = { $ref: `#/${definitionKey}/${pointerPart(name)}` };
-      const referenceBytes = JSON.stringify(reference).length;
-      const definitionCost = existing ? 0 : signature.length + JSON.stringify(name).length + 2;
-      if (candidates.length * (signature.length - referenceBytes) - definitionCost < 24) continue;
+      const saved =
+        candidates.length * (encoder.encode(signature).byteLength - wireBytes(reference));
+      // Include the cost of creating the definitions container only for its first entry.
+      const added = existing
+        ? 0
+        : definitions
+          ? wireBytes({ [name]: candidates[0]!.node }) - 1
+          : wireBytes({ [definitionKey]: { [name]: candidates[0]!.node } }) - 1;
+      if (saved <= added) continue;
       if (!definitions) root[definitionKey] = definitions = {};
       if (!existing) {
         definitions[name] = candidates[0]!.node;
@@ -466,7 +552,7 @@ export function compactProviderSchema(schema: Record<string, unknown>): Record<s
   // draft-7. JSON Pointer $refs resolve into it identically in both. Never merge an existing one.
   const shortDefinitions = definitions && copy.$defs === undefined;
   const names = new Map(
-    Object.keys(definitions ?? {}).map((name, index) => [name, index.toString(36)]),
+    Object.keys(definitions ?? {}).map((name, index) => [name, shortName(index)]),
   );
 
   const visit = (value: unknown, references: Map<string, string>, root = false): unknown => {

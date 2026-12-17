@@ -11,6 +11,7 @@ import {
   parseShaderAnimationProperty,
   shaderAnimationPropertySpec,
   fieldDefinitionAtPath,
+  isElementImageSourceBinding,
   visualRuleConditionsHold,
   visualRuleList,
   visualRuleRange,
@@ -40,6 +41,7 @@ import {
 } from '@ograf-editor/scene-model';
 import { coordinatedVisualRuleIssues } from '@ograf-editor/codegen';
 import { ColorInput } from '../components/ColorInput';
+import { TextSizingSelect } from './TextSizingProperties';
 import { editorVisualRuleEngine, ruleProperties } from '../state/dataBinding';
 import { useProjectStore, useActiveComposition } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
@@ -632,19 +634,19 @@ export function RulesPanel() {
     () => visualRuleGroupMembers(composition.layers),
     [composition.layers],
   );
-  const groupLabels = useMemo(
-    () =>
-      new Map(
-        [...groupMembers].map(([id, members]) => {
-          const names = members.map((member) => layerById.get(member)?.name ?? 'Missing object');
-          return [
-            id,
+  const groupLabels = useMemo(() => {
+    const labels = new Map(composition.layout.layerGroups?.map((group) => [group.id, group.name]));
+    return new Map(
+      [...groupMembers].map(([id, members]) => {
+        const names = members.map((member) => layerById.get(member)?.name ?? 'Missing object');
+        return [
+          id,
+          labels.get(id) ??
             names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : ''),
-          ];
-        }),
-      ),
-    [groupMembers, layerById],
-  );
+        ] as const;
+      }),
+    );
+  }, [groupMembers, layerById, composition.layout.layerGroups]);
 
   // Which matched state rules lose a property to a later rule on the same target.
   const overriddenBy = useMemo(() => {
@@ -798,10 +800,9 @@ export function RulesPanel() {
         kind: 'object' as const,
       })),
     ...[...groupMembers].map(([groupId, memberIds]) => {
-      const names = memberIds.map((id) => layerById.get(id)?.name ?? 'Missing object');
       return {
         value: `group:${groupId}`,
-        label: names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : ''),
+        label: groupLabels.get(groupId) ?? groupId,
         kind: 'group' as const,
         detail: `${memberIds.length} ${memberIds.length === 1 ? 'object' : 'objects'}`,
       };
@@ -1949,6 +1950,12 @@ export function RulesPanel() {
                                               setAction({
                                                 ...action,
                                                 targetProperty,
+                                                imageLookup: isElementImageSourceBinding(
+                                                  actionTarget.element,
+                                                  targetProperty,
+                                                )
+                                                  ? action.imageLookup
+                                                  : undefined,
                                                 // Layer properties take numbers; start from a
                                                 // visible change instead of a leftover colour.
                                                 ...(isLayerRuleProperty(targetProperty)
@@ -2008,6 +2015,26 @@ export function RulesPanel() {
                                             ))}
                                           </select>
                                         </label>
+                                        {isElementImageSourceBinding(
+                                          actionTarget.element,
+                                          action.targetProperty,
+                                        ) && (
+                                          <label className="rule-editor-field">
+                                            <input
+                                              type="checkbox"
+                                              checked={action.imageLookup === 'embedded-name'}
+                                              onChange={(event) =>
+                                                setAction({
+                                                  ...action,
+                                                  imageLookup: event.currentTarget.checked
+                                                    ? 'embedded-name'
+                                                    : undefined,
+                                                })
+                                              }
+                                            />
+                                            <span>Match by name</span>
+                                          </label>
+                                        )}
                                         <label className="rule-editor-field">
                                           <span>Value</span>
                                           <span className="rules-action-settings">
@@ -2080,6 +2107,14 @@ export function RulesPanel() {
                                                   })
                                                 }
                                               />
+                                            ) : action.targetProperty === 'autoFit' ? (
+                                              <TextSizingSelect
+                                                label="Action value"
+                                                value={String(action.value ?? '')}
+                                                onChange={(value) =>
+                                                  setAction({ ...action, value })
+                                                }
+                                              />
                                             ) : isColorPropertyAction(action) ? (
                                               <ColorInput
                                                 label="Action color"
@@ -2094,6 +2129,11 @@ export function RulesPanel() {
                                             ) : (
                                               <input
                                                 aria-label="Action value"
+                                                placeholder={
+                                                  action.imageLookup === 'embedded-name'
+                                                    ? 'Resource name or filename'
+                                                    : undefined
+                                                }
                                                 value={String(action.value ?? '')}
                                                 onChange={(event) =>
                                                   setAction({

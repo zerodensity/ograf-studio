@@ -37,6 +37,8 @@ interface JournalEntry {
 interface SessionSnapshot {
   publicationId: string | null;
   manifestUrl: string | null;
+  manifestRevision?: number;
+  dockTemplates?: { activeTemplateId: string };
   revision: number;
   commands: JournalEntry[];
   feeds?: SharedPlayoutFeed[];
@@ -49,6 +51,8 @@ interface LiveState {
   loading: boolean;
   error: string;
   publicationId: string | null;
+  manifestRevision: number | undefined;
+  activeTemplateId: string | undefined;
   currentStep: number | undefined;
   data: Record<string, FieldValue>;
   snapshot: CoordinatedPlayoutSnapshot | null;
@@ -68,6 +72,8 @@ const initialState: LiveState = {
   loading: true,
   error: '',
   publicationId: null,
+  manifestRevision: undefined,
+  activeTemplateId: undefined,
   currentStep: undefined,
   data: {},
   snapshot: null,
@@ -99,6 +105,7 @@ export function createSharedLivePreview(
   let state = initialState;
   let closed = false;
   let announced: string | null | undefined;
+  let announcedManifestRevision: number | undefined;
   let player: OGrafPlayer | null = null;
   let unwatch = () => {};
   let applied = 0;
@@ -279,14 +286,19 @@ export function createSharedLivePreview(
 
   async function synchronize(snapshot: SessionSnapshot, expectedConnection: number) {
     const publicationId = snapshot.publicationId;
-    if (!isCurrent(publicationId)) return;
+    const isCurrentSnapshot = () =>
+      isCurrent(publicationId) && snapshot.manifestRevision === announcedManifestRevision;
+    if (!isCurrentSnapshot()) return;
     applySyncMode({ syncViewers: snapshot.syncViewers, syncVersion: snapshot.syncVersion });
-    const remount = publicationId !== state.publicationId || (publicationId !== null && !player);
+    const remount =
+      publicationId !== state.publicationId ||
+      snapshot.manifestRevision !== state.manifestRevision ||
+      (publicationId !== null && !player);
     try {
       if (remount) {
         resetPublication(publicationId);
         await discardPlayer();
-        if (!isCurrent(publicationId)) return;
+        if (!isCurrentSnapshot()) return;
         if (publicationId === null) {
           patch({ loading: false });
           return;
@@ -305,16 +317,19 @@ export function createSharedLivePreview(
         } finally {
           if (mounting === abort) mounting = undefined;
         }
-        if (!isCurrent(publicationId)) {
+        if (!isCurrentSnapshot()) {
           await next.dispose().catch(() => undefined);
           return;
         }
         player = next;
+        applied = (snapshot.manifestRevision ?? 1) - 1;
         const graphic = next.element as SharedLiveGraphic;
         graphic.setPresentationSuspended?.(isPresentationSuspended());
         patch({
           graphic,
           manifest: next.manifest,
+          manifestRevision: snapshot.manifestRevision,
+          activeTemplateId: snapshot.dockTemplates?.activeTemplateId,
           data: (dataFromSchemaDefaults(next.manifest.schema) ?? {}) as Record<string, FieldValue>,
           snapshot: graphic.getPlayoutSnapshot?.() ?? null,
         });
@@ -328,9 +343,12 @@ export function createSharedLivePreview(
         return;
       }
       revision = Math.max(revision, snapshot.revision);
-      for (const entry of snapshot.commands) await invoke(entry, publicationId, true);
+      for (const entry of snapshot.commands) {
+        if (!isCurrentSnapshot()) return;
+        await invoke(entry, publicationId, true);
+      }
       for (const feed of snapshot.feeds ?? []) await invokeFeed(feed, true);
-      if (!isCurrent(publicationId)) return;
+      if (!isCurrentSnapshot()) return;
       if (applied < snapshot.revision)
         throw new Error('The shared session snapshot is incomplete.');
       patch({
@@ -338,10 +356,10 @@ export function createSharedLivePreview(
         loading: false,
       });
     } catch (error) {
-      if (!isCurrent(publicationId)) return;
+      if (!isCurrentSnapshot()) return;
       if (remount) {
         await discardPlayer();
-        if (isCurrent(publicationId)) resetPublication(publicationId, errorMessage(error));
+        if (isCurrentSnapshot()) resetPublication(publicationId, errorMessage(error));
         return;
       }
       throw error;
@@ -381,6 +399,7 @@ export function createSharedLivePreview(
     if (expectedPublicationId && snapshot.publicationId !== expectedPublicationId) {
       if (announced !== undefined) {
         announced = undefined;
+        announcedManifestRevision = undefined;
         cancelRequests();
         container.replaceChildren();
         void discardPlayer();
@@ -388,8 +407,12 @@ export function createSharedLivePreview(
       }
       return;
     }
-    if (snapshot.publicationId !== announced) {
+    if (
+      snapshot.publicationId !== announced ||
+      snapshot.manifestRevision !== announcedManifestRevision
+    ) {
       announced = snapshot.publicationId;
+      announcedManifestRevision = snapshot.manifestRevision;
       cancelRequests();
       if (snapshot.syncVersion < state.syncVersion) patch({ syncVersion: -1 });
       patch({ ready: false, loading: true, error: '' });
@@ -420,8 +443,14 @@ export function createSharedLivePreview(
     enqueue(async () => sharedInput.receive(JSON.parse(event.data) as SharedInputEntry));
   });
 
-  async function submit(publicationId: string | null | undefined, command: SharedLiveCommand) {
-    if (!publicationId || !isCurrent(publicationId) || !state.ready)
+  async function submit(
+    publicationId: string | null | undefined,
+    manifestRevision: number | undefined,
+    command: SharedLiveCommand,
+  ) {
+    const isCurrentCommand = () =>
+      isCurrent(publicationId) && manifestRevision === announcedManifestRevision;
+    if (!publicationId || !isCurrentCommand() || !state.ready)
       throw new Error('Shared playout is not ready.');
     const abort = new AbortController();
     posting = abort;
@@ -438,7 +467,7 @@ export function createSharedLivePreview(
         }),
       });
       const receipt = (await response.json()) as { revision: number; error?: string };
-      if (!isCurrent(publicationId)) throw new Error('The shared publication changed.');
+      if (!isCurrentCommand()) throw new Error('The shared publication changed.');
       if (!response.ok) {
         if (response.status === 409) refresh(publicationId);
         throw new Error(receipt.error ?? `Command rejected (HTTP ${response.status}).`);
@@ -447,7 +476,7 @@ export function createSharedLivePreview(
       const outcome =
         outcomes.get(receipt.revision) ??
         (await new Promise<Outcome>((resolve) => waiters.set(receipt.revision, resolve)));
-      if (!isCurrent(publicationId)) throw new Error('The shared publication changed.');
+      if (!isCurrentCommand()) throw new Error('The shared publication changed.');
       if ('error' in outcome) throw outcome.error;
       return outcome.result;
     } finally {
@@ -461,7 +490,8 @@ export function createSharedLivePreview(
   return {
     send(command: SharedLiveCommand): Promise<Result> {
       const publicationId = announced;
-      const result = submissions.then(() => submit(publicationId, command));
+      const manifestRevision = announcedManifestRevision;
+      const result = submissions.then(() => submit(publicationId, manifestRevision, command));
       submissions = result.then(
         () => undefined,
         () => undefined,

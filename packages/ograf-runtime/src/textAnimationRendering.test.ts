@@ -6,6 +6,7 @@ import {
   normalizeTextPropertyAnimator,
   sampleTextCountAnimation,
   sampleTextCountRoll,
+  textAnimationTotalFrames,
   type TextAnimation,
 } from '@ograf-editor/scene-model';
 import {
@@ -177,6 +178,43 @@ describe.each(['gradient', 'shader'] as const)('%s text entrance sampling', (pai
     expect(segments[0]!.style.transform).toBe('');
     expect(segments[0]!.style.backfaceVisibility).toBe('');
   });
+});
+
+describe('fixed-stagger horizontal Word reveal', () => {
+  it.each(['CHAMPIONSHIP', 'WORLD  CUP CAREER', 'THE ROAD TO WORLD GLORY', 'RÍOS   لاہور  Studio'])(
+    'slides whole words, preserves spacing and resets when seeking through %s',
+    (content) => {
+      const element = createTextElement({ content });
+      element.textAnimation = {
+        ...element.textAnimation,
+        type: 'word-reveal',
+        durationFrames: 4,
+        wordSlide: { delayFrames: 3, staggerFrames: 2, x: 40, easing: 'linear' },
+      };
+      const node = new TextNode();
+      const host = node as unknown as HTMLElement;
+      mountTextAnimationContent(host, element);
+      const words = node.querySelectorAll('[data-ograf-text-segment]');
+      expect(words.map((word) => textContents(word))).toEqual(content.split(/\s+/));
+      const end = 3 + 2 * (words.length - 1) + 4;
+      expect(textAnimationTotalFrames(element.textAnimation, element)).toBe(end);
+      for (const [index, word] of words.entries()) {
+        const start = 3 + index * 2;
+        renderTextAnimationAtFrame(host, element, start);
+        expect(word.style.opacity).toBe('0');
+        renderTextAnimationAtFrame(host, element, start + 2);
+        expect(word.style.opacity).toBe('0.5');
+        expect(word.querySelector('[data-ograf-text-segment-inner]')!.style.left).toBe('20px');
+      }
+      renderTextAnimationAtFrame(host, element, end);
+      const settled = node.querySelectorAll('[data-ograf-text-segment]');
+      expect(settled).toHaveLength(1);
+      expect(textContents(settled[0]!)).toBe(content);
+      renderTextAnimationAtFrame(host, element, 4);
+      expect(words[0]!.style.opacity).toBe('0.25');
+      expect(node.querySelectorAll('[data-ograf-text-segment]')).toEqual(words);
+    },
+  );
 });
 
 describe('Arabic-script text entrance shaping', () => {

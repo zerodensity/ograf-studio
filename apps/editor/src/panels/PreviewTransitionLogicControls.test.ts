@@ -1,6 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFieldDefinition } from '@ograf-editor/scene-model';
 import type { CoordinatedPlayoutSlot } from '@ograf-editor/ograf-types';
 import { createTransitionLogicNewsExample } from '../examples/transitionLogicNews';
 import { previewSlotDataKey, usePreviewSlotDataStore } from '../state/previewSlotDataStore';
@@ -54,6 +55,52 @@ describe('coordinated preview lane data controls', () => {
   beforeEach(() => {
     fixture.choice = '';
     usePreviewSlotDataStore.setState({ drafts: {}, observed: {} });
+  });
+
+  it('offers the image picker in the real lane form and bounds shared-live image data only', () => {
+    const source = createTransitionLogicNewsExample(0);
+    const definition = source.transitionLogic!;
+    const state = definition.states.find((item) => item.id === 'name')!;
+    const template = source.templates.find((item) => item.id === state.templateId)!;
+    const composition = template.project.compositions.find(
+      (item) => item.id === template.project.mainCompositionId,
+    )!;
+    const image = 'data:image/png;base64,c2VjcmV0';
+    composition.dataFields.push(
+      createFieldDefinition('image-url', { key: 'logo', label: 'Logo', defaultValue: image }),
+    );
+    const slot = definition.slots.find((item) => item.id === state.slotId)!;
+    fixture.choice = state.id;
+    const render = (shared: boolean) =>
+      renderToStaticMarkup(
+        createElement(SlotControls, {
+          selectionKey: 'selection',
+          source,
+          definition,
+          slot,
+          states: definition.states.filter((item) => item.slotId === slot.id),
+          activeTemplateId: null,
+          requestedStateId: null,
+          disabled: false,
+          fieldsDisabled: false,
+          onTake: vi.fn(),
+          onOut: vi.fn(),
+          customActions: [],
+          onCustomAction: vi.fn(),
+          action: vi.fn(),
+          imageScopeKey: 'publication-A',
+          ...(shared ? { onFieldChange: vi.fn() } : {}),
+        }),
+      );
+    const local = render(false);
+    expect(local).toContain('aria-label="Choose Logo image file"');
+    expect(local).toContain('Choose image…');
+    expect(local).not.toContain(image);
+    expect(local).not.toContain('Local image budget:');
+    const shared = render(true);
+    expect(shared).toContain('aria-label="Choose Logo image file"');
+    expect(shared).toContain('Local image budget:');
+    expect(shared).not.toContain(image);
   });
 
   it('shows only the selected graphic data when another graphic is on air', () => {

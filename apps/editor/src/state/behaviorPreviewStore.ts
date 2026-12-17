@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import type { CoordinatedPlayoutSnapshot, ReturnPayload } from '@ograf-editor/ograf-types';
 import {
   compositionWithShaderParameterFields,
+  randomUuid,
   type Composition,
   type FieldDefinition,
   type FieldValue,
@@ -492,7 +493,7 @@ export async function requestBehaviorPreview(request: BehaviorPreviewRequest): P
   const previousState = useBehaviorPreviewStore.getState();
   const previousContext = requestContext;
   preparingBackup = { state: previousState, context: previousContext };
-  const id = crypto.randomUUID();
+  const id = randomUuid();
   const selection = useProjectSetStore.getState();
   requestContext = {
     request: structuredClone(request),

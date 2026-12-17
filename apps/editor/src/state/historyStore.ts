@@ -73,6 +73,7 @@ let future: StoredHistoryEntry[] = [];
 // The state right before the current burst of (debounced) edits — flushed into `past` once
 // the burst settles, so rapid changes (typing, dragging) coalesce into one undo step.
 let pendingEntry: StoredHistoryEntry | null = null;
+let focusedEdit: { label: string; applying: boolean } | null = null;
 let debounceTimer: ReturnType<typeof setTimeout> | undefined;
 let suppressNextCapture = false;
 let previousProject = useProjectStore.getState().project;
@@ -111,12 +112,49 @@ export function getHistorySnapshot(): HistorySnapshot {
 }
 
 function flushPending(): void {
+  focusedEdit = null;
   if (pendingEntry) {
     past.push(pendingEntry);
     if (past.length > MAX_HISTORY) past.shift();
     pendingEntry = null;
     publishHistory();
   }
+}
+
+/** Keep a field's live changes in one edit until it settles or another action takes over. */
+export function beginFocusedHistoryEdit(label: string) {
+  window.clearTimeout(debounceTimer);
+  flushPending();
+  const edit = { label, applying: false };
+  const previousFuture = future;
+  focusedEdit = edit;
+  return {
+    isActive: () => focusedEdit === edit,
+    apply<T>(mutation: () => T): T | undefined {
+      if (focusedEdit !== edit) return undefined;
+      edit.applying = true;
+      try {
+        return mutation();
+      } finally {
+        edit.applying = false;
+      }
+    },
+    commit(): void {
+      if (focusedEdit === edit) flushPending();
+    },
+    cancel(): void {
+      if (focusedEdit !== edit) return;
+      focusedEdit = null;
+      const baseline = pendingEntry;
+      if (!baseline) return;
+      pendingEntry = null;
+      future = previousFuture;
+      suppressNextCapture = baseline.project !== useProjectStore.getState().project;
+      restoreSetContext(baseline);
+      useProjectStore.setState({ project: baseline.project });
+      publishHistory();
+    },
+  };
 }
 
 /** Commits any pending edit burst before and after one explicit command such as Duplicate. */
@@ -400,6 +438,7 @@ export function applyRemoteProjectUpdate(project: Project, update: RemoteHistory
 
 useProjectStore.subscribe((state) => {
   if (state.project === previousProject) return;
+  if (focusedEdit && !focusedEdit.applying) flushPending();
   if (suppressNextCapture) {
     suppressNextCapture = false;
     previousProject = state.project;
@@ -409,18 +448,19 @@ useProjectStore.subscribe((state) => {
     pendingEntry = {
       id: nextHistoryId++,
       project: previousProject,
-      label: describeProjectChange(previousProject, state.project),
+      label: focusedEdit?.label ?? describeProjectChange(previousProject, state.project),
       timestamp: Date.now(),
       templateSet: previousTemplateSet,
       activeTemplateId: previousTemplateId,
     };
   } else {
-    pendingEntry.label = describeProjectChange(pendingEntry.project, state.project);
+    pendingEntry.label =
+      focusedEdit?.label ?? describeProjectChange(pendingEntry.project, state.project);
     pendingEntry.timestamp = Date.now();
   }
   future = [];
   window.clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
+  if (!focusedEdit) debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
   previousProject = state.project;
   publishHistory();
 });
@@ -428,19 +468,20 @@ useProjectStore.subscribe((state) => {
 useProjectSetStore.subscribe((state) => {
   if (state.projectSet === previousTemplateSet && state.activeTemplateId === previousTemplateId)
     return;
+  if (focusedEdit && !focusedEdit.applying) flushPending();
   if (!restoringSet) {
     if (!pendingEntry)
       pendingEntry = {
         id: nextHistoryId++,
         project: previousProject,
-        label: 'Update Template Set',
+        label: focusedEdit?.label ?? 'Update Template Set',
         timestamp: Date.now(),
         templateSet: previousTemplateSet,
         activeTemplateId: previousTemplateId,
       };
     future = [];
     window.clearTimeout(debounceTimer);
-    debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
+    if (!focusedEdit) debounceTimer = setTimeout(flushPending, DEBOUNCE_MS);
     publishHistory();
   }
   previousTemplateSet = state.projectSet;
@@ -619,6 +660,7 @@ export function resetHistory(): void {
   past = [];
   future = [];
   pendingEntry = null;
+  focusedEdit = null;
   suppressNextCapture = false;
   window.clearTimeout(debounceTimer);
   previousProject = useProjectStore.getState().project;

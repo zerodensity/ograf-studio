@@ -1,6 +1,7 @@
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createComposition,
+  createProject,
   createFieldDefinition,
   createImageLayer,
   createImageSequenceElement,
@@ -54,7 +55,7 @@ import {
   resolveCaptureFrameLayout,
   compileTextMeasurement,
 } from './agentCapture';
-import { inferResolvedFamily, rasterize } from './agentCapture';
+import { captureAgentPng, inferResolvedFamily, rasterize } from './agentCapture';
 import { acquireProjectFonts } from './projectFonts';
 const capture = vi.hoisted(() => ({
   draw: vi.fn(),
@@ -62,8 +63,9 @@ const capture = vi.hoisted(() => ({
   obstacle: vi.fn<() => string | null>(() => null),
   declared: [] as string[],
   usedFontFaceCss: vi.fn(),
+  viewport: vi.fn(),
 }));
-vi.mock('html-to-image', () => ({ getFontEmbedCSS: vi.fn(), toCanvas: vi.fn() }));
+vi.mock('./viewportCapture', () => ({ captureViewportCanvas: capture.viewport }));
 vi.mock('./selfStyledCapture', () => ({
   selfStyledCapture: capture.drawer,
   selfStyledCaptureObstacle: capture.obstacle,
@@ -448,6 +450,174 @@ describe('embedded capture fonts', () => {
     } finally {
       lease.dispose();
     }
+  });
+});
+
+describe('editor viewport capture adapter', () => {
+  const projectFont: Asset = {
+    id: 'viewport-font',
+    name: 'Project Face.woff2',
+    kind: 'font',
+    mimeType: 'font/woff2',
+    fontFamily: 'Project Face',
+    fontWeight: '700',
+    fontStyle: 'italic',
+    dataUri: 'data:font/woff2;base64,Zm9udA==',
+  };
+  const projectFontCss =
+    '@font-face{font-family:"Project Face";src:url("data:font/woff2;base64,Zm9udA==");font-weight:700;font-style:italic;}';
+  function setupViewport(width = 1440, height = 900) {
+    const project = createProject();
+    project.compositions[0]!.assets.push(projectFont);
+    const owner = { fonts: { ready: Promise.resolve() }, getElementById: vi.fn() };
+    const root = {
+      ownerDocument: owner,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    } as unknown as HTMLElement;
+    owner.getElementById.mockReturnValue(root);
+    vi.stubGlobal('document', owner);
+    vi.stubGlobal('window', { innerWidth: width, innerHeight: height, setTimeout: () => 0 });
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+      callback(0);
+      return 1;
+    });
+    return {
+      project,
+      root,
+      owner,
+      request: {
+        target: 'viewport' as const,
+        project,
+        frame: 7,
+        maxDimension: 320,
+        matte: 'transparent',
+      },
+    };
+  }
+  beforeEach(() => {
+    vi.clearAllMocks();
+    capture.viewport.mockReset();
+    capture.usedFontFaceCss.mockReset();
+    runtime.ready.mockReset().mockResolvedValue(undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it('draws the existing editor root with computed fonts once and retains PNG dimensions and metadata', async () => {
+    const { project, root, request } = setupViewport();
+    const before = structuredClone(project);
+    const editorCss =
+      '@font-face{font-family:"Editor Face";src:url("data:font/woff2;base64,ZWRpdG9y")}';
+    capture.usedFontFaceCss.mockImplementation(async () => editorCss + capture.declared.join(''));
+    const encode = vi.fn(() => 'data:image/png;base64,dmlld3BvcnQ=');
+    capture.viewport.mockResolvedValue({ toDataURL: encode });
+    const result = await captureAgentPng(request);
+    expect(capture.usedFontFaceCss).toHaveBeenCalledExactlyOnceWith(root, true, 'computed');
+    expect(capture.viewport).toHaveBeenCalledExactlyOnceWith(
+      root,
+      {
+        width: 1440,
+        height: 900,
+        canvasWidth: 320,
+        canvasHeight: 200,
+        fontEmbedCSS: editorCss + projectFontCss,
+      },
+      undefined,
+    );
+    expect(encode).toHaveBeenCalledExactlyOnceWith('image/png');
+    expect(result).toEqual({
+      mimeType: 'image/png',
+      width: 320,
+      height: 200,
+      originalWidth: 1440,
+      originalHeight: 900,
+      data: 'dmlld3BvcnQ=',
+      resolvedFonts: [],
+    });
+    expect(capture.declared).toEqual([]);
+    expect(project).toEqual(before);
+    expect(capture.drawer).not.toHaveBeenCalled();
+  });
+
+  it('does not upscale a viewport smaller than maxDimension', async () => {
+    const { root, request } = setupViewport(200, 100);
+    capture.usedFontFaceCss.mockResolvedValue('');
+    capture.viewport.mockResolvedValue({ toDataURL: () => 'data:image/png;base64,c21hbGw=' });
+    expect(await captureAgentPng(request)).toMatchObject({
+      width: 200,
+      height: 100,
+      originalWidth: 200,
+      originalHeight: 100,
+      data: 'c21hbGw=',
+    });
+    expect(capture.viewport).toHaveBeenCalledWith(
+      root,
+      expect.objectContaining({
+        width: 200,
+        height: 100,
+        canvasWidth: 200,
+        canvasHeight: 100,
+      }),
+      undefined,
+    );
+  });
+
+  it('does not call the adapter for an already aborted request', async () => {
+    const { request } = setupViewport();
+    const controller = new AbortController();
+    controller.abort();
+    await expect(captureAgentPng(request, controller.signal)).rejects.toBe(
+      controller.signal.reason,
+    );
+    expect(capture.viewport).not.toHaveBeenCalled();
+    expect(capture.usedFontFaceCss).not.toHaveBeenCalled();
+  });
+
+  it('releases project font declarations if computed-font embedding is aborted', async () => {
+    const { request } = setupViewport();
+    let resolveCss!: (css: string) => void;
+    capture.usedFontFaceCss.mockReturnValue(new Promise((resolve) => (resolveCss = resolve)));
+    const controller = new AbortController();
+    const work = captureAgentPng(request, controller.signal);
+    await vi.waitFor(() => expect(capture.usedFontFaceCss).toHaveBeenCalledOnce());
+    expect(capture.declared).toEqual([projectFontCss]);
+    controller.abort();
+    await expect(work).rejects.toBe(controller.signal.reason);
+    expect(capture.declared).toEqual([]);
+    resolveCss('late font CSS');
+    expect(capture.viewport).not.toHaveBeenCalled();
+  });
+
+  it('forwards cancellation to the adapter and never encodes a late returned canvas', async () => {
+    const { root, request } = setupViewport();
+    let resolveCanvas!: (canvas: HTMLCanvasElement) => void;
+    capture.usedFontFaceCss.mockResolvedValue('');
+    capture.viewport.mockReturnValue(new Promise((resolve) => (resolveCanvas = resolve)));
+    const controller = new AbortController();
+    const work = captureAgentPng(request, controller.signal);
+    await vi.waitFor(() => expect(capture.viewport).toHaveBeenCalledOnce());
+    expect(capture.viewport).toHaveBeenCalledWith(root, expect.any(Object), controller.signal);
+    controller.abort();
+    await expect(work).rejects.toBe(controller.signal.reason);
+    const encode = vi.fn(() => 'data:image/png;base64,bGF0ZQ==');
+    resolveCanvas({ toDataURL: encode } as unknown as HTMLCanvasElement);
+    for (let turn = 0; turn < 5; turn++) await Promise.resolve();
+    expect(encode).not.toHaveBeenCalled();
+    expect(capture.drawer).not.toHaveBeenCalled();
+    expect(capture.declared).toEqual([]);
+  });
+
+  it('propagates adapter failures without falling back to a different drawer', async () => {
+    const { request } = setupViewport();
+    capture.usedFontFaceCss.mockResolvedValue('');
+    const failure = new Error('The viewport contains unsupported content.');
+    capture.viewport.mockRejectedValue(failure);
+    await expect(captureAgentPng(request)).rejects.toBe(failure);
+    expect(capture.drawer).not.toHaveBeenCalled();
+    expect(capture.declared).toEqual([]);
   });
 });
 

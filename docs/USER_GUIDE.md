@@ -2,6 +2,63 @@
 
 [Back to overview](../README.md) · [AI authoring](AI_AUTHORING.md) · [Development](DEVELOPMENT.md)
 
+## Download and start Studio
+
+Choose one executable from the [OGraf Studio 0.50.0 release](https://github.com/zerodensity/ograf-studio/releases/tag/v0.50.0).
+The editor, local MCP server and matching OGraf Authoring skill are included. You need a browser
+but no separate runtime. Use a current Chrome or Edge for video export.
+
+| Computer                   | Download                        |
+| -------------------------- | ------------------------------- |
+| Windows x64                | `OGrafStudioServer.exe`         |
+| macOS with Apple silicon   | `OGrafStudioServer-macos-arm64` |
+| macOS with Intel processor | `OGrafStudioServer-macos-x64`   |
+| Linux x64                  | `OGrafStudioServer-linux-x64`   |
+| Linux ARM64                | `OGrafStudioServer-linux-arm64` |
+
+On a Mac, open **Apple menu → About This Mac**. **Chip** indicates Apple silicon and
+**Processor** identifies an Intel Mac. See [Apple's model guide](https://support.apple.com/en-us/116943).
+
+### Verify the download
+
+Download `SHA256SUMS.txt` from the same release. In the folder containing both files, run the
+command for your system. Substitute the filename from the table if you chose another architecture.
+
+| System             | Command                                                  |
+| ------------------ | -------------------------------------------------------- |
+| Windows PowerShell | `Get-FileHash .\OGrafStudioServer.exe -Algorithm SHA256` |
+| macOS Terminal     | `shasum -a 256 OGrafStudioServer-macos-arm64`            |
+| Linux terminal     | `sha256sum OGrafStudioServer-linux-x64`                  |
+
+Compare the full hash with the entry for that filename in `SHA256SUMS.txt`. If they differ,
+stop and download the file again. A matching hash confirms that the file matches the release.
+
+**macOS downloads are raw command-line binaries.** Their ad hoc signatures check file integrity
+only. They have no Apple Developer ID signature or notarization. macOS may block launch even
+when the hash matches. Keep system protections enabled. If launch is blocked, see
+[Apple's safety guidance](https://support.apple.com/en-us/102445)
+or ask your administrator about approved software. The Windows executable is unsigned.
+
+### Start the server
+
+On Windows, run `.\OGrafStudioServer.exe --open` in PowerShell.
+
+On macOS or Linux, make the verified file executable and start it in the same directory.
+This example uses Apple silicon. For Intel or Linux, use your filename in both commands.
+
+```sh
+chmod +x OGrafStudioServer-macos-arm64
+./OGrafStudioServer-macos-arm64 --open
+```
+
+The browser opens Studio at **http://127.0.0.1:4318/** by default. If the browser stays
+closed, open the editor address printed in the terminal. Keep the server running while editing
+or playing graphics. Press **Ctrl+C** in the terminal to stop it.
+
+The editor and MCP stay local. Shared playout can be visible on your network. Use
+[Network preferences](#choose-who-can-reach-playout) to choose who can reach it.
+See [what's new in 0.50.0](releases/0.50.0.md).
+
 ## Creating templates and sets
 
 Set **Output layer** in **Template → Output & timing** for standalone graphic exports. Set
@@ -268,12 +325,42 @@ Double-click a thumbnail or its caption to rename that template. Press **Enter**
 save the name; **Escape** cancels. Names must be unique within the set, ignoring case and surrounding
 spaces.
 
+### Organize layers into groups
+
+Select two or more layers and choose **Edit → Group** (Ctrl+G, or Cmd+G on macOS).
+Enter a name in Layers and press Enter. Double-click a group name or right-click and choose
+**Rename** to change it later. Use the arrow to fold or expand a group, the eye to hide or
+show its members, and the lock to protect them. The group menu also offers **Group color**,
+**Duplicate group**, and **Ungroup**. Names, colors and collapsed states are saved with the project.
+
+- Drag a group header to the upper or lower edge of another row to move it above or below
+  that row. For example, move **Match 12** above **Match 02** by dragging its header to the
+  top edge of **Match 02**. Its child layers keep their relative order.
+- Drop on the center of a group header to nest a layer, selection or another group.
+  Choose **Move out of group** to move up one level. During a drag, **Move to top level**
+  places the selection at the bottom of the top level. Hold the pointer near the top or
+  bottom of a long list to scroll. The menu also offers **Move Up** and **Move Down**.
+- Dropping a layer on the center of a **layer** row assigns a transform parent. Grouping
+  and folding do not change transform parenting or animation. Explicitly moving layers
+  in the stack can change which objects appear in front.
+- Rules and layout modifiers keep their direct group targets when you nest groups. Retarget
+  any Rule or modifier that still needs the group before removing its last direct layer.
+- Layers, Timeline and Scene Outliner show the same group names and hierarchy. Existing
+  Timeline folders keep their own organization. A group spanning folders appears in each
+  relevant folder, with each layer's track shown once.
+
+### Scene Outliner
+
 **Scene Outliner** is a separate dockable explorer pane. Use **Window → Scene Outliner** to show it, drag
 its tab to dock or float it, or use the pane's window button to open it in a separate window.
 Search filters the hierarchy while preserving parent nodes; arrow keys navigate and expand branches.
-The explorer follows the active template and selected layer, and works with standalone templates too.
-It shows
-the set's templates, compositions, layer hierarchy, data fields, media cues, asset definitions, and
+In a set, switching templates opens the active template and collapses the others. Expand any
+other template manually to inspect it. Check **Current template only** beside **Object** to show
+and search just the active template. The filter follows template switches and keeps your search
+text. Clear the checkbox to see the whole set and its shared controls again.
+**Follow editor selection** separately reveals the layer you select on the canvas.
+
+The explorer shows templates, compositions, layer hierarchy, data fields, media cues, asset definitions, and
 asset instances. Selecting an asset instance navigates to its owning layer when applicable.
 The first column shows **Z-order**, starting at 1; higher numbers appear in front. The eye column
 shows or hides an object. Component instance eyes control all their layers, and source-layer eyes
@@ -287,6 +374,17 @@ data field, then link compatible fields in other templates. Add an asset slot fr
 then link the corresponding template assets. The **Inherit** checkbox applies the set value to
 that template; clearing it keeps the template's local value or asset as its fallback. Image URL
 controls can reference a shared asset slot.
+
+For a binding to an image layer's **Image URL**, choose **Match by name** under **Image lookup** to
+use a Resources name or imported filename such as `Macau.png`. Pick a name under
+**Test with an embedded image** to enable name matching and try that value on the canvas. This edits
+the field's Test Data. Set the saved default in **Data → Fields**. A Rule that sets an image source
+also offers **Match by name**.
+
+An image binding shows the field key and its label, for example **homeLogo · Home logo**. Send the
+key in playout data, as in `{"homeLogo":"Macau.png"}`. The target template uses the first exact
+match in its saved image order in Studio and exported playback, including during a Take between
+templates that use the same field key.
 
 Before applying a new shared asset source or replacing its file, review the affected slots and
 template links. A file replacement can update every slot using that shared source, or use a separate
@@ -339,8 +437,8 @@ active template.
 | **Template Set** | The gear in the **Templates** pane                                   | Output, data transitions, canvas/snapping and inheritance defaults are staged. **Apply** updates the open set; **OK** applies and closes. Save the set `.ogs` to keep them on disk.             |
 | **Template**     | **Template Settings…** in a template's context menu or in Properties | Output/timing, background, canvas and guides use the same controls as composition Properties. Changes apply immediately and are undoable. Save the template or set `.ogs` to keep them on disk. |
 
-Studio preferences and Template edits do not wait for Apply. Closing the window does not undo
-those immediate changes; use Undo for template authoring edits. Unapplied Template Set changes
+**OGraf Studio → Network** waits for **Apply**. Other Studio preferences and Template edits take
+effect immediately. Use Undo for template authoring edits. Unapplied Template Set changes
 remain a draft while switching scopes and are discarded when the window is closed. Opening
 Preferences does not create a template set.
 
@@ -470,6 +568,22 @@ certification. Studio creates files after certification and verifies the saved b
 already exists, Studio adds a numbered suffix to the export. **Download instead** requests
 browser delivery from the same dialog.
 
+**Fonts in exported graphics.** Studio keeps the font files you imported. When a named face is
+missing, **Export OGraf** checks its local Google Fonts catalog. For a match, Studio downloads
+the full TrueType file and license from the Google Fonts repository on GitHub. This happens
+during export. Both ZIP and standalone HTML carry the resolved files, so the player can load
+those fonts offline. Export leaves your editable project unchanged.
+
+For example, a graphic using Montserrat at weights 400 and 700 can share one variable font.
+Italic text may need an additional file. If a family, style or weight cannot be embedded, review
+the list in the export dialog. Choose **Cancel** to import the files under **Resources → Fonts**
+or **Continue export** to allow substitution on the playout computer. Substitution may change
+line breaks. Import the files in advance if the export computer will be offline.
+
+Only known font paths are requested from `raw.githubusercontent.com`. Studio sends no graphic
+text or project files with these requests. Generic CSS families such as `system-ui` still use
+the host system. For a font selected only by a live update, include the file in Resources first.
+
 For **Current template**, Studio starts with the template's authored render modes. A dual-mode
 template with an enabled external data connection starts on **Real-time playout**. Choose **Dual**
 or **Non-real-time render** when you need frame-by-frame output with scheduled input. For a
@@ -577,19 +691,149 @@ While rendering, Studio keeps the last thumbnail visible and reports the current
 For folder saves, the completed export shows the selected folder and saved names. For downloads,
 use your browser's Downloads list to locate the file. Keep Studio's tab in front while it renders.
 
+### Show the Live session in OBS
+
+Go to **Preview & Export → Export**. Open a link, choose **Copy** beside it or select its
+circle to show its QR code on a LAN. Selecting a link leaves Program and open pages alone.
+
+| Link           | Use                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Output**     | Transparent graphic that follows Program. Check **Interactive preview** for a black-backed monitor with right-click controls. |
+| **Controller** | Full playout page. Right-click the graphic for controls.                                                                      |
+| **Dock**       | Compact panel with persistent controls for OBS, vMix and other mixers.                                                        |
+
+For an OBS Browser Source, leave **Interactive preview** off and choose **Copy** beside **Output**.
+Paste the URL into the source and set its width and height to the template's output size.
+The graphic appears above the other sources. Take it in or out from Studio or Controller.
+Publishing another document updates the graphic at the same URL. Keep Studio running while on air.
+
+For an OBS custom browser dock, choose **Copy** beside **Dock**. Open **Docks → Custom Browser
+Docks…** in OBS, name the dock and paste the URL. The Dock opens directly on the Studio
+computer by default. To require a code here too, enable **Require pairing for local Dock** in
+**File → Preferences → Network**. The full Controller and remote Docks always require pairing.
+
+**Output** and **Interactive preview** open without pairing. Only the selected QR code is
+shown. Changing **Interactive preview** updates the Output link and leaves the Controller
+and Dock links unchanged.
+
+#### Choose who can reach playout
+
+Open **File → Preferences → Network** in standalone Studio. Use a trusted network for shared
+playout. Anyone who can reach the playout address can see the graphic.
+
+- **Localhost only** keeps all playout links on this computer.
+- **Automatic LAN** uses the first private IPv4 address available, or localhost if there is none.
+  This is the default on first launch.
+- **Custom interface** lets you select a specific adapter address. Use **Refresh interfaces**
+  after connecting to a different network. If the saved address is missing at startup, Studio
+  warns you and uses localhost.
+
+Select **Apply** to save the choices for this user across projects and restarts. Changing the
+address moves the live graphic to the new links while the editor and MCP stay connected. Copy
+the updated links from **Preview & Export** into OBS, vMix and other viewers. Controllers may
+need to pair at the new address. Changing only the pairing setting keeps the same links.
+
+In the standalone terminal, use the **arrow keys** to cycle through **Output**, **Controller**
+and **Dock**. Press **Space** on Output to toggle **Interactive preview**. Use **1** for
+interactive preview, **2** for clean output, **3** for Controller or **4** for Dock.
+Enlarge the terminal if the code doesn't fit. **Ctrl+C** stops Studio.
+
+If a browser asks to pair, select **Controller** or **Dock** in Studio, choose **Create pairing code**
+and enter the eight-digit code in that browser. Each code works once and expires after five
+minutes. Creating a new code replaces the previous one. Chrome and OBS pair separately. A paired profile
+keeps authorization on reload and needs a new code after its browser data is cleared. Pairing is
+available before opening a template. The page waits for Studio to publish one.
+
+Use the address and port in the copied link. Existing links containing a secret control key still
+work. Treat those older links like a password.
+
+The dock shows two small monitors, **Preview** and **Program**. Playback buttons are immediately
+below the monitors, followed by data fields and custom actions. The controls are grouped into two
+sets:
+
+- **Program** buttons act on the Live session. Clean output always follows Program. Interactive
+  previews follow when **Sync viewers** is checked.
+- **Preview** buttons act only on the dock's own copy of the graphic in the Preview monitor. Use
+  them to rehearse a Take in, a step or a Take out without going on air. The copy starts empty.
+
+In the OBS or vMix dock, choose **View → Single monitor** to watch Preview while keeping both
+sets of controls visible. The green **Preview** row rehearses locally. The red **Program** row
+controls the live output. Check the status next to each row before pressing a button.
+
+1. Select a template or press **Take In** in Preview. Edit the properties and use **Preview data**
+   or the Preview lane's **Update** button to inspect the result.
+2. Press **Take to Program** when ready. A standalone graphic goes to the rehearsed step with
+   the edited fields. If Program is already on that step, only the changed fields are sent.
+   Take is disabled when Preview is empty or there is no change to send.
+3. For a set without Transition Logic, Take starts the selected template at its authored entrance.
+   For a coordinated set, Take runs the selected lane's transition. Use the Program row to
+   update the on-air graphic or **Take Out** while keeping Preview available.
+
+When at least 660 pixels remain beside Templates, Preview and both control rows stay on the
+left and **Properties** scrolls independently on the right. In a narrower dock the properties
+move below the controls. Resizing or collapsing Templates changes the layout automatically.
+Choose **Preview + Program** to watch both monitors. The dock remembers the view in this
+browser and preserves playback and field edits when switching views.
+
+**Preview data** shows the data fields as they stand in the Preview monitor and leaves them marked
+as changed; **Update data** then sends them to the Live session. In a template set, each lane has
+the same two sets of **Take**, **Update** and **Take Out** buttons. The Preview monitor does not
+receive live data from Data Connections.
+
+The list follows the open document. Adding, renaming or removing a template, or changing the
+set's Transitions, updates the Live session by itself, together with the design edits made since
+the document was opened. Program keeps its place: a graphic that is off air stays off air, and one
+that is on air is not taken in again. A removed template that is on air stays on Program until
+another one is taken; in a set with Transitions, the lane of a removed template goes empty. The
+Preview monitor starts empty again after such an update. Other design edits reach the Live session
+when the document is opened again.
+
+In both monitors' data forms, color fields have a color picker and an editable hex value.
+Colors that support transparency also have an opacity control. Numbers with a minimum and
+maximum have a slider alongside the number box. Changes stay in the form until you apply
+them using the data controls for that monitor.
+
+For a published set with several templates, use **Templates** in the OBS dock toolbar to place
+the navigation pane on the **Left** (default) or **Right**. Drag the divider along the pane's
+inner edge to resize it. The dock remembers the side, width, and collapsed state in this browser.
+A plain set lists its individual templates and preserves each one's Steps, data, animations, and media.
+A set with Transitions groups the cards by lane and displays its playable states. Select a card to cue
+it in **Preview**, then use **Program Take** to send it on air. Collapse **Templates** to give the
+monitors more room. A card remains selectable by name when a thumbnail is unavailable.
+
+### Control Shared Live from Stream Deck
+
+Install the separate OGraf Studio plugin in Stream Deck 7.1 or later on the Windows computer
+running Studio. The plugin includes editable profiles for Stream Deck + and Stream Deck + XL
+(7.3 or later for + XL). Select the profile to browse template sets, or swipe the touch strip
+for **Previous Step**, **Take In / Next** and **Take Out** for a single template.
+
+For Transition Logic sets, use the profile or place **Browse Choice** keys manually. Set the
+Studio editor port (default `4318`) on one browse key per device. The keys show the published
+set's lanes and templates. Selecting a lane with one template readies it for **Take Template**.
+Use **Browse Page** and **Browse Back** to navigate. **Take Template** and **Take Lane Out**
+apply the authored transitions and lane dependencies.
+[Stream Deck setup](../apps/stream-deck/README.md)
+
 ### Load an exported graphic in Nodos
 
-Export a Real-time or Dual `.ograf.zip`, extract it, and set an existing ElectroNode's **URL** to
-the exported `<template name>.html` page. Preset registration and a running Studio connection are
-optional for this workflow. In ElectroNode, the page plays the graphic on a transparent background
-without browser preview controls; opening the same HTML in a browser keeps its normal controls.
+In **File → Export OGraf…**, choose **Standalone HTML** or **Both files** and a Real-time or
+Dual profile. Set the ElectroNode's **URL** to the exported `<template name>.html` page.
+Studio saves this file separately from the ZIP. Preset registration and a running Studio connection
+are optional for this workflow. In ElectroNode, the page plays the graphic on a transparent
+background without browser preview controls. In a browser it keeps its normal controls.
 
 Add input pins to the ElectroNode and give them the exact expected names, including letter case.
 Public data-field keys declare those names, and their chosen Nodos types declare the expected pin
-types. A live fill's **Input** declares a `nos.sys.vulkan.Texture` input; for example,
-`TextureInput1` matches a pin labelled `TextureInput1`, while `textureinput1` is a different name.
+types. For textures, set **Live input type** to **Nodos input** and choose a slot from
+`TextureInput1` through `TextureInput16`. Each used slot declares a `nos.sys.vulkan.Texture`
+input. A source set to **Other** declares no texture pin, even when its name matches a slot.
+
+Use **Display name** to label a Nodos slot **Studio Camera**, for example. Studio shares
+the label across templates in the set. Nodos keeps the same numbered slot key.
+
 Several objects can use the same texture input. Coordinated exports declare their root `slots`
-control as `nos.Dict` and include live textures from their templates and shared scene.
+control as `nos.Dict` and include Nodos textures from their templates and shared scene.
 
 ElectroNode matches existing pins and reports missing names, duplicates and unavailable types.
 An expected type change can disconnect incompatible existing wires. Re-export and reload the page
@@ -636,13 +880,19 @@ remain fetchable for a 60-second grace period. Storage is bounded to 256 MiB tot
 package, 4,096 files per package and 128 versions, with at most eight pending updates. When full, it refuses a new update
 instead of removing protected graphics; wait for old staged versions to expire or reduce package size.
 
-Create an ElectroNode and add reusable input slots such as `TextureInput1`, `TextureInput2` and
-`DataInput1`. Give each slot that visible name in Nodos. When its URL loads, ElectroNode matches
-the design's declarations to existing slots by name and applies their declared Nodos types.
-A type change preserves the pin identity and disconnects its old wires; an already matching type
-preserves its current value and connections. Missing slots and duplicate names appear in the
-ElectroNode preview. Missing slots are not created automatically; add them in Nodos before using
-the page. URL changes retain the graph's input slots.
+Create an ElectroNode and load the page. ElectroNode matches pins by their exact, case-sensitive
+primary names, such as `TextureInput1` and `DataInput1`. A type change disconnects the old wires.
+A label change keeps the pin identity, value and connections.
+
+To show **Studio camera** on a pin called `TextureInput1`, select that slot under **Live input**
+and enter **Studio camera** in **Display name**. For data pins, edit **Data → Fields → Label**.
+Refresh the preset or load the updated HTML, then choose **Add All Detected Pins** in a compatible
+ElectroNode. This applies the supplied labels to new and existing pins. Loading the page alone
+updates matching pin types. Two pins can share a label because their primary names stay distinct.
+
+Studio includes `displayName` in the page's `nodos-inputs` declarations only for exposed inputs
+with a distinct, nonblank label. Clearing the label in Studio leaves the current Nodos label
+untouched. To remove an existing name in Nodos, reset the display name there.
 
 Use **Data → Nodos inputs** to select which operator fields become input slots. Field keys supply
 the reusable slot names. **Data → Operator controls** still controls which fields playout can edit.
@@ -654,10 +904,9 @@ graphic through `updateAction` and its configured data transition.
 MCP clients can set `exposeToNodos` on `set_data_field` to select or
 deselect a public field. The field's `nodosType` controls its native value type separately.
 
-A live-media source's tag supplies a texture slot name, such as `TextureInput1`. The Nodos page
-connects matching GPU textures to the graphic's live-media renderer. Several objects can consume
-the same tag. The generated page lists its requirements in a `nodos-inputs` JSON element; preset
-definitions contain URL and Resolution settings.
+The Nodos page connects GPU textures to sources routed to Nodos. Several objects can consume
+the same slot. The generated page lists its requirements in a `nodos-inputs` JSON element.
+Preset definitions contain URL and Resolution settings.
 
 | Data field                                           | Nodos pin type                   |
 | ---------------------------------------------------- | -------------------------------- |
@@ -928,16 +1177,26 @@ button for each Custom Action so the audio can be tested directly.
 
 ### Live inputs on objects
 
-Select a rectangle or another paintable object, open **Resources → Media**, choose an **Input**,
-and press **Use input here**. The status shows the input and destination object. Use **Other input…**
-to enter a different name, matching the Nodos pin's letter case. The object owns this source directly;
-there is no separate cue or video-target assignment. The same controls are available from the
-object's **Fill → Live input** setting.
+Select a rectangle or another paintable object and open **Resources → Media**. Choose
+**Live input type** before naming the source.
 
-To preview a camera on that object, press **Start webcam** or **Use webcam here** in the same card.
-This applies the selected input to the object before starting or redirecting the camera. The webcam
-is a local preview of that input; the exported page receives the named texture input from Nodos.
-Fit, crop and focal-position controls stay with the object's fill.
+| Live input type | What to choose                                             | What Nodos receives               |
+| --------------- | ---------------------------------------------------------- | --------------------------------- |
+| **Nodos input** | A slot from `TextureInput1` through `TextureInput16`       | A texture pin with that exact key |
+| **Other**       | A custom **Input name** such as `WebcamMain` or `Camera A` | No texture pin                    |
+
+Press **Use input here** to apply the source. You can also edit it directly under **Fill → Live input**.
+**Display name** names a Nodos texture pin for operators and is shared across the template set.
+For an **Other** source, **Studio label** stays local to Studio. Custom names allow spaces and Unicode.
+
+For a camera preview, press **Start webcam** or **Use webcam here**. Both types support a local
+preview. Starting the camera leaves the selected route unchanged. Fit, crop and focal position
+stay with the fill. An exported **Other** source needs a renderer that supplies its named feed.
+
+Older projects retain their original routing. A previously saved custom pin appears as
+**Existing binding**. Leave it unchanged to keep that pin, or choose **Other** to stop exposing it
+to Nodos. To move it to a numbered slot, choose **Nodos input** and select the slot. Re-export
+to update existing HTML or ZIP files.
 
 ### Media Cues
 
@@ -956,13 +1215,14 @@ Triggers can start at a Timeline frame, an OGraf
 lifecycle state, a Custom Action, or manually during authoring. Custom Action payloads may select a
 named source before triggering the cue.
 
-Use **+ Live playback cue** for scheduled renderer-owned sources such as `camera.program`. Source changes support Cut or
+Use **+ Live playback cue** for scheduled sources. Choose **Nodos input** or **Other** for
+each live source, just as you would for a fill. Source changes support Cut or
 Crossfade, an audio transition policy, and Keep current, Use fallback, or Transparency/silence when
 the incoming source fails. Clip-to-clip, clip-to-live and live-to-clip changes prepare an incoming
 slot while the outgoing source remains active.
 
-For local testing, choose an **Input** on the selected object and press **Start webcam** in the same
-card. Advanced live Media Cues retain their **Live tag** field and webcam controls. Studio asks for
+For local testing, choose a live source on the object or cue and press **Start webcam**.
+Studio asks for
 camera permission then uses the selected camera's muted video for that
 tag on the canvas and in OGraf Preview. **Stop live webcam** releases the camera when no other
 preview uses it. You can switch cameras after permission has been granted. Webcam selection and
@@ -1013,6 +1273,37 @@ bound content, so a longer live name moves following siblings and grows the pare
 same deterministic solver runs on the Studio canvas and in exported realtime and non-realtime
 playback; nested Auto layout containers move with their descendants.
 
+### Text sizing
+
+Select a text layer in **Properties**. Use **Text sizing** to choose how the text responds
+when the copy changes. **Maximum Text Width** is a separate optional limit in pixels.
+Clear the field to use the space available in the box.
+
+| Mode               | Behavior                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Horizontal Fit** | Default for new single-line text. Short names keep their natural size. Long names narrow horizontally while the height and baseline stay fixed. |
+| **Auto Size Box**  | The box follows the text and its padding around the alignment anchor. A width limit stops the box growing and leaves the font unchanged.        |
+| **Shrink to Fit**  | Reduces both axes together only when necessary. Enable **Wrap lines** to reflow a paragraph before measuring it.                                |
+| **Fit to Width**   | Grows or shrinks both axes together. The available height can limit enlargement.                                                                |
+
+Set **Text padding (px)** to keep letters clear of graphics near an edge. For a 320 px
+box with 30 px of padding on each side, 260 px remain. A 280 px maximum still leaves
+260 px usable. The two limits never compress the same text twice.
+
+In Horizontal Fit, leave **Min. scale (%)** blank for unrestricted compression. An 80%
+minimum keeps a 400 px headline at least 320 px wide. If only 280 px are available, Studio
+and Preview warn you about overflow. The warning stays off Program. Allow more room, reduce
+the minimum or shorten the copy. Neither the field nor the source string is truncated.
+
+For proportional modes, **Width only** ignores height. Set **Minimum font size** to keep
+the type legible. Test short, long and empty values after the actual font loads.
+
+**Legacy layers.** Previously saved Fixed, Ellipsis, two-axis Squeeze and Max Text Width
+settings keep their prior appearance. Choosing a current mode explicitly switches the
+selected layer to the new fitting controls and disables its old width modifier. Check
+animated or bound limits before switching. For an equivalent width-only reduction choose
+**Shrink to Fit** with **Width only**. Undo restores the old settings.
+
 <a id="modifiers"></a>
 
 ### Smart layout (modifiers)
@@ -1020,8 +1311,6 @@ playback; nested Auto layout containers move with their descendants.
 Open **Window → Smart layout**. The compact pane docks beside Properties and can also float or open
 in a separate window. Select one object, choose **+ Add Modifier**, then select a behavior:
 
-- **Max Text Width** caps a text object's measured width. **Squeeze** compresses horizontally
-  without changing letter height; **Shrink** scales proportionally, respecting Minimum Font Size.
 - **Auto Size** fits an object to a referenced object or group. Choose Width, Height or Both,
   padding, optional size limits and the anchor that stays in place.
 - **Auto Follow** attaches an object to a referenced edge or anchor. Right, Left, Above, Below and
@@ -1062,7 +1351,7 @@ On a bound numeric parameter, runtime data takes precedence over its animation k
 
 The same dependency-ordered evaluator is included in exported playback. Cycles, missing references,
 guide references and conflicting geometry drivers are rejected. Auto Size/Follow cannot also own
-geometry driven by a Motion Path or Auto Layout in this first version; Max Text Width can take
+geometry driven by a Motion Path or Auto Layout in this first version. Existing Max Text Width modifiers can take
 part in a flow. Group references and hide targets are supported. Grid/Radial Arrange and Justify
 cannot be combined with the same object's Auto Layout, and an arranged child cannot also follow a
 Motion Path or another position modifier. Look At cannot be combined with an oriented Motion Path.
@@ -1249,6 +1538,22 @@ descending, and expose one zero-based page at a time. Set Page size to zero to u
 animate from their previous slot when rankings change. **Max items** still bounds generated DOM and is
 mirrored to the array field's `maxItems`.
 
+### Parametric shapes
+
+Hold the **Ellipse** button in the canvas toolbar to choose **Donut**, or hold **Rectangle**
+to choose **Polygon** or **Star**. The lower-right triangle marks a button with more shapes.
+A quick click adds the original ellipse or rectangle. With the button focused, press
+**Down Arrow** to open its menu.
+
+In Properties, adjust the donut’s **Hole size**, the star’s **Star points** and **Inner radius**,
+or the polygon’s **Polygon sides**. The canvas updates as you enter a valid value.
+Press **Enter** to finish editing or **Escape** to restore the value from before the edit.
+Use the existing fill, stroke, transforms, and layer animation controls to style and animate the shape.
+
+The parameters stay editable in saved Studio projects. Choose **Convert to Path** to move
+individual vertices with the path editor. Undo restores the parameter controls and the previous
+shape. OGraf exports carry the current geometry as a vector path.
+
 ### Preserved design resizing
 
 Convert a rectangle or ellipse with **Edit as path**, then enable **Preserve design** in its Path
@@ -1382,7 +1687,8 @@ animate that box using the normal layer controls. In Properties, add and reorder
 Lottie animations, image sequences, shapes or shaders. Each item has an explicit width and an
 optional height. Set widths to fit representative content so live updates retain a stable layout.
 
-**Speed px/s** uses pixels per second at every output FPS, including fractional rates.
+**Speed px/s** uses pixels per second at every output FPS, including fractional rates. A speed
+change during playback takes effect a tenth of a second later, without a jump.
 **Scroll** defaults to right-to-left travel; **Text direction** separately controls automatic, LTR or
 RTL shaping for Arabic, Hebrew and mixed languages. **Entry fade px** and **Exit fade px** make
 content dissolve transparently over the graphics underneath. Their sides follow scrolling
@@ -1398,6 +1704,9 @@ Properties and preview/playout controls show a **pending** count while changes w
 exit or resource preparation. Hover its detail for changed, added and removed counts or a
 preparation error. If scrolling is stopped, changes may remain pending until it resumes.
 Changing a feed does not restart scrolling, delay its Rules or alter authored transitions.
+
+If a ticker's content fails while it is on air, the ticker stops updating until the next data
+update and the rest of the graphic keeps playing. Preview & Export shows the reason at once.
 
 Text supports normal fonts, paint and Text FX. Images retain transparency, fit and source crop.
 Lottie, image sequences and shaders use the same content clock as scrolling. Optional item
@@ -1994,22 +2303,31 @@ playout behavior. With the timeline focused, **Space** toggles play/pause and **
 steps one frame; **Ctrl/Cmd+Left/Right** jumps to a neighboring keyframe.
 
 The **Current time** field accepts seconds, milliseconds, frames and timecode, such as **1s**,
-**500ms**, **25f** or **00:00:01:00**. Plain key selection seeks to that key; modifier selection
-keeps multi-selection available. **Keys** and **Graph** are exclusive views. Selecting an animated
-property switches the keyframe rows to **Graph**; **Keys** returns to the keyframe view, and **Graph**
-opens it manually. The ruler, zoom, horizontal scroll, left channel navigator and right Keyframe editor
+**500ms**, **25f** or **00:00:01:00**. In **Keys**, drag from empty track space to draw a box around
+keyframes across tracks. Hold **Ctrl** (**Cmd** on macOS) to add a box to the selection, or hold it
+while clicking individual keys to add or remove them. Drag any selected key to move the selection
+together while keeping the spacing between keys. Plain key selection seeks to that key.
+
+**Keys** and **Graph** are exclusive views. Selecting an animated channel in the channel navigator
+opens **Graph**. Click **Keys** to return to the keyframe view, or **Graph** to open the graph
+manually. The ruler, zoom, horizontal scroll, left channel navigator and right Keyframe editor
 remain shared. Graph axes stay fixed during a drag, and releasing commits one undoable
 time/value edit. Property easing applies to the selected property's key. Deleting graph keys keeps
 **Graph** active, even when the channel has no keys left.
 
 For vector points and handles, see the [path-editing guide](../skills/ograf-authoring/references/path-editing.md).
 Clicking blank canvas keeps path editing active. Choose **Done** or press **Escape** to finish.
-For recent changes, see the [0.40.1 release notes](releases/0.40.1.md).
 
 To let playout change a text or image layer, turn on **Properties → Editable in playout**. Studio
 creates a data field named after the layer, starting with its current text or image, and binds it,
 so the graphic doesn't change until playout sends a value. Turning it off removes the binding and
 the field, unless another layer or rule still uses it.
+
+In **Playout Controls** and an exported HTML preview, use **Choose image…** beside an image field to
+pick a local file, or paste an image URL. A picked file is decoded before it is submitted. The
+current image stays on air while the replacement loads and stays visible if the replacement fails.
+A template-set lane uses its existing Take or Update controls for staged edits. A server-backed
+playout session applies its command size limit to the selected file.
 
 The **Data** pane has tabs: **Fields** (with Test Data), **Lists** (repeating lists), **Actions**
 (custom actions), **Connections**, and **Schema** (what playout sees). Counts show what each holds.
@@ -2220,9 +2538,11 @@ and edit its templates in Studio.
 
 The preview plays the exported graphic the way playout does: **Take In ▶** plays it in,
 **Next ⏭** continues to the next Step (or out after the last one), **⏮ Back** returns one Step,
-and **Take Out** plays it out. **Live** plays in real time; **Rendered** steps through time exactly,
-like a video renderer. The raw OGraf call log and the scheduled-action tester are under
-**Developer**; the log's heading shows **error** when a call fails.
+and **Take Out** plays it out. **Live** plays the local preview in real time. Turn on **Shared Live**
+to control the published session from this pane. The viewer and external operator controls stay
+available when the toggle is off. **Rendered** clears the toggle and lets you inspect exact times
+locally. The raw OGraf call log and scheduled-action tester are under **Developer**. The log's
+heading shows **error** when a call fails.
 
 A **Take Out** does not wait for a Take In or a Step change that is still animating. That animation
 stops where it is, and the graphic goes out from that picture over the Out's own length, without

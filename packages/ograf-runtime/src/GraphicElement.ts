@@ -56,6 +56,7 @@ import {
 } from './renderElement';
 import {
   getElementShaderPaints,
+  liveInputForPlayback,
   effectEnabled,
   getEffectStack,
   getShaderAnimationValue,
@@ -102,7 +103,10 @@ import {
   isRuntimeCollectionLayerActive,
   runtimeCollectionItemSelection,
 } from './runtimeCollections';
+import { associateRuntimeImageNames } from './runtimeImageNames';
 import { registerDocumentFonts } from './documentFonts';
+import { observeAutoSizeFonts } from './textFitting';
+import { imageNeedsAnonymousRequest, prepareDecodedImage, type DecodedImage } from './decodedImage';
 import {
   bindRuntimePointerPosition,
   runtimePointerInComposition,
@@ -384,6 +388,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.descriptor.fonts ?? [],
     );
     this.#timeline?.setClockOwner(this.ownerDocument.defaultView);
+    this.#watchAutoSizeFonts();
     for (const clock of this.#clocks.values()) clock.setClockOwner(this.ownerDocument.defaultView);
     // Keep callbacks on the visible document's clock without changing their IDs or phase.
     for (const [id, entry] of this.#frameRequests) {
@@ -447,6 +452,11 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #chartAnimationFrame: number | null = null;
   #chartAnimationEpochs = new Map<string, number>();
   #contentPlaybackError: Error | null = null;
+  /**
+   * Layers whose live content failed, with the reason given. One rests until data changes, then
+   * tries again; the same reason is not reported twice in a row.
+   */
+  #failedContentLayers = new Map<string, { message: string; resting: boolean }>();
   /** Everything asked of the graphic, in the order it was asked. */
   #operationQueue: Promise<void> = Promise.resolve();
   /**
@@ -469,6 +479,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #runningUpdate: Promise<ReturnPayload | undefined> | null = null;
   /** The data of that update until it has gone on air. */
   #unappliedUpdateData: Record<string, unknown> | null = null;
+  /** Only decoded images may accompany data which a replaced fade can settle immediately. */
+  #unappliedUpdateImages: Map<string, DecodedImage> | undefined;
+  #preparingUpdateData: Record<string, unknown> | null = null;
+  #imageUpdateEpoch = 0;
+  #imagePreparations = new Set<AbortController>();
+  #imageContentAdoption: ReadonlyMap<string, DecodedImage> | undefined;
   #updateGeneration = 0;
 
   private get descriptor(): CompiledGraphicDescriptor {
@@ -513,6 +529,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         : layer;
     });
     this.#renderDescriptor = { ...current, layers };
+    associateRuntimeImageNames(this.#renderDescriptor);
     for (const layer of layers)
       if (layer.element.type === 'ticker') {
         const host = this.#layerEls.get(layer.id);
@@ -736,8 +753,11 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   disconnectedCallback(): void {
     queueMicrotask(() => {
       if (this.isConnected) return;
+      this.#cancelImagePreparations();
       this.#keyboardOnAir = false;
       this.#loaded = false;
+      this.#disposeAutoSizeFonts?.();
+      this.#disposeAutoSizeFonts = undefined;
       this.#sharedInput.set(null);
       this.#disposeKeyboard?.();
       this.#disposeKeyboard = null;
@@ -897,9 +917,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       host.dataset.ografTextAnimationFrame = String(frame);
       setTextAnimationPrevious(host, this.#textAnimationPrevious.get(layerId) ?? null);
       renderTextAnimationAtFrame(host, element, frame);
-      if (frame >= textAnimationTotalFrames(animation)) {
+      const endFrame = textAnimationTotalFrames(animation, element);
+      if (frame >= endFrame) {
         this.#textAnimationEpochs.delete(layerId);
-        host.dataset.ografTextAnimationFrame = String(textAnimationTotalFrames(animation));
+        host.dataset.ografTextAnimationFrame = String(endFrame);
       }
     }
   }
@@ -1107,7 +1128,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (!host || element.type !== 'text') continue;
       this.#textAnimationEpochs.delete(layer.id);
       this.#textAnimationPrevious.delete(layer.id);
-      const frame = textAnimationTotalFrames(element.textAnimation);
+      const frame = textAnimationTotalFrames(element.textAnimation, element);
       host.dataset.ografTextAnimationFrame = String(frame);
       setTextAnimationPrevious(host, null);
       renderTextAnimationAtFrame(host, element, frame);
@@ -1483,6 +1504,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           isGradientStopOffsetProperty(property) ||
           property === 'strokeWidth' ||
           property === 'motionPathProgress' ||
+          property === 'revealThreshold' ||
           isRevealAnimationProperty(property)
         ) {
           paint[property] =
@@ -1570,6 +1592,24 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   #documentFontsReady: Promise<void> = Promise.resolve();
+  #disposeAutoSizeFonts: (() => void) | undefined;
+
+  #watchAutoSizeFonts(): void {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = observeAutoSizeFonts(
+      this.ownerDocument,
+      [this.activeDescriptor],
+      () => {
+        if (
+          this.#loaded &&
+          this.#timeline &&
+          !this.#activeTransition &&
+          this.#renderType === 'realtime'
+        )
+          this.#renderLoopSnapshot(this.#ruleClock());
+      },
+    );
+  }
 
   #buildDom(): void {
     this.#disposeClocks();
@@ -1585,6 +1625,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       layers: expanded.layers.map((layer) => ({ ...layer })),
     };
     const renderDescriptor = this.activeDescriptor;
+    associateRuntimeImageNames(renderDescriptor);
     this.#disposeRulePointer?.();
     this.#disposeRulePointer = null;
     this.#clearRuleTimers();
@@ -1799,6 +1840,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     );
     this.#timeline.setClockOwner(this.ownerDocument.defaultView);
     this.#initializeClocks();
+    this.#watchAutoSizeFonts();
   }
 
   #setContentRenderingMode(): void {
@@ -1843,11 +1885,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         source:
           source.kind === 'clip'
             ? { kind: 'clip' as const, src: source.src }
-            : {
-                kind: 'live' as const,
-                tag: source.tag,
-                ...(source.fallback ? { fallback: source.fallback } : {}),
-              },
+            : liveInputForPlayback(source),
         fit: cue.visual.fit,
         ...(cue.visual.crop ? { crop: cue.visual.crop } : {}),
         positionX: cue.visual.positionX,
@@ -1945,6 +1983,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           return;
         }
         this.#contentPlaybackError = error instanceof Error ? error : new Error(String(error));
+        this.#reportContentError(
+          `The graphic's live content stopped: ${this.#contentPlaybackError.message}`,
+          error,
+        );
         return;
       }
       const shouldContinue =
@@ -2005,63 +2047,87 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     this.#contentElapsedMs = timestampMs;
     this.#mediaCueRuntime?.renderAtTime(timestampMs, { includeAudio: false });
     for (const layer of this.activeDescriptor.layers) {
-      const shaderEffect = getEffectStack(layer.effects).some(
-        (effect) => effect.type === 'shader' && effectEnabled(effect, layer.effects),
-      );
-      if (
-        layer.element.type !== 'ticker' &&
-        layer.element.type !== 'image-sequence' &&
-        layer.element.type !== 'lottie' &&
-        !(layer.element.type === 'text' && layer.element.crawl) &&
-        !hasElementShaderPaint(layer.element) &&
-        !hasElementMediaPaint(layer.element) &&
-        !shaderEffect
-      )
-        continue;
-      const el = this.#layerEls.get(layer.id);
-      if (!el) continue;
-      // A lost shader will redraw on webglcontextrestored. Skip its realtime work
-      // while allowing the other layers to continue; exact seeks still fail honestly.
-      if (
-        playing &&
-        shaderContextCounts().lost &&
-        (el.dataset.ografShaderPaused === 'true' ||
-          el.querySelectorAll('[data-ograf-shader-paused]').length)
-      )
-        continue;
-      // Shader uniforms belong to the mounted, data-resolved element. Frame ticks only advance
-      // time; passing the authored descriptor here must never reset a live parameter binding.
-      if (
-        layer.element.type === 'ticker' ||
-        layer.element.type === 'image-sequence' ||
-        layer.element.type === 'lottie' ||
-        (layer.element.type === 'text' && !!layer.element.crawl) ||
-        hasElementShaderPaint(layer.element) ||
-        hasElementMediaPaint(layer.element)
-      )
-        renderAnimatedElementAtTime(
-          el,
-          this.#clockText.get(layer.id) ?? layer.element,
-          timestampMs,
-          {
-            playing,
-            chartMarkFrame,
-            ...(layer.element.type === 'image-sequence' && {
-              imageSequenceElapsedMs: this.#imageSequenceElapsedMs(layer, timestampMs, playing),
-              imageSequenceSourceFrame: this.#imageSequenceSourceFrames.get(layer.id),
-              imageSequenceFrameRate: this.activeDescriptor.frameRate,
-            }),
-          },
-        );
-      if (shaderEffect) {
-        const state = sampleCompiledLayerVisualState(
-          layer,
-          this.#timeline?.frame() ?? 0,
-          undefined,
-          this.#lastData,
-        );
-        applyLayerEffectsFilter(el, state.effects, timestampMs);
+      const failure = this.#failedContentLayers.get(layer.id);
+      if (playing && failure?.resting) continue;
+      try {
+        this.#renderAnimatedLayerAt(layer, timestampMs, playing, chartMarkFrame);
+        if (failure) this.#failedContentLayers.delete(layer.id);
+      } catch (error) {
+        // On air one failing layer must not stop the others. A lost shader context redraws
+        // itself, and exact seeks still fail honestly.
+        if (!playing || error instanceof ShaderContextLostError) throw error;
+        const reason = error instanceof Error ? error.message : String(error);
+        const message = `Layer "${layer.name ?? layer.id}" stopped updating until the next data update: ${reason}`;
+        this.#failedContentLayers.set(layer.id, { message, resting: true });
+        if (failure?.message !== message) this.#reportContentError(message, error, layer.id);
       }
+    }
+  }
+
+  /**
+   * Say so now, to the console and to whoever listens on the page. A layer's failure does not
+   * fail later actions: the graphic must still take updates and go off air.
+   */
+  #reportContentError(message: string, error: unknown, layerId?: string): void {
+    console.error(message, error);
+    const EventClass = this.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
+    this.dispatchEvent(
+      new EventClass('ograf-content-error', {
+        detail: { message, ...(layerId !== undefined && { layerId }) },
+        bubbles: true,
+        composed: true,
+      }),
+    );
+  }
+
+  #renderAnimatedLayerAt(
+    layer: CompiledGraphicDescriptor['layers'][number],
+    timestampMs: number,
+    playing: boolean,
+    chartMarkFrame: number,
+  ): void {
+    const shaderEffect = getEffectStack(layer.effects).some(
+      (effect) => effect.type === 'shader' && effectEnabled(effect, layer.effects),
+    );
+    const animated =
+      layer.element.type === 'ticker' ||
+      layer.element.type === 'image-sequence' ||
+      layer.element.type === 'lottie' ||
+      (layer.element.type === 'text' && !!layer.element.crawl) ||
+      hasElementShaderPaint(layer.element) ||
+      hasElementMediaPaint(layer.element);
+    if (!animated && !shaderEffect) return;
+    const el = this.#layerEls.get(layer.id);
+    if (!el) return;
+    // A lost shader will redraw on webglcontextrestored. Skip its realtime work
+    // while allowing the other layers to continue; exact seeks still fail honestly.
+    if (
+      playing &&
+      shaderContextCounts().lost &&
+      (el.dataset.ografShaderPaused === 'true' ||
+        el.querySelectorAll('[data-ograf-shader-paused]').length)
+    )
+      return;
+    // Shader uniforms belong to the mounted, data-resolved element. Frame ticks only advance
+    // time; passing the authored descriptor here must never reset a live parameter binding.
+    if (animated)
+      renderAnimatedElementAtTime(el, this.#clockText.get(layer.id) ?? layer.element, timestampMs, {
+        playing,
+        chartMarkFrame,
+        ...(layer.element.type === 'image-sequence' && {
+          imageSequenceElapsedMs: this.#imageSequenceElapsedMs(layer, timestampMs, playing),
+          imageSequenceSourceFrame: this.#imageSequenceSourceFrames.get(layer.id),
+          imageSequenceFrameRate: this.activeDescriptor.frameRate,
+        }),
+      });
+    if (shaderEffect) {
+      const state = sampleCompiledLayerVisualState(
+        layer,
+        this.#timeline?.frame() ?? 0,
+        undefined,
+        this.#lastData,
+      );
+      applyLayerEffectsFilter(el, state.effects, timestampMs);
     }
   }
 
@@ -2077,6 +2143,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           renderElementContent(el, element, 0, {
             ...compiledLayerContentOptions(this.activeDescriptor, layer),
             timestampMs: this.#contentElapsedMs,
+            ...(this.#imageContentAdoption?.get(layer.id)
+              ? { stagedImage: this.#imageContentAdoption.get(layer.id) }
+              : {}),
           });
           setLottieDeterministicRendering(el, this.#renderType === 'non-realtime');
         }
@@ -2175,6 +2244,8 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
 
   #applyData(data: unknown, depth = 0): void {
     if (!data || typeof data !== 'object') return;
+    // New data may be what a failed layer was missing: let it try again.
+    for (const failure of this.#failedContentLayers.values()) failure.resting = false;
     const previousData = this.#lastData;
     const nextData = { ...this.#lastData, ...(data as Record<string, unknown>) };
     this.#validateShaderData(nextData);
@@ -2471,6 +2542,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async load(params: LoadParams): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     return this.#serializeOperation(() => this.#loadUnlocked(params));
   }
 
@@ -2505,6 +2577,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.#clearTextAnimationFrames();
       this.#clearChartAnimationFrames();
       this.#contentPlaybackError = null;
+      this.#failedContentLayers.clear();
       this.#imageSequenceClock.reset();
       this.#imageSequenceSourceFrames.clear();
       this.#mediaCueRuntime?.reset();
@@ -2550,10 +2623,13 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async dispose(): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     return this.#serializeOperation(() => this.#disposeUnlocked());
   }
 
   async #disposeUnlocked(): Promise<ReturnPayload | undefined> {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#disposeLogicFunctions();
     this.#keyboardOnAir = false;
     this.#loaded = false;
@@ -2588,12 +2664,83 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async updateAction(params: UpdateActionParams): Promise<ReturnPayload | undefined> {
+    const imageEpoch = this.#imageUpdateEpoch;
     if ((this.descriptor.updateInterruption ?? 'queue') === 'replace') {
-      return this.#replaceRunningUpdate(params);
+      return this.#replaceRunningUpdate(params, imageEpoch);
     }
     return this.#serializeUpdate(() =>
-      this.#updateActionUnlocked(params, ++this.#updateGeneration),
+      this.#updateActionUnlocked(params, ++this.#updateGeneration, imageEpoch),
     );
+  }
+
+  /** Out/Load/Dispose cannot wait behind a network image request they supersede. */
+  #cancelImagePreparations(): void {
+    this.#imageUpdateEpoch++;
+    for (const pending of this.#imagePreparations) pending.abort();
+    this.#imagePreparations.clear();
+    this.#preparingUpdateData = null;
+  }
+
+  #commitPreparedData(data: unknown, images?: ReadonlyMap<string, DecodedImage>): void {
+    const previous = this.#imageContentAdoption;
+    this.#imageContentAdoption = images;
+    try {
+      this.#applyData(data);
+    } finally {
+      this.#imageContentAdoption = previous;
+    }
+  }
+
+  /** Direct image bindings prepare as one batch without firing Rules or replacing on-air DOM. */
+  async #prepareUpdatedImages(
+    data: unknown,
+    imageEpoch: number,
+    generation: number,
+  ): Promise<Map<string, DecodedImage>> {
+    const next = {
+      ...this.#lastData,
+      ...(data && typeof data === 'object' ? (data as Record<string, unknown>) : {}),
+    };
+    const changed = changedDataKeys(data, this.#lastData);
+    const images = this.activeDescriptor.layers.flatMap((layer) => {
+      if (
+        !(layer.bindings ?? (layer.binding ? [layer.binding] : [])).some(
+          (binding) => binding.targetProperty === 'src' && changed.has(binding.dataKey),
+        )
+      )
+        return [];
+      const before = this.#resolveLayerElement(layer);
+      const after = this.#resolveLayerElement(layer, next);
+      return after.type === 'image' &&
+        after.src &&
+        (before.type !== 'image' || before.src !== after.src)
+        ? [{ layer, after, src: after.src }]
+        : [];
+    });
+    if (!images.length) return new Map();
+    if (imageEpoch !== this.#imageUpdateEpoch || generation !== this.#updateGeneration)
+      throw new Error('Image preparation was superseded.');
+    const pending = new AbortController();
+    this.#imagePreparations.add(pending);
+    try {
+      const staged = images.map(({ layer, after, src }) => {
+        const needsAlpha = imageNeedsAnonymousRequest(layer, after, this.activeDescriptor.layers);
+        return {
+          id: layer.id,
+          ...prepareDecodedImage(
+            this.ownerDocument,
+            src,
+            pending.signal,
+            needsAlpha ? 'anonymous' : undefined,
+          ),
+        };
+      });
+      await Promise.all(staged.map((entry) => entry.ready));
+      return new Map(staged.map((entry) => [entry.id, entry]));
+    } finally {
+      pending.abort();
+      this.#imagePreparations.delete(pending);
+    }
   }
 
   /**
@@ -2601,9 +2748,13 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
    * a real change ends that fade with its data on air before starting the next one. Discarding the
    * older data instead would hold every value back while updates arrive faster than the fade.
    */
-  async #replaceRunningUpdate(params: UpdateActionParams): Promise<ReturnPayload | undefined> {
+  async #replaceRunningUpdate(
+    params: UpdateActionParams,
+    imageEpoch: number,
+  ): Promise<ReturnPayload | undefined> {
     try {
-      const target = { ...this.#lastData, ...this.#unappliedUpdateData };
+      const preparing = this.#preparingUpdateData;
+      const target = { ...this.#lastData, ...this.#unappliedUpdateData, ...preparing };
       const data = this.resolveExternalData(params.data, target);
       if (data && typeof data === 'object') {
         this.#validateShaderData({ ...target, ...(data as Record<string, unknown>) });
@@ -2616,10 +2767,21 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         return this.#runningUpdate;
       }
       const generation = ++this.#updateGeneration;
+      for (const pending of this.#imagePreparations) pending.abort();
       this.#settleRunningUpdate();
-      this.#unappliedUpdateData = data && typeof data === 'object' ? (data as typeof target) : null;
-      const update = this.#updateActionUnlocked({ ...params, data }, generation).finally(() => {
+      const requested =
+        data && typeof data === 'object'
+          ? { ...preparing, ...(data as Record<string, unknown>) }
+          : data;
+      this.#preparingUpdateData =
+        requested && typeof requested === 'object' ? (requested as Record<string, unknown>) : null;
+      const update = this.#updateActionUnlocked(
+        { ...params, data: requested },
+        generation,
+        imageEpoch,
+      ).finally(() => {
         if (this.#runningUpdate === update) this.#runningUpdate = null;
+        if (generation === this.#updateGeneration) this.#preparingUpdateData = null;
       });
       this.#runningUpdate = update;
       return update;
@@ -2632,10 +2794,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #settleRunningUpdate(): void {
     this.#cancelUpdateAnimations();
     const data = this.#unappliedUpdateData;
+    const images = this.#unappliedUpdateImages;
     this.#unappliedUpdateData = null;
+    this.#unappliedUpdateImages = undefined;
     if (!data) return;
     const changedKeys = changedDataKeys(data, this.#lastData);
-    this.#applyData(data);
+    this.#commitPreparedData(data, images);
     this.#settleUpdatedText(changedKeys);
     this.#startChartAnimations(true, changedKeys);
   }
@@ -2645,13 +2809,18 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     this.#updateGeneration++;
     this.#runningUpdate = null;
     this.#unappliedUpdateData = null;
+    this.#unappliedUpdateImages = undefined;
+    this.#preparingUpdateData = null;
+    for (const pending of this.#imagePreparations) pending.abort();
     this.#cancelUpdateAnimations();
   }
 
   async #updateActionUnlocked(
     params: UpdateActionParams,
     generation = this.#updateGeneration,
+    imageEpoch = this.#imageUpdateEpoch,
   ): Promise<ReturnPayload | undefined> {
+    let images: Map<string, DecodedImage> | undefined;
     try {
       await this.#awaitContentReady();
       if (generation !== this.#updateGeneration) return { statusCode: 200 };
@@ -2661,6 +2830,20 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
           ...this.#lastData,
           ...(params.data as Record<string, unknown>),
         });
+      }
+      images = await this.#prepareUpdatedImages(params.data, imageEpoch, generation);
+      if (
+        generation !== this.#updateGeneration ||
+        (images.size && imageEpoch !== this.#imageUpdateEpoch)
+      )
+        return { statusCode: 200 };
+      this.#preparingUpdateData = null;
+      if ((this.descriptor.updateInterruption ?? 'queue') === 'replace') {
+        this.#unappliedUpdateData =
+          params.data && typeof params.data === 'object'
+            ? (params.data as Record<string, unknown>)
+            : null;
+        this.#unappliedUpdateImages = images;
       }
       this.#cancelUpdateAnimations();
       const changedKeys = changedDataKeys(params.data, this.#lastData);
@@ -2675,8 +2858,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       });
       if (params.skipAnimation || !hasTransition || keys.size === 0) {
         this.#unappliedUpdateData = null;
+        this.#unappliedUpdateImages = undefined;
         const previousText = this.#captureTextAnimationElements();
-        this.#applyData(params.data);
+        this.#commitPreparedData(params.data, images);
         if (!params.skipAnimation) this.#replayUpdatedText(changedKeys, previousText);
         else this.#settleUpdatedText(changedKeys);
         this.#startChartAnimations(Boolean(params.skipAnimation), changedKeys);
@@ -2686,8 +2870,9 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       await this.#animateBoundContent(keys, 'out');
       if (generation !== this.#updateGeneration) return { statusCode: 200 };
       this.#unappliedUpdateData = null;
+      this.#unappliedUpdateImages = undefined;
       const previousText = this.#captureTextAnimationElements();
-      this.#applyData(params.data);
+      this.#commitPreparedData(params.data, images);
       this.#replayUpdatedText(changedKeys, previousText);
       this.#startChartAnimations(false, changedKeys);
       // A re-render replaces the content node, so the fade-out's hold no longer hides the new value.
@@ -2699,9 +2884,12 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       await this.#awaitContentReady();
       return { statusCode: 200 };
     } catch (err) {
+      if (generation !== this.#updateGeneration || imageEpoch !== this.#imageUpdateEpoch)
+        return { statusCode: 200 };
       // Whoever replaced this update has already dealt with its data and its fades.
       if (generation === this.#updateGeneration) {
         this.#unappliedUpdateData = null;
+        this.#unappliedUpdateImages = undefined;
         // A failure between the two phases must not leave its layers held invisible.
         if (this.#updateAnimations.length) this.#cancelUpdateAnimations();
       }
@@ -2823,6 +3011,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async stopAction(params: StopActionParams): Promise<ReturnPayload | undefined> {
+    this.#cancelImagePreparations();
     // A Take out does not wait for a Take in or a Step change to finish animating: it cuts that short
     // and goes out from the picture it stopped at. It still waits for whatever else was asked first.
     this.#takeOutsWaiting++;
@@ -3823,7 +4012,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       if (!host || element.type !== 'text') continue;
       const epoch = textAnimationEpochs.get(layer.id);
       const frame = textAnimationSkipped.has(layer.id)
-        ? textAnimationTotalFrames(element.textAnimation)
+        ? textAnimationTotalFrames(element.textAnimation, element)
         : epoch === undefined
           ? positionSeconds * this.activeDescriptor.frameRate
           : Math.max(0, ((timestamp - epoch) / 1000) * this.activeDescriptor.frameRate);

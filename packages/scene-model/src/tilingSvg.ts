@@ -1,6 +1,8 @@
 import { patternRows, patternRowOffset } from './tiling';
 import { escapeSvgAttribute as esc, svgPaint } from './svgPaint';
-import type { PatternElement } from './types';
+import type { LayerTransform, PatternElement } from './types';
+import { cellRevealGeometry } from './cellReveal';
+import { DEFAULT_REVEAL_THRESHOLD } from './layerAnimation';
 
 /** SVG patterns repeat one editable motif; each row needs only one animated pattern offset. */
 export function tilingSvgContent(
@@ -8,9 +10,29 @@ export function tilingSvgContent(
   id: string,
   frame = 0,
   pathOnly = false,
+  threshold = element.revealThreshold ?? DEFAULT_REVEAL_THRESHOLD,
+  transform?: LayerTransform,
 ): string {
   const pattern = element.definition;
   if (!pattern) return '';
+  if (pattern.cellReveal) {
+    const { width, height } = pattern;
+    const geometry = cellRevealGeometry(pattern, threshold, transform);
+    const paint = svgPaint(pathOnly ? 'white' : element.fill, width, height, `${id}-paint`);
+    const pose = geometry.matrix ? ` transform="${geometry.matrix}"` : '';
+    const path = `<path d="${geometry.d}"${pose} fill-rule="nonzero"`;
+    const stroke =
+      !pathOnly && element.strokeWidth > 0
+        ? `${path} fill="none" stroke="${esc(element.strokeColor)}" stroke-width="${element.strokeWidth}"/>`
+        : '';
+    const paintRect = `<rect width="${width}" height="${height}" fill="${paint.fill}"`;
+    if (pattern.cellReveal.invert) {
+      return `<defs>${paint.defs}<mask id="${id}-cells" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}" style="mask-type:luminance"><rect width="${width}" height="${height}" fill="white"/>${path} fill="black"/></mask></defs>${paintRect} mask="url(#${id}-cells)"/>${stroke}`;
+    }
+    if (!geometry.matrix || !paint.defs)
+      return `<defs>${paint.defs}</defs>${path} fill="${paint.fill}"/>${stroke}`;
+    return `<defs>${paint.defs}<clipPath id="${id}-cells">${path}/></clipPath></defs>${paintRect} clip-path="url(#${id}-cells)"/>${stroke}`;
+  }
   const symbols = new Map(pattern.symbols.map((symbol) => [symbol.key, symbol]));
   const defs: string[] = [],
     rows: string[] = [];

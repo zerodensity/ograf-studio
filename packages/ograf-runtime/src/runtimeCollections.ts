@@ -76,6 +76,13 @@ function offsetLayer(
       layer.loop.tracks[property] = loopKeys.map((key) => ({ ...key, value: key.value + offset }));
     }
   }
+  if (prototype.transformParentId)
+    layer.transformParentId =
+      idByPrototypeId.get(prototype.transformParentId) ?? prototype.transformParentId;
+  if (prototype.childTransformReference) {
+    const ref = prototype.childTransformReference;
+    layer.childTransformReference = { ...ref, x: ref.x + offsetX, y: ref.y + offsetY };
+  }
   layer.clipParentId = prototype.clipParentId
     ? (idByPrototypeId.get(prototype.clipParentId) ?? null)
     : null;

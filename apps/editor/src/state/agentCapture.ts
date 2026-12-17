@@ -1,9 +1,9 @@
+import { measureTextPaint } from './textPaintMeasurement';
 import {
   compareWithReference,
   type CaptureComparison,
   type CaptureReference,
 } from './captureComparison';
-import { getFontEmbedCSS, toCanvas } from 'html-to-image';
 import { declareFontFaces, usedFontFaceCss } from '@ograf-editor/ograf-runtime/src/fontEmbedding';
 import {
   acquireProjectFonts,
@@ -15,9 +15,11 @@ import { picturesFromCopies, type FrameCopy } from './frameCopies';
 import { createLiveElementCapture } from './liveElementCapture';
 import { selfStyledCapture, selfStyledCaptureObstacle } from './selfStyledCapture';
 import { awaitExportOperation } from './exportAbort';
+import { captureViewportCanvas } from './viewportCapture';
 import {
   assertStudioRendererPluginsAllowed,
   useRendererPluginSettingsStore,
+  type InstalledRendererPlugin,
 } from './pluginSettingsStore';
 import { resolveStudioRendererComposition } from './studioRendererResolution';
 import { compileDescriptor, type CompiledLayer } from '@ograf-editor/codegen';
@@ -26,9 +28,7 @@ import {
   applyCompiledClipPaths,
   applyCompiledMasks,
   applyCompiledLayerVisualState,
-  applyCompiledAutoLayout,
-  applyCompiledMotionPaths,
-  applyCompiledModifiers,
+  applyCompositionFrameLayout,
   disposeElementContent,
   expandRuntimeCollections,
   isRuntimeCollectionLayerActive,
@@ -48,6 +48,7 @@ import {
   visualRuleLayerVisible,
 } from '@ograf-editor/ograf-runtime';
 import {
+  computeKeyframeFrames,
   getLayerTransformAtFrame,
   getCompositionOutputRect,
   getLayerPropertyValueAtFrame,
@@ -61,6 +62,7 @@ import {
   type FieldValue,
   type Project,
   type TextElement,
+  type TextPaintMeasurement,
   resolveElementAssetReferences,
 } from '@ograf-editor/scene-model';
 
@@ -69,8 +71,12 @@ export function resolveCaptureElement(
   layer: CompiledLayer,
   data: Record<string, unknown>,
   composition: Composition,
+  imageNameSources?: Readonly<Record<string, string>>,
 ): Element {
-  return resolveElementAssetReferences(resolveBoundElement(layer, data), composition.assets);
+  return resolveElementAssetReferences(
+    resolveBoundElement(layer, data, undefined, imageNameSources),
+    composition.assets,
+  );
 }
 
 export interface AgentCaptureRequest {
@@ -138,7 +144,7 @@ export interface AgentMeasureTextRequest {
   frame: number;
 }
 
-export interface AgentMeasureTextResult {
+export interface AgentMeasureTextResult extends Partial<TextPaintMeasurement> {
   layerId: string;
   layerName: string;
   frame: number;
@@ -347,9 +353,7 @@ export function resolveCaptureFrameLayout(
     }),
   );
   const context = { timestampMs: ((frame + (hold?.frames ?? 0)) / descriptor.frameRate) * 1000 };
-  applyCompiledAutoLayout(descriptor, states, data, elements, context);
-  applyCompiledMotionPaths(descriptor, states);
-  applyCompiledModifiers(descriptor, states, data, elements, context);
+  applyCompositionFrameLayout(descriptor, states, data, elements ?? new Map(), context);
   return states;
 }
 
@@ -433,6 +437,7 @@ async function captureFontCss(
   root: HTMLElement,
   fontAssets: readonly Asset[],
   signal?: AbortSignal,
+  source?: 'computed',
 ): Promise<string> {
   // A project's faces are registered by script, so they are declared while this reads them.
   const withdraw = declareFontFaces(
@@ -441,7 +446,12 @@ async function captureFontCss(
     projectFontFaceCss(fontAssets),
   );
   try {
-    return await awaitExportOperation(usedFontFaceCss(root, false), signal);
+    return await awaitExportOperation(
+      source === 'computed'
+        ? usedFontFaceCss(root, true, 'computed')
+        : usedFontFaceCss(root, false),
+      signal,
+    );
   } finally {
     withdraw();
   }
@@ -519,7 +529,7 @@ export async function rasterize(
 
 /**
  * A picture of Studio's own window. Its look comes from the application's stylesheets, not from
- * its markup, so every element's computed style is copied, which html-to-image does.
+ * its markup, so its viewport adapter retains computed styles rather than the composition drawer.
  */
 async function rasterizeViewport(
   root: HTMLElement,
@@ -531,23 +541,19 @@ async function rasterizeViewport(
 ) {
   signal?.throwIfAborted();
   const output = captureDimensions(originalWidth, originalHeight, maxDimension);
-  const fontEmbedCSS = [
-    await awaitExportOperation(getFontEmbedCSS(root), signal),
-    projectFontFaceCss(fontAssets),
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const fontEmbedCSS = await captureFontCss(root, fontAssets, signal, 'computed');
   const canvas = await awaitExportOperation(
-    toCanvas(root, {
-      width: originalWidth,
-      height: originalHeight,
-      canvasWidth: output.width,
-      canvasHeight: output.height,
-      pixelRatio: 1,
-      cacheBust: true,
-      skipAutoScale: true,
-      fontEmbedCSS,
-    }),
+    captureViewportCanvas(
+      root,
+      {
+        width: originalWidth,
+        height: originalHeight,
+        canvasWidth: output.width,
+        canvasHeight: output.height,
+        fontEmbedCSS,
+      },
+      signal,
+    ),
     signal,
   );
   signal?.throwIfAborted();
@@ -619,7 +625,7 @@ function buildCompositionDom(
         transform: `translate(${transform.x}px, ${transform.y}px) rotate(${transform.rotation}deg)`,
         transformOrigin: `${transform.transformOriginX * 100}% ${transform.transformOriginY * 100}%`,
       });
-      const element = resolveCaptureElement(layer, data, composition);
+      const element = resolveCaptureElement(layer, data, composition, descriptor.imageNameSources);
       compositionRoot.appendChild(layerRoot);
       renderElementContent(
         layerRoot,
@@ -931,7 +937,12 @@ async function measureTextWithRegisteredFonts(
     compiledLoopElapsedFrames(descriptor, compiled, frame),
     data,
   ).transform;
-  const renderedElement = resolveCaptureElement(compiled, data, measuredComposition);
+  const renderedElement = resolveCaptureElement(
+    compiled,
+    data,
+    measuredComposition,
+    descriptor.imageNameSources,
+  );
   const host = document.createElement('div');
   Object.assign(host.style, {
     position: 'fixed',
@@ -968,21 +979,28 @@ async function measureTextWithRegisteredFonts(
     if (!content) throw new Error('Browser text renderer produced no measurable content.');
     const layout = renderedTextMetrics(content);
     const strokeExpansion = Math.max(0, element.strokeWidth);
-    const overflowsParent =
-      element.autoFit === 'squeeze'
-        ? false
-        : layout.width + strokeExpansion > host.clientWidth + 0.5 ||
-          layout.height + strokeExpansion > host.clientHeight + 0.5;
+    const measuredFit = content.dataset.ografFitOverflow;
+    const layoutOverflow =
+      measuredFit !== undefined
+        ? measuredFit === 'true'
+        : element.autoFit !== 'squeeze' &&
+          (layout.width + strokeExpansion > host.clientWidth + 0.5 ||
+            layout.height + strokeExpansion > host.clientHeight + 0.5);
     const appliedFontSize =
       resolvedState.textFit?.fontSize ??
       Number(content.dataset.ografAppliedFontSize ?? element.fontSize);
     const appliedFitRatio =
-      Number(content.dataset.ografFitRatio ?? 1) * (resolvedState.textFit?.scaleX ?? 1);
+      Number(content.dataset.ografFitScaleX ?? content.dataset.ografFitRatio ?? 1) *
+      (resolvedState.textFit?.scaleX ?? 1);
     const appliedShrinkRatio =
-      (element.autoFit === 'shrink-to-fit' ? Number(content.dataset.ografShrinkRatio ?? 1) : 1) *
-      (resolvedState.textFit?.scaleY ?? 1);
+      Number(
+        content.dataset.ografFitScaleY ??
+          (element.autoFit === 'shrink-to-fit' ? (content.dataset.ografShrinkRatio ?? 1) : 1),
+      ) * (resolvedState.textFit?.scaleY ?? 1);
     const degenerate =
-      element.autoFit === 'fit-to-width' || element.autoFit === 'squeeze'
+      measuredFit !== undefined ||
+      element.autoFit === 'fit-to-width' ||
+      element.autoFit === 'squeeze'
         ? content.dataset.ografFitDegenerate === 'true'
         : content.dataset.ografShrinkDegenerate === 'true';
     const clippingParent = layer.parentId
@@ -997,7 +1015,54 @@ async function measureTextWithRegisteredFonts(
             getLayerTransformAtFrame(clippingParent, frame),
         )
       : false;
+    const hosts = new Map([[compiled.id, host]]);
+    applyCompiledClipPaths(descriptor, hosts, states);
+    if (compiled.mask) {
+      // Only the text is mounted here. Resolve bound and embedded mask artwork just as a
+      // mounted source would before the runtime reads it, including nested masks.
+      const seen = new Set<string>();
+      let sourceId: string | undefined = compiled.mask.sourceLayerId;
+      while (sourceId && !seen.has(sourceId)) {
+        seen.add(sourceId);
+        const source = descriptor.layers.find((candidate) => candidate.id === sourceId);
+        if (!source) throw new Error('Text mask source is missing.');
+        source.element = resolveCaptureElement(
+          source,
+          data,
+          measuredComposition,
+          descriptor.imageNameSources,
+        );
+        sourceId = source.mask?.sourceLayerId;
+      }
+      applyCompiledMasks(descriptor, hosts, states, data);
+    }
+    const holds = new Set(
+      composition.keyframes.filter((key) => key.role === 'step').map((key) => key.id),
+    );
+    const atHold = computeKeyframeFrames(composition).some(
+      (key) => holds.has(key.keyframeId) && key.frame === frame,
+    );
+    const paint = await measureTextPaint(
+      host,
+      content,
+      parseFloat(host.style.left),
+      Math.ceil(appliedFontSize * 0.6 + strokeExpansion),
+      await captureFontCss(host, composition.assets),
+      !!layer.crop,
+      compiled.clipParentId ?? undefined,
+      compiled.mask?.sourceLayerId,
+    );
+    const overflowsParent =
+      paint.measurementStatus === 'measured'
+        ? !!paint.clippingOwners?.includes('own-box')
+        : layoutOverflow;
     return {
+      ...paint,
+      transitionClipping:
+        !!paint.inkClipped &&
+        !atHold &&
+        !!paint.clippingOwners?.every((owner) => owner === 'mask' || owner === 'reveal'),
+      layoutOverflow,
       layerId: layer.id,
       layerName: layer.name,
       frame,
@@ -1008,7 +1073,11 @@ async function measureTextWithRegisteredFonts(
       boxHeight: host.clientHeight,
       lines: layout.lines,
       overflowsParent,
-      clippedBy: overflowsParent ? 'own-box' : clippedByParent ? 'parent' : null,
+      clippedBy: overflowsParent
+        ? 'own-box'
+        : (paint.clippingOwners?.includes('parent') ?? clippedByParent)
+          ? 'parent'
+          : null,
       appliedFontSize,
       appliedFitRatio,
       appliedShrinkRatio,
@@ -1038,14 +1107,18 @@ export async function measureAgentText(
 }
 
 /** Preflight the same renderer snapshots the detached capture will mount. */
-async function acquireCaptureResources(authored: Composition, signal?: AbortSignal) {
-  if (authored.rendererPlugins?.length) {
+async function acquireCaptureResources(
+  authored: Composition,
+  signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
+) {
+  if (!rendererSnapshot && authored.rendererPlugins?.length) {
     await awaitExportOperation(useRendererPluginSettingsStore.getState().initialize(), signal);
     signal?.throwIfAborted();
   }
   const composition = resolveStudioRendererComposition(
     authored,
-    useRendererPluginSettingsStore.getState().installed,
+    rendererSnapshot ?? useRendererPluginSettingsStore.getState().installed,
   );
   assertStudioRendererPluginsAllowed(compileDescriptor(composition).rendererPlugins ?? []);
   const lease = acquireProjectFonts(document, composition.assets);
@@ -1223,11 +1296,16 @@ export async function mountCompositionFrames(
 export async function captureAgentPng(
   request: AgentCaptureRequest,
   signal?: AbortSignal,
+  rendererSnapshot?: readonly InstalledRendererPlugin[],
 ): Promise<AgentCaptureResult> {
   try {
     signal?.throwIfAborted();
     const authored = compositionFor(request.project, request.compositionId);
-    const { composition, lease } = await acquireCaptureResources(authored, signal);
+    const { composition, lease } = await acquireCaptureResources(
+      authored,
+      signal,
+      rendererSnapshot,
+    );
     try {
       const capture = await (request.target === 'viewport'
         ? captureViewport(request, signal)

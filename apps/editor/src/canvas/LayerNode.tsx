@@ -216,8 +216,8 @@ export function LayerNode({
       content.type === 'chart' && rendererChart && content.provider !== rendererChart.provider
         ? { ...content, provider: rendererChart.provider }
         : content;
-    return prepareModifierTextElement(rendered, layer.modifiers);
-  }, [resolvedContent.element, rendererChart, layer.modifiers]);
+    return prepareModifierTextElement(rendered, layer.modifiers, !!layer.textPath);
+  }, [resolvedContent.element, rendererChart, layer.modifiers, layer.textPath]);
   const effectiveVisible = resolveEffectiveVisibility(layer, testValues, dataFields, ruleEffect);
   const chartMarkContent = useMemo(() => {
     try {

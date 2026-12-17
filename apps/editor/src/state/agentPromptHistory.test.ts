@@ -27,6 +27,8 @@ vi.mock('./ografCompatibility', () => ({ certifyExportArtifacts: vi.fn() }));
 
 import { sendAgentChat, useAgentBridge, useAgentChatStore } from './agentBridge';
 import { resetHistory } from './historyStore';
+import { createProjectSet } from './projectSet';
+import { useProjectSetStore } from './projectSetStore';
 import { useProjectStore } from './projectStore';
 
 class TestSocket extends EventTarget {
@@ -55,6 +57,38 @@ class TestSocket extends EventTarget {
 }
 
 afterAll(() => vi.unstubAllGlobals());
+
+it('sends Nodos labels with editor set context and refreshes them without a project edit', () => {
+  vi.stubGlobal('WebSocket', TestSocket);
+  useProjectStore.getState().newProject();
+  const project = useProjectStore.getState().project;
+  const projectSet = createProjectSet('Studio', project);
+  projectSet.nodosTextureSlotLabels = { TextureInput4: 'Interview' };
+  useProjectSetStore.setState({ projectSet, activeTemplateId: projectSet.templates[0]!.id });
+  useAgentBridge();
+  const dispose = hooks.effect?.();
+  const socket = TestSocket.current;
+  try {
+    socket.dispatchEvent(new Event('open'));
+    expect(socket.sent[0]).toMatchObject({
+      type: 'editor.hello',
+      componentGraphContext: { projectId: project.id },
+      nodosTextureSlotLabels: { TextureInput4: 'Interview' },
+    });
+    const labels = { TextureInput4: 'Camera 4' };
+    useProjectSetStore.setState({ projectSet: { ...projectSet, nodosTextureSlotLabels: labels } });
+    expect(socket.sent.at(-1)).toMatchObject({
+      type: 'editor.component-graph',
+      nodosTextureSlotLabels: labels,
+    });
+    expect(socket.sent.at(-1)).not.toHaveProperty('project');
+    expect(project.nodosTextureSlotLabels).toBeUndefined();
+  } finally {
+    if (typeof dispose === 'function') dispose();
+    useProjectSetStore.setState({ projectSet: null, activeTemplateId: null });
+    resetHistory();
+  }
+});
 
 describe('Studio assistant prompt provenance', () => {
   it('archives accepted user text, flushes pending artwork edits before chat, and does not echo prompt metadata', () => {

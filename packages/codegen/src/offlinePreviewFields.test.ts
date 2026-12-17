@@ -4,19 +4,22 @@ import { describe, expect, it, vi } from 'vitest';
 
 const runtime = readFileSync(new URL('./offlinePreviewRuntime.js', import.meta.url), 'utf8');
 const source = runtime.slice(
-  runtime.indexOf('  function fieldRows('),
+  runtime.indexOf('  function abortOfflineImageReads('),
   runtime.indexOf('  function showData('),
 );
 
 class FieldElement {
   children: FieldElement[] = [];
   attributes = new Map<string, string>();
-  listeners: Record<string, (event: { currentTarget: FieldElement }) => void> = {};
+  listeners: Record<string, Array<(event: { currentTarget: FieldElement }) => unknown>> = {};
   value = '';
   type = '';
   className = '';
   textContent = '';
   validity = { valid: true };
+  files: File[] = [];
+  isConnected = true;
+  hidden = false;
   tagName: string;
   constructor(tag: string) {
     this.tagName = tag.toUpperCase();
@@ -24,21 +27,28 @@ class FieldElement {
   setAttribute(name: string, value: string) {
     this.attributes.set(name, value);
   }
+  removeAttribute(name: string) {
+    this.attributes.delete(name);
+  }
   appendChild(child: FieldElement) {
     this.children.push(child);
     return child;
   }
   replaceChildren() {
+    for (const child of this.children) {
+      child.isConnected = false;
+      child.replaceChildren();
+    }
     this.children = [];
   }
   contains(target: FieldElement | null): boolean {
     return this === target || this.children.some((child) => child.contains(target));
   }
   addEventListener(type: string, callback: (event: { currentTarget: FieldElement }) => void) {
-    this.listeners[type] = callback;
+    (this.listeners[type] ??= []).push(callback);
   }
   fire(type: string) {
-    this.listeners[type]!({ currentTarget: this });
+    return Promise.all(this.listeners[type]!.map((listener) => listener({ currentTarget: this })));
   }
   byLabel(label: string): FieldElement | undefined {
     return this.attributes.get('aria-label') === label
@@ -47,13 +57,37 @@ class FieldElement {
   }
 }
 
-function setup(schema: Record<string, unknown>, value: unknown) {
+function setup(
+  schema: Record<string, unknown>,
+  value: unknown,
+  images?: { isCurrent?: () => boolean },
+) {
   const parent = new FieldElement('div');
   const values = { value };
   const changed = vi.fn();
   const say = vi.fn();
+  const objectUrls: string[] = [];
+  const readPlayoutImageFile = vi.fn();
+  const url = {
+    createObjectURL: vi.fn(() => 'blob:local-image'),
+    revokeObjectURL: vi.fn(),
+  };
   const render = runInNewContext(`${source}\nfieldRows`, {
     document: { createElement: (tag: string) => new FieldElement(tag) },
+    disposed: false,
+    AbortController,
+    objectUrls,
+    imageReads: new Map(),
+    imageFileNames: new Map(),
+    URL: url,
+    PLAYOUT_IMAGE_FILE_ACCEPT: 'image/*,.svg',
+    readPlayoutImageFile,
+    button: (label: string, callback: () => void) => {
+      const element = new FieldElement('button');
+      element.textContent = label;
+      element.addEventListener('click', callback);
+      return element;
+    },
     heading: (target: FieldElement) => target.appendChild(new FieldElement('section')),
     valueFor: (_schema: unknown, input: unknown) => input,
     setPath: (target: Record<string, unknown>, path: string[], next: unknown) => {
@@ -61,8 +95,8 @@ function setup(schema: Record<string, unknown>, value: unknown) {
     },
     say,
   });
-  render(parent, { value: { title: 'Tint', ...schema } }, values, changed);
-  return { parent, values, changed, say };
+  render(parent, { value: { title: 'Tint', ...schema } }, values, changed, undefined, images);
+  return { parent, values, changed, say, readPlayoutImageFile, url, objectUrls };
 }
 
 function setupAction(schema: Record<string, unknown>) {
@@ -112,7 +146,99 @@ function setupAction(schema: Record<string, unknown>) {
   return { doc, fields, run, sent, say, pendingBlur };
 }
 
+function deferredImage() {
+  type Image = { value: string; name: string };
+  let resolve!: (image: Image) => void;
+  const promise = new Promise<Image>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 describe('offline Studio-style exposed field controls', () => {
+  const imageSchema = { type: 'string', gddType: 'file-path/image-path' };
+
+  it('publishes the local image URL only after decoding, and shows the selected file name', async () => {
+    const { parent, values, changed, readPlayoutImageFile, objectUrls, url } = setup(
+      imageSchema,
+      'previous.png',
+      {},
+    );
+    const file = parent.byLabel('Local image for Tint')!;
+    const input = parent.byLabel('Tint')!;
+    const choose = parent.byLabel('Choose image for Tint')!;
+    const ready = deferredImage();
+    readPlayoutImageFile.mockImplementationOnce((source, _document, options) => {
+      options.makeObjectUrl(source);
+      return ready.promise;
+    });
+    file.files = [new File(['image'], 'headshot.png', { type: 'image/png' })];
+    const picking = file.fire('change');
+    expect(choose.attributes.get('aria-busy')).toBe('true');
+    expect(input.value).toBe('previous.png');
+    expect(values.value).toBe('previous.png');
+    expect(changed).not.toHaveBeenCalled();
+    ready.resolve({ value: 'blob:local-image', name: 'headshot.png' });
+    await picking;
+    expect(values.value).toBe('blob:local-image');
+    expect(changed).toHaveBeenCalledExactlyOnceWith(['value'], 'blob:local-image');
+    expect(input.value).toBe('');
+    expect(parent.children[0]!.children[1]!.children[3]!.textContent).toBe('headshot.png');
+    expect(choose.attributes.has('aria-busy')).toBe(false);
+    expect(objectUrls).toEqual(['blob:local-image']);
+    expect(url.revokeObjectURL).not.toHaveBeenCalled();
+  });
+
+  it('retains the current image field and releases a failed replacement', async () => {
+    const { parent, values, changed, readPlayoutImageFile, url, say } = setup(
+      imageSchema,
+      'previous.png',
+      {},
+    );
+    readPlayoutImageFile.mockImplementationOnce((source, _document, options) => {
+      options.makeObjectUrl(source);
+      return Promise.reject(new Error('The image is unreadable.'));
+    });
+    const file = parent.byLabel('Local image for Tint')!;
+    file.files = [new File(['damage'], 'broken.png', { type: 'image/png' })];
+    await file.fire('change');
+    expect(values.value).toBe('previous.png');
+    expect(changed).not.toHaveBeenCalled();
+    expect(say).toHaveBeenCalledExactlyOnceWith('The image is unreadable.', true);
+    expect(url.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:local-image');
+  });
+
+  it.each(['edited URL', 'changed lane state', 'removed field'])(
+    'discards a pending file after a %s',
+    async (cause) => {
+      let isCurrent = true;
+      const { parent, values, changed, readPlayoutImageFile, url } = setup(
+        imageSchema,
+        'previous.png',
+        { isCurrent: () => isCurrent },
+      );
+      const ready = deferredImage();
+      readPlayoutImageFile.mockImplementationOnce((source, _document, options) => {
+        options.makeObjectUrl(source);
+        return ready.promise;
+      });
+      const file = parent.byLabel('Local image for Tint')!;
+      file.files = [new File(['image'], 'headshot.png', { type: 'image/png' })];
+      const picking = file.fire('change');
+      if (cause === 'edited URL') {
+        const input = parent.byLabel('Tint')!;
+        input.value = 'updated.png';
+        await input.fire('input');
+      } else if (cause === 'changed lane state') isCurrent = false;
+      else parent.replaceChildren();
+      ready.resolve({ value: 'blob:local-image', name: 'headshot.png' });
+      await picking;
+      expect(values.value).toBe(cause === 'edited URL' ? 'updated.png' : 'previous.png');
+      expect(changed).toHaveBeenCalledTimes(cause === 'edited URL' ? 1 : 0);
+      expect(url.revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:local-image');
+    },
+  );
+
   it('keeps color swatch and editable hex synchronized without publishing invalid drafts', () => {
     const { parent, values, changed, say } = setup(
       { type: 'string', gddType: 'color-rrggbb' },

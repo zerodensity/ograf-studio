@@ -59,6 +59,7 @@ describe('offline coordinated lane UI', () => {
       fields: Record<string, unknown>;
       values: Record<string, unknown>;
       change: (path: string[], value: unknown) => void;
+      imageContext: { isCurrent: () => boolean };
     }> = [];
     const commands: Array<{ type: string; params: unknown }> = [];
     type Selection = { stateId: string; data: Record<string, string> };
@@ -109,14 +110,17 @@ describe('offline coordinated lane UI', () => {
         el.addEventListener('click', callback);
         return el;
       },
+      abortOfflineImageReads: vi.fn(),
       fieldRows: (
         parent: ElementStub,
         fields: Record<string, unknown>,
         values: Record<string, unknown>,
         change: (path: string[], value: unknown) => void,
+        _prefix: undefined,
+        imageContext: { isCurrent: () => boolean },
       ) => {
         const input = parent.appendChild(new ElementStub('input'));
-        fieldForms.push({ parent, input, fields, values, change });
+        fieldForms.push({ parent, input, fields, values, change, imageContext });
       },
       clone: (value: unknown) =>
         value === undefined ? undefined : JSON.parse(JSON.stringify(value)),
@@ -163,9 +167,13 @@ describe('offline coordinated lane UI', () => {
     };
     expect(form('a').values.shared).toBe('ON AIR');
     // Even a stale focus reference must not prevent a deliberate dropdown selection.
-    runtimeContext.document.activeElement = form('a').input;
+    const onAirForm = form('a');
+    expect(onAirForm.imageContext.isCurrent()).toBe(true);
+    runtimeContext.document.activeElement = onAirForm.input;
     select.value = 'b';
     select.fire('change');
+    expect(onAirForm.imageContext.isCurrent()).toBe(false);
+    expect(runtimeContext.abortOfflineImageReads).toHaveBeenLastCalledWith(section);
     expect(section.children.map((detail) => detail.dataset.formKey)).toEqual(['next:b']);
     expect(section.children.map((detail) => detail.open)).toEqual([true]);
     expect(form('a')).toBeUndefined();
@@ -198,6 +206,7 @@ describe('offline coordinated lane UI', () => {
     select.value = 'b';
     select.fire('change');
     expect(form('b').values.shared).toBe('STAGED');
+    const nextForm = form('b');
     expect(commands).toHaveLength(0);
     row.children[1]!.fire('click');
     expect(commands.at(-1)).toEqual({
@@ -208,6 +217,7 @@ describe('offline coordinated lane UI', () => {
       },
     });
     snapshot = { slots: { headline: { current: { stateId: 'b', data: { shared: 'STAGED' } } } } };
+    expect(nextForm.imageContext.isCurrent()).toBe(false);
     publish(snapshot);
     expect(section.children.map((detail) => detail.dataset.formKey)).toEqual(['on-air:b']);
     expect(form('b').parent.open).toBe(true);

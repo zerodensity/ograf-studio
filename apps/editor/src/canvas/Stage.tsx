@@ -37,6 +37,7 @@ import {
   useProjectStore,
 } from '../state/projectStore';
 import { useSelectionStore } from '../state/selectionStore';
+import { TextQaBounds } from './TextQaBounds';
 import { useTimelineStore, type TimelineController } from '../state/timelineStore';
 import { clearEditorLoopSamples, recordEditorLoopSample } from '../state/editorLoopSample';
 import { synchronizeTimelineKeySelection } from '../panels/timelineFrameNavigation';
@@ -67,10 +68,8 @@ import {
   applyCompiledClipPaths,
   applyCompiledMasks,
   applyCompiledLayerVisualState,
-  applyCompiledAutoLayout,
+  applyCompositionFrameLayout,
   needsMeasuredAutoSizeTextBounds,
-  applyCompiledMotionPaths,
-  applyCompiledModifiers,
   MediaCueRuntime,
   sampleCompiledLayerVisualState,
   compositionHasBackdropBlur,
@@ -126,7 +125,8 @@ import { stageDeleteTarget } from './stageDeleteTarget';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { duplicateLayerSelection } from '../state/editorShortcuts';
 import { inlineTextEditTarget } from './inlineTextEditing';
-import { measureAutoSizedText } from '../panels/textAutoSize';
+import { measuredTextTransform, shouldAutoSizeTextBox } from '../panels/textAutoSize';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { useRendererPluginSettingsStore } from '../state/pluginSettingsStore';
 import { resolveStudioRendererComposition } from '../state/studioRendererResolution';
 import {
@@ -391,12 +391,14 @@ export function Stage({ style }: { style?: CSSProperties }) {
         runs: [],
       };
       updateLayerElement(layer.id, { content: value, runs: [] });
-      if (element.autoFit === 'auto-size')
+      if (shouldAutoSizeTextBox(layer, element)) {
+        const frame = Math.round(canvasFrame(compositionRef.current));
         updateLayerTransform(
           layer.id,
-          Math.round(canvasFrame(compositionRef.current)),
-          measureAutoSizedText(element),
+          frame,
+          measuredTextTransform(element, getLayerTransformAtFrame(layer, frame)),
         );
+      }
     },
     [composition.dataFields, updateLayerElement, updateLayerTransform],
   );
@@ -410,11 +412,14 @@ export function Stage({ style }: { style?: CSSProperties }) {
   );
   const previewInlineText = useCallback(
     (layer: Layer, value: string) => {
-      if (layer.element.type !== 'text' || layer.element.autoFit !== 'auto-size') return;
+      if (layer.element.type !== 'text' || !shouldAutoSizeTextBox(layer, layer.element)) return;
       const displayed = inlineDesignerText(layer, composition.dataFields)!;
       setInlineTextPreview({
         layerId: layer.id,
-        transform: measureAutoSizedText({ ...displayed, content: value, runs: [] }),
+        transform: measuredTextTransform(
+          { ...displayed, content: value, runs: [] },
+          getLayerTransformAtFrame(layer, canvasFrame(compositionRef.current)),
+        ),
       });
     },
     [composition.dataFields],
@@ -568,6 +573,10 @@ export function Stage({ style }: { style?: CSSProperties }) {
     y: number;
     layerIds: string[];
   } | null>(null);
+  const objectMenuLayer =
+    objectMenu?.layerIds.length === 1
+      ? composition.layers.find((layer) => layer.id === objectMenu.layerIds[0])
+      : undefined;
   useEffect(() => {
     if (!cropRequestId) return;
     setObjectMenu(null);
@@ -675,6 +684,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
     !cropping &&
     selectedLayer?.id === pathLayerId &&
     selectedLayer.element.type === 'path' &&
+    !selectedLayer.element.parametricShape &&
     !selectedLayer.isLocked &&
     selectedLayerIds.length === 1 &&
     !isPlaying;
@@ -1176,8 +1186,13 @@ export function Stage({ style }: { style?: CSSProperties }) {
       applyCompiledMasks(descriptor, layerRefs.current, new Map());
       return;
     }
-    // The shared pose pass measures Auto Size text before applying its mask.
-    if (descriptor.layers.some((layer) => layer.mask && needsMeasuredAutoSizeTextBounds(layer)))
+    // Let the shared pose pass resolve measured text and inherited transforms before masking.
+    if (
+      descriptor.layers.some(
+        (layer) =>
+          layer.childTransformReference || (layer.mask && needsMeasuredAutoSizeTextBounds(layer)),
+      )
+    )
       return;
     const frame = canvasFrame(composition);
     const data = editorRuntimeData(composition, descriptor.layers);
@@ -1395,12 +1410,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
         const state = sampleCompiledLayerVisualState(layer, baseFrame, elapsed, data);
         states.set(layer.id, state);
       }
-      applyCompiledAutoLayout(descriptor, states, data, layerRefs.current, {
-        timestampMs: contentTimeMs,
-        clockText: clockDisplays.current.values,
-      });
-      applyCompiledMotionPaths(descriptor, states);
-      applyCompiledModifiers(descriptor, states, data, layerRefs.current, {
+      applyCompositionFrameLayout(descriptor, states, data, layerRefs.current, {
         timestampMs: contentTimeMs,
         clockText: clockDisplays.current.values,
       });
@@ -2007,6 +2017,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
                       />
                     ))}
                   {!cropping && <CanvasLayoutOverlay composition={composition} zoom={zoom} />}
+                  {!cropping && <TextQaBounds compositionId={composition.id} zoom={zoom} />}
                   {composition.crop ? (
                     <div className="canvas-output-crop" aria-hidden="true">
                       <div
@@ -2237,6 +2248,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
           layerRefs={layerRefs}
           zoom={zoom}
         />
+        <TextFitNotice target={viewportRef} session={composition.id} />
         <CanvasZoomControls
           zoom={zoom}
           onZoomIn={() => requestStageZoom('in')}
@@ -2313,15 +2325,14 @@ export function Stage({ style }: { style?: CSSProperties }) {
             },
             {
               id: 'edit-path',
-              label: 'Edit as path',
-              disabled:
-                objectMenu.layerIds.length !== 1 ||
-                Boolean(
-                  pathConversionError(
-                    composition.layers.find((l) => l.id === objectMenu.layerIds[0])!,
-                  ),
-                ),
-              onSelect: () => usePathEditStore.getState().start(objectMenu.layerIds[0]!),
+              label:
+                objectMenuLayer?.element.type === 'path' && objectMenuLayer.element.parametricShape
+                  ? 'Convert to Path'
+                  : 'Edit as path',
+              disabled: !objectMenuLayer || Boolean(pathConversionError(objectMenuLayer)),
+              onSelect: () => {
+                if (objectMenuLayer) usePathEditStore.getState().start(objectMenuLayer.id);
+              },
             },
             {
               id: 'cut',
