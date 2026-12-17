@@ -105,6 +105,7 @@ import {
 } from './runtimeCollections';
 import { associateRuntimeImageNames } from './runtimeImageNames';
 import { registerDocumentFonts } from './documentFonts';
+import { observeAutoSizeFonts } from './textFitting';
 import { imageNeedsAnonymousRequest, prepareDecodedImage, type DecodedImage } from './decodedImage';
 import {
   bindRuntimePointerPosition,
@@ -387,6 +388,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.descriptor.fonts ?? [],
     );
     this.#timeline?.setClockOwner(this.ownerDocument.defaultView);
+    this.#watchAutoSizeFonts();
     for (const clock of this.#clocks.values()) clock.setClockOwner(this.ownerDocument.defaultView);
     // Keep callbacks on the visible document's clock without changing their IDs or phase.
     for (const [id, entry] of this.#frameRequests) {
@@ -754,6 +756,8 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.#cancelImagePreparations();
       this.#keyboardOnAir = false;
       this.#loaded = false;
+      this.#disposeAutoSizeFonts?.();
+      this.#disposeAutoSizeFonts = undefined;
       this.#sharedInput.set(null);
       this.#disposeKeyboard?.();
       this.#disposeKeyboard = null;
@@ -1588,6 +1592,24 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   #documentFontsReady: Promise<void> = Promise.resolve();
+  #disposeAutoSizeFonts: (() => void) | undefined;
+
+  #watchAutoSizeFonts(): void {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = observeAutoSizeFonts(
+      this.ownerDocument,
+      [this.activeDescriptor],
+      () => {
+        if (
+          this.#loaded &&
+          this.#timeline &&
+          !this.#activeTransition &&
+          this.#renderType === 'realtime'
+        )
+          this.#renderLoopSnapshot(this.#ruleClock());
+      },
+    );
+  }
 
   #buildDom(): void {
     this.#disposeClocks();
@@ -1818,6 +1840,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
     );
     this.#timeline.setClockOwner(this.ownerDocument.defaultView);
     this.#initializeClocks();
+    this.#watchAutoSizeFonts();
   }
 
   #setContentRenderingMode(): void {
@@ -2605,6 +2628,8 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   }
 
   async #disposeUnlocked(): Promise<ReturnPayload | undefined> {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#disposeLogicFunctions();
     this.#keyboardOnAir = false;
     this.#loaded = false;

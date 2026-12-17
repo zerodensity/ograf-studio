@@ -6,6 +6,7 @@ export * from './layerCrop';
 export * from './layerExportKey';
 export * from './pathEditing';
 export * from './parametricShapes';
+export * from './textSizing';
 export * from './textPathGeometry';
 export * from './textPathReference';
 export * from './pathStretch';

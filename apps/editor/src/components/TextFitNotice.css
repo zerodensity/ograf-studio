@@ -1,0 +1,25 @@
+.text-fit-notice {
+  position: absolute;
+  bottom: 6px;
+  left: 6px;
+  z-index: 8;
+  max-width: calc(100% - 12px);
+  padding: 4px 7px;
+  box-sizing: border-box;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-radius: 3px;
+  background: #60240c;
+  color: #ffdfbf;
+  font:
+    600 12px/1.25 system-ui,
+    sans-serif;
+  pointer-events: none;
+}
+.canvas-stage-workspace > .text-fit-notice {
+  top: 28px;
+  bottom: auto;
+  left: 28px;
+  max-width: calc(100% - 40px);
+}

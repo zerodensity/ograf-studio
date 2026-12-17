@@ -79,6 +79,17 @@ describe('Modifiers pane interface', () => {
     expect(html).toContain('<summary>Advanced</summary>');
   });
 
+  it('offers new text sizing only in Properties, keeping the old stack editable', () => {
+    const layer = createLayerOfKind('text');
+    composition.layers.push(layer);
+    state.ids = [layer.id];
+    state.selectedId = layer.id;
+    const html = render();
+    expect(html).not.toContain('Fit width, keep height');
+    expect(html).not.toContain('Max Text Width');
+    expect(html).toContain('Follow another layer');
+  });
+
   it('offers guided starting points when a selected object has no modifiers', () => {
     const layer = createLayerOfKind('rectangle');
     composition.layers.push(layer);

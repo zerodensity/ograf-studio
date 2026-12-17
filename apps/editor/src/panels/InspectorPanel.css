@@ -561,6 +561,12 @@
   box-sizing: border-box;
 }
 
+.inspector-row.inspector-text-measure > span:first-child {
+  white-space: normal;
+  line-height: 1.15;
+  padding-block: 2px;
+}
+
 .inspector-row:hover {
   background: #303030;
 }

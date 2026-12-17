@@ -3,6 +3,7 @@ import { useEditorWindow } from '../layout/EditorWindow';
 import { useFitZoom } from '../canvas/useFitZoom';
 import { PresentationBackground } from '../components/PresentationBackground';
 import { ProgramGuides } from '../components/ProgramGuides';
+import { TextFitNotice } from '../components/TextFitNotice';
 import { PreviewFpsControls, PreviewFpsOverlay } from '../components/PreviewFpsOverlay';
 import { useDockPaneVisible } from '../layout/PaneVisibilityContext';
 import { transparencyCheckerboardStyle } from '../canvas/compositionBackground';
@@ -168,6 +169,7 @@ export function CoordinatedPreviewSurface({
             </div>
           </div>
           {emptyMessage && <p className="playout-viewport-message">{emptyMessage}</p>}
+          <TextFitNotice target={stageRef} session={attach} />
           <PreviewFpsOverlay targetRef={measureRef} active={fullscreen || paneVisible} />
         </div>
         <aside

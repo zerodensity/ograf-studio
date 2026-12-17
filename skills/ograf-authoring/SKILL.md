@@ -260,13 +260,14 @@ easing-in on exit, and keep on-air motion subtle. Test rundowns are authoring-on
   Keep `paint-order: stroke fill` semantics by authoring through Studio rather than simulating an
   outline with duplicate text layers. Stroke width can also use a local loop. Text `strokePaint`
   supports an independent shader outline; its declared channels can own their own tracks.
-- Choose text sizing deliberately. `auto-size` changes the authored box around the authored font;
-  `shrink-to-fit` only reduces glyphs and stops at `minFontSize`; `fit-to-width` keeps the authored
-  box fixed and grows or shrinks glyphs to the largest uniform size that fits both box axes;
-  `squeeze` deliberately scales glyph width and height independently to fill the authored box;
-  `fixed` performs no fitting. Fit-to-width keeps the typeface proportional and treats only explicit
-  line breaks as multiple lines. Use squeeze only when deformation is intentional, and verify
-  data-bound extremes with `ograf_validate_project` `check: "text"`.
+- For single-line broadcast text, default to **Horizontal Fit** (`autoFit:"horizontal-fit"`).
+  Short text keeps its natural size. Long text compresses in width only, keeping the baseline
+  and height. **Auto Size Box** (`auto-size`) changes the box. **Shrink to Fit**
+  (`shrink-to-fit`) only reduces proportionally. **Fit to Width** (`fit-to-width`) can
+  also enlarge. Set **Maximum Text Width** separately via `textSizing.maxWidth` in pixels.
+  Use [text sizing](./references/modifiers.md#text-sizing) for padding, width-only limits,
+  wrapping and minima. Preserve old fitting settings unless asked to change them.
+  Test long and short data with `ograf_validate_project` and `check:"text"`.
 - `save_component` creates an asset and links the selected source objects. `instantiate_component`
   defaults to linked inheritance; use `linked:false` for an independent copy. Asset edits propagate
   while local overrides and instance placement survive. Use `reset_component_overrides` to inherit

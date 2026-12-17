@@ -23,6 +23,7 @@ import type {
 import { filterExposedData } from './dataExposure';
 import { getTickerUpdateStatuses, setTickerOutputActive } from './tickerRendering';
 import { resolveBoundElement } from './renderElement';
+import { observeAutoSizeFonts } from './textFitting';
 import { associateRuntimeImageNames, type RuntimeImageNameSources } from './runtimeImageNames';
 import {
   bindRuntimeKeyboard,
@@ -560,6 +561,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     this.#probeReleases.clear();
     this.#cancelStartupPlay();
     this.#player?.setClockOwner(this.ownerDocument.defaultView);
+    if (this.#paused) this.#watchPausedText();
     const generation = this.#generation;
     void Promise.all(
       [
@@ -668,12 +670,27 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     };
   }
 
+  #disposeAutoSizeFonts: (() => void) | undefined;
+
+  #watchPausedText(): void {
+    this.#disposeAutoSizeFonts?.();
+    const descriptor = this.transitionDescriptor;
+    this.#disposeAutoSizeFonts = observeAutoSizeFonts(
+      this.ownerDocument,
+      [...descriptor.templates, ...descriptor.sharedInstances].map(({ descriptor }) => descriptor),
+      () => {
+        if (this.#loaded && this.#paused && !this.#renderError) this.#render(this.#frame);
+      },
+    );
+  }
+
   pausePlayout(): void {
     this.#assertLive();
     if (this.#renderType !== 'realtime') return;
     this.#paused = true;
     this.#player?.pause();
     this.#render(this.#frame);
+    this.#watchPausedText();
     this.#publish(true);
   }
 
@@ -681,6 +698,8 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     this.#assertLive();
     if (this.#renderType !== 'realtime') return;
     this.#paused = false;
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#render(this.#frame);
     this.#player?.play();
     this.#publish(true);
@@ -779,6 +798,8 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
   }
 
   #reset(): void {
+    this.#disposeAutoSizeFonts?.();
+    this.#disposeAutoSizeFonts = undefined;
     this.#disposeKeyboard?.();
     this.#disposeKeyboard = null;
     this.#cancelWarmup();

@@ -128,7 +128,12 @@ import { Panel } from './Panel';
 import { alphaPercentToOpacity, opacityToAlphaPercent } from './alphaControl';
 import { EasingPicker } from './EasingPicker';
 import { FONT_OPTIONS } from './fontOptions';
-import { measureAutoSizedText, shouldAutoSizeTextBox } from './textAutoSize';
+import {
+  legacyTextSizingLabel,
+  measuredTextTransform,
+  shouldAutoSizeTextBox,
+} from './textAutoSize';
+import { TextSizingProperties, TextSizingSelect } from './TextSizingProperties';
 import { PaintEditor } from './PaintEditor';
 import { moveLayerToZOrder } from '../state/layerZOrder';
 import { PropertiesFilter } from './PropertiesFilter';
@@ -340,14 +345,6 @@ const ENUM_MAPPING_OPTIONS: Record<string, Array<{ value: string; label: string 
   overflowPolicy: [
     { value: 'visible', label: 'Visible' },
     { value: 'clip', label: 'Clip' },
-    { value: 'ellipsis', label: 'Ellipsis' },
-  ],
-  autoFit: [
-    { value: 'auto-size', label: 'Auto size box' },
-    { value: 'shrink-to-fit', label: 'Shrink text to box' },
-    { value: 'fit-to-width', label: 'Fit to width' },
-    { value: 'squeeze', label: 'Squeeze' },
-    { value: 'fixed', label: 'Fixed box' },
   ],
 };
 
@@ -1177,10 +1174,14 @@ export function InspectorPanel() {
 
   const setTextElement = (patch: Partial<TextElement>) => {
     if (layer.element.type !== 'text') return;
+    if (patch.fontSize !== undefined && patch.fontSize < layer.element.minFontSize)
+      patch = { ...patch, minFontSize: patch.fontSize };
     const next = { ...layer.element, ...patch };
     if (!setElement(patch)) return;
-    if (shouldAutoSizeTextBox(layer, next)) {
-      updateLayerTransform(layer.id, roundedFrame, measureAutoSizedText(next));
+    // A deliberate mode change disables an existing Max Text Width modifier in this edit.
+    if (patch.autoFit === 'auto-size' || shouldAutoSizeTextBox(layer, next)) {
+      const changed = measuredTextTransform(next, authoredPose);
+      if (Object.keys(changed).length) updateLayerTransform(layer.id, roundedFrame, changed);
     }
   };
 
@@ -1203,7 +1204,10 @@ export function InspectorPanel() {
       updateLayerTransform(
         layer.id,
         roundedFrame,
-        measureAutoSizedText({ ...layer.element, strokeWidth: Math.max(0, patch.strokeWidth) }),
+        measuredTextTransform(
+          { ...layer.element, strokeWidth: Math.max(0, patch.strokeWidth) },
+          authoredPose,
+        ),
       );
     }
   };
@@ -1236,7 +1240,7 @@ export function InspectorPanel() {
         ?.dataUri
     : sequenceFrames[0];
   const selectedFontFamily = layer.element.type === 'text' ? layer.element.fontFamily : '';
-  const selectedFontSize = layer.element.type === 'text' ? layer.element.fontSize : 1;
+
   const importedFontOptions = composition.assets
     .filter((asset) => asset.kind === 'font')
     .map((asset) => ({
@@ -2122,29 +2126,6 @@ export function InspectorPanel() {
                     onChange={(e) => setTextElement({ baselineShift: Number(e.target.value) })}
                   />
                 </PropertyRow>
-                <PropertyRow
-                  help={
-                    'Smallest font size allowed by Shrink text to box. The text will not shrink below this size.'
-                  }
-                  className="inspector-row"
-                >
-                  <span>Minimum size</span>
-                  <input
-                    type="number"
-                    min={1}
-                    max={selectedFontSize}
-                    value={layer.element.minFontSize}
-                    disabled={layer.element.autoFit !== 'shrink-to-fit'}
-                    onChange={(e) =>
-                      setTextElement({
-                        minFontSize: Math.max(
-                          1,
-                          Math.min(selectedFontSize, Number(e.target.value)),
-                        ),
-                      })
-                    }
-                  />
-                </PropertyRow>
               </div>
               <PropertyRow
                 help={'Vertical alignment of text inside its box: top, middle or bottom.'}
@@ -2187,101 +2168,93 @@ export function InspectorPanel() {
                   <option value="capitalize">Capitalize</option>
                 </select>
               </PropertyRow>
-              <PropertyRow
-                help={
-                  'Choose how text fits its box. Auto size changes the box; Shrink reduces the font; Fit to width scales proportionally; Squeeze stretches characters; Fixed keeps the box.'
+              <TextSizingProperties
+                key={layer.id}
+                layer={layer}
+                onChange={(patch) =>
+                  patch.autoFit
+                    ? runDiscreteHistoryStep(() => setTextElement(patch), 'Change text sizing')
+                    : setTextElement(patch)
                 }
-                className="inspector-row"
-              >
-                <span>Text sizing</span>
-                <select
-                  value={layer.element.autoFit}
-                  onChange={(event) =>
-                    setTextElement({ autoFit: event.target.value as TextElement['autoFit'] })
-                  }
-                >
-                  <option value="auto-size">Auto size box</option>
-                  <option value="shrink-to-fit">Shrink text to box</option>
-                  <option value="fit-to-width">Fit to width</option>
-                  <option value="squeeze">Squeeze</option>
-                  <option value="fixed">Fixed box</option>
-                </select>
-              </PropertyRow>
-              <PropertyRow
-                help={
-                  'Choose how text that exceeds the box is shown: visible outside it, clipped, or shortened with an ellipsis.'
-                }
-                className="inspector-row"
-              >
-                <span>Overflow</span>
-                <select
-                  value={layer.element.overflowPolicy}
-                  onChange={(event) =>
-                    setTextElement({
-                      overflowPolicy: event.target.value as TextElement['overflowPolicy'],
-                    })
-                  }
-                >
-                  <option value="visible">Visible</option>
-                  <option value="clip">Clip</option>
-                  <option value="ellipsis">Ellipsis</option>
-                </select>
-              </PropertyRow>
-              {layer.element.overflowPolicy === 'clip' &&
-                !layer.element.crawl &&
-                !layer.textPath && (
-                  <>
-                    <PropertyRow
-                      help="Expand the clipping box on the left and right without moving the text."
-                      className="inspector-row"
+              />
+              {legacyTextSizingLabel(layer, layer.element) && (
+                <>
+                  <PropertyRow
+                    help={
+                      'Control overflow for this existing layer. Choose a new text sizing mode to use the new fit controls.'
+                    }
+                    className="inspector-row"
+                  >
+                    <span>Overflow</span>
+                    <select
+                      value={layer.element.overflowPolicy}
+                      onChange={(event) =>
+                        setTextElement({
+                          overflowPolicy: event.target.value as TextElement['overflowPolicy'],
+                        })
+                      }
                     >
-                      <span>Horizontal clip margin</span>
-                      <input
-                        aria-label="Horizontal clip margin"
-                        type="number"
-                        min={0}
-                        max={MAX_TEXT_CLIP_MARGIN}
-                        step="any"
-                        value={layer.element.clipMarginX ?? 0}
-                        disabled={layer.isLocked}
-                        onChange={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          if (Number.isFinite(value))
-                            setElement({
-                              clipMarginX: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
-                            });
-                        }}
-                      />
-                    </PropertyRow>
-                    <PropertyRow
-                      help="Expand the clipping box above and below without moving the text."
-                      className="inspector-row"
-                    >
-                      <span>Vertical clip margin</span>
-                      <input
-                        aria-label="Vertical clip margin"
-                        type="number"
-                        min={0}
-                        max={MAX_TEXT_CLIP_MARGIN}
-                        step="any"
-                        value={layer.element.clipMarginY ?? 0}
-                        disabled={layer.isLocked}
-                        onChange={(event) => {
-                          const value = Number(event.currentTarget.value);
-                          if (Number.isFinite(value))
-                            setElement({
-                              clipMarginY: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
-                            });
-                        }}
-                      />
-                    </PropertyRow>
-                  </>
-                )}
-              <p className="inspector-hint">
-                Auto size changes the authored box. Shrink only reduces text to its minimum-size
-                floor. Fit to width scales proportionally. Squeeze fills the box by deforming glyph
-                width and height independently.
-              </p>
+                      <option value="visible">Visible</option>
+                      <option value="clip">Clip</option>
+                      {layer.element.overflowPolicy === 'ellipsis' && (
+                        <option disabled hidden value="ellipsis">
+                          Legacy · Ellipsis
+                        </option>
+                      )}
+                    </select>
+                  </PropertyRow>
+                  {layer.element.overflowPolicy === 'clip' &&
+                    !layer.element.crawl &&
+                    !layer.textPath && (
+                      <>
+                        <PropertyRow
+                          help="Expand the clipping box on the left and right without moving the text."
+                          className="inspector-row"
+                        >
+                          <span>Horizontal clip margin</span>
+                          <input
+                            aria-label="Horizontal clip margin"
+                            type="number"
+                            min={0}
+                            max={MAX_TEXT_CLIP_MARGIN}
+                            step="any"
+                            value={layer.element.clipMarginX ?? 0}
+                            disabled={layer.isLocked}
+                            onChange={(event) => {
+                              const value = Number(event.currentTarget.value);
+                              if (Number.isFinite(value))
+                                setElement({
+                                  clipMarginX: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
+                                });
+                            }}
+                          />
+                        </PropertyRow>
+                        <PropertyRow
+                          help="Expand the clipping box above and below without moving the text."
+                          className="inspector-row"
+                        >
+                          <span>Vertical clip margin</span>
+                          <input
+                            aria-label="Vertical clip margin"
+                            type="number"
+                            min={0}
+                            max={MAX_TEXT_CLIP_MARGIN}
+                            step="any"
+                            value={layer.element.clipMarginY ?? 0}
+                            disabled={layer.isLocked}
+                            onChange={(event) => {
+                              const value = Number(event.currentTarget.value);
+                              if (Number.isFinite(value))
+                                setElement({
+                                  clipMarginY: Math.max(0, Math.min(MAX_TEXT_CLIP_MARGIN, value)),
+                                });
+                            }}
+                          />
+                        </PropertyRow>
+                      </>
+                    )}
+                </>
+              )}
             </>
           )}
 
@@ -3171,12 +3144,23 @@ export function InspectorPanel() {
                               value={mappingValue}
                               onChange={(event) => updateMapping(event.target.value)}
                             />
+                          ) : binding.targetProperty === 'autoFit' ? (
+                            <TextSizingSelect
+                              label={`Binding ${index + 1} map ${option.label}`}
+                              value={mappingValue}
+                              onChange={updateMapping}
+                            />
                           ) : enumOptions ? (
                             <select
                               aria-label={`Binding ${index + 1} map ${option.label}`}
                               value={mappingValue}
                               onChange={(event) => updateMapping(event.target.value)}
                             >
+                              {!enumOptions.some((entry) => entry.value === mappingValue) && (
+                                <option disabled hidden value={mappingValue}>
+                                  {mappingValue}
+                                </option>
+                              )}
                               {enumOptions.map((value) => (
                                 <option key={value.value} value={value.value}>
                                   {value.label}

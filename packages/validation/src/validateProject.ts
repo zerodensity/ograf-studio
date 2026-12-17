@@ -21,6 +21,7 @@ import {
   shaderAnimationValueErrors,
   normalizeTextAnimation,
   MAX_TEXT_CLIP_MARGIN,
+  textSizingErrors,
   textAnimationErrors,
   textCrawlErrors,
   tickerErrors,
@@ -2492,12 +2493,21 @@ function validateComposition(composition: Composition, errors: string[], warning
         }
       }
       if (
-        !(['auto-size', 'shrink-to-fit', 'fit-to-width', 'squeeze', 'fixed'] as const).includes(
-          layer.element.autoFit,
-        )
+        !(
+          [
+            'horizontal-fit',
+            'auto-size',
+            'shrink-to-fit',
+            'fit-to-width',
+            'squeeze',
+            'fixed',
+          ] as const
+        ).includes(layer.element.autoFit)
       ) {
         errors.push(`${prefix}: text layer "${layer.name}" has an unsupported text sizing mode.`);
       }
+      for (const error of textSizingErrors(layer.element.textSizing))
+        errors.push(`${prefix}: text layer "${layer.name}" ${error}`);
       if (!Number.isFinite(layer.element.strokeWidth) || layer.element.strokeWidth < 0) {
         errors.push(
           `${prefix}: text layer "${layer.name}" stroke width must be finite and non-negative.`,

@@ -14,6 +14,7 @@ import {
 } from './resultPaging';
 import {
   getShaderAnimatableProperties,
+  textSizingOptions,
   shaderAnimationPropertySpec,
 } from '@ograf-editor/scene-model';
 import { mcpTemplateSetOperationSchema, templateSetOperationSchema } from './templateSetSchemas';
@@ -2769,8 +2770,31 @@ export function createOGrafToolRecords(
             },
             autoFit: {
               type: 'enum',
-              values: ['auto-size', 'shrink-to-fit', 'fit-to-width', 'squeeze', 'fixed'],
-              default: 'auto-size',
+              values: textSizingOptions.map((option) => option.value),
+              default: 'horizontal-fit',
+              legacyValues: ['fixed', 'squeeze'],
+              labels: textSizingOptions.map((option) => option.label),
+              description:
+                'New single-line text uses Horizontal Fit. Compress only excess width at fixed height and baseline. Auto Size Box follows natural text around its alignment anchor. Shrink to Fit reduces proportionally. Fit to Width can also enlarge up to the height limit.',
+            },
+            textSizing: {
+              type: 'object',
+              example: {
+                autoFit: 'horizontal-fit',
+                textSizing: { maxWidth: 280, paddingLeft: 30, paddingRight: 30 },
+              },
+              properties: {
+                maxWidth:
+                  'Maximum Text Width in px, optional and positive. The smaller of this limit and padded box width wins. Auto Size Box caps content width and retains type size.',
+                padding:
+                  'paddingLeft, paddingRight, paddingTop and paddingBottom are nonnegative px. Default 0.',
+                minScaleX:
+                  'Optional horizontal scale floor from 0 to 1, unset by default. Proportional modes use minFontSize in px.',
+                widthOnly: 'true ignores the fixed height limit for proportional fitting.',
+                wrap: 'true enables multiline wrapping and block measurement in Shrink to Fit.',
+              },
+              editing:
+                'Use add_layer.element or update_element.patch. Supply the whole textSizing object, omitting limits to clear them. Existing modes keep their rendering until explicitly changed. Choosing a current mode replaces legacy overflow handling and disables the old Max Text Width modifier. Review overflow in Studio or Preview. Program shows no warning.',
             },
             textAnimation: {
               type: 'object',
@@ -3719,7 +3743,7 @@ export function createOGrafToolRecords(
           animation:
             'Numeric parameters use modifiers.ID.PARAM tracks or bindings. update_modifier uses authored lifecycle or explicit frame scope. Names/reorder/bypass preserve keys; duplicate starts disabled and copies links; remove clears owned keys/links.',
           evaluation:
-            'Resolved data and animation feed a shared dependency-ordered frame evaluator. Authored transforms stay unchanged; cycles and conflicting geometry drivers are rejected. Max Text Width supports horizontal squeeze or proportional shrink. For long titles, use mode squeeze with maxWidth set to the box width and anchor left, center or right to hold that point as content changes. Short titles retain their natural width.',
+            'Resolved data and animation feed a shared dependency-ordered frame evaluator. Authored transforms stay unchanged; cycles and conflicting geometry drivers are rejected. Preserve legacy Max Text Width modifiers on existing projects. For new text, choose horizontal-fit or shrink-to-fit with textSizing.maxWidth instead of adding a modifier.',
         },
         composableEffects: {
           blendModes: EFFECT_BLEND_MODES,
@@ -5071,16 +5095,24 @@ export function createOGrafToolRecords(
                   `Text layer "${layer.name}" loses ink through ${measurement.clippingOwners?.join(', ')} at frame ${measurementFrame}.`,
                 );
               }
-              if (measurement.overflowsParent) {
+              if (
+                measurement.overflowsParent ||
+                (measurement.layoutOverflow &&
+                  (layer.element.autoFit === 'horizontal-fit' || layer.element.textSizing))
+              ) {
                 warnings.push(
                   `Composition "${composition.name}": text layer "${layer.name}" overflows its ${measurement.boxWidth}×${measurement.boxHeight} box for ${field ? `field "${field.key}" value` : 'authored text'} ${JSON.stringify(value)}.`,
                 );
               }
               if (measurement.degenerate) {
                 const fittingFloor =
-                  layer.element.autoFit === 'fit-to-width'
-                    ? 'the 0.1px fit-to-width floor'
-                    : `its ${layer.element.minFontSize}px shrink-to-fit floor`;
+                  layer.element.autoFit === 'horizontal-fit'
+                    ? 'its horizontal fit limit'
+                    : layer.element.textSizing
+                      ? 'its text sizing limit'
+                      : layer.element.autoFit === 'fit-to-width'
+                        ? 'the 0.1px fit-to-width floor'
+                        : `its ${layer.element.minFontSize}px shrink-to-fit floor`;
                 warnings.push(
                   `Composition "${composition.name}": text layer "${layer.name}" reached ${fittingFloor} for ${field ? `field "${field.key}" value` : 'authored text'} ${JSON.stringify(value)} and remains degenerate.`,
                 );

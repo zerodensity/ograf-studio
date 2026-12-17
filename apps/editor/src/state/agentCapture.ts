@@ -979,21 +979,28 @@ async function measureTextWithRegisteredFonts(
     if (!content) throw new Error('Browser text renderer produced no measurable content.');
     const layout = renderedTextMetrics(content);
     const strokeExpansion = Math.max(0, element.strokeWidth);
+    const measuredFit = content.dataset.ografFitOverflow;
     const layoutOverflow =
-      element.autoFit === 'squeeze'
-        ? false
-        : layout.width + strokeExpansion > host.clientWidth + 0.5 ||
-          layout.height + strokeExpansion > host.clientHeight + 0.5;
+      measuredFit !== undefined
+        ? measuredFit === 'true'
+        : element.autoFit !== 'squeeze' &&
+          (layout.width + strokeExpansion > host.clientWidth + 0.5 ||
+            layout.height + strokeExpansion > host.clientHeight + 0.5);
     const appliedFontSize =
       resolvedState.textFit?.fontSize ??
       Number(content.dataset.ografAppliedFontSize ?? element.fontSize);
     const appliedFitRatio =
-      Number(content.dataset.ografFitRatio ?? 1) * (resolvedState.textFit?.scaleX ?? 1);
+      Number(content.dataset.ografFitScaleX ?? content.dataset.ografFitRatio ?? 1) *
+      (resolvedState.textFit?.scaleX ?? 1);
     const appliedShrinkRatio =
-      (element.autoFit === 'shrink-to-fit' ? Number(content.dataset.ografShrinkRatio ?? 1) : 1) *
-      (resolvedState.textFit?.scaleY ?? 1);
+      Number(
+        content.dataset.ografFitScaleY ??
+          (element.autoFit === 'shrink-to-fit' ? (content.dataset.ografShrinkRatio ?? 1) : 1),
+      ) * (resolvedState.textFit?.scaleY ?? 1);
     const degenerate =
-      element.autoFit === 'fit-to-width' || element.autoFit === 'squeeze'
+      measuredFit !== undefined ||
+      element.autoFit === 'fit-to-width' ||
+      element.autoFit === 'squeeze'
         ? content.dataset.ografFitDegenerate === 'true'
         : content.dataset.ografShrinkDegenerate === 'true';
     const clippingParent = layer.parentId

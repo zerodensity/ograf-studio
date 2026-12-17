@@ -143,6 +143,11 @@ import {
   createLayerKeyframe,
   createLayerLoopClip,
   createLayerOfKind,
+  disableLegacyTextFit,
+  textSizingErrors,
+  textSizingOptions,
+  textSizingPatch,
+  type TextSizing,
   createLayerPropertyKeyframe,
   createMediaCue,
   createTransition,
@@ -752,8 +757,40 @@ function authorPaint(project: Project, paint: MediaPaint, previous?: unknown) {
   return normalized;
 }
 
+function applyTextSizingPatch(layer: Layer, properties: Record<string, unknown>) {
+  const mode = properties.autoFit;
+  if (mode === undefined && properties.textSizing === undefined) return;
+  if (layer.element.type !== 'text') throw new Error('Text sizing requires a text layer.');
+  const selected = mode ?? layer.element.autoFit;
+  const option = textSizingOptions.find((entry) => entry.value === selected);
+  if (!option) {
+    if (mode !== 'fixed' && mode !== 'squeeze')
+      throw new Error('Choose a supported text sizing mode.');
+    if (properties.textSizing !== undefined)
+      throw new Error('Use a current text sizing mode for textSizing.');
+    delete layer.element.textSizing;
+    return;
+  }
+  // Old clients can still explicitly author the previous clip/ellipsis behavior.
+  if (
+    properties.textSizing === undefined &&
+    option.value !== 'horizontal-fit' &&
+    (properties.overflowPolicy === 'clip' || properties.overflowPolicy === 'ellipsis')
+  ) {
+    delete layer.element.textSizing;
+    return;
+  }
+  const errors = textSizingErrors(properties.textSizing as TextSizing | undefined);
+  if (errors.length) throw new Error(errors.join(' '));
+  const next = textSizingPatch(layer, option.value);
+  // An explicit options object replaces the previous settings, so {} removes a cap.
+  Object.assign(properties, { ...next, ...properties, overflowPolicy: 'visible' });
+  disableLegacyTextFit(layer);
+}
+
 function applyElementPatch(project: Project, layer: Layer, patch: Record<string, unknown>): void {
   const { parametricShape, ...properties } = patch;
+  applyTextSizingPatch(layer, properties);
   const element = layer.element;
   if (isMediaPaint(properties.fill))
     properties.fill = authorPaint(
@@ -849,6 +886,17 @@ function addLayer(
       !isShaderPaint(elementPatch.strokePaint)
     )
       throw new Error('Text strokePaint must be a shader paint or omitted.');
+    if (
+      layer.element.type === 'text' &&
+      operation.kind === 'text' &&
+      elementPatch.autoFit === undefined &&
+      ((typeof elementPatch.content === 'string' && /[\r\n]/.test(elementPatch.content)) ||
+        elementPatch.crawl ||
+        elementPatch.overflowPolicy === 'ellipsis' ||
+        elementPatch.overflowPolicy === 'clip')
+    ) {
+      layer.element.autoFit = 'auto-size';
+    }
     normalizeElementTextDirectionPatch(layer, elementPatch);
     assertImageSequenceStartFrame(layer, elementPatch);
     normalizeElementClockPatch(layer, elementPatch, true);
@@ -1003,13 +1051,20 @@ function warnForDegenerateShrinkToFit(
   frames: number[],
   operationIndex: number,
 ): void {
-  if (layer.element.type !== 'text' || layer.element.autoFit !== 'shrink-to-fit') return;
+  if (
+    layer.element.type !== 'text' ||
+    layer.element.autoFit !== 'shrink-to-fit' ||
+    layer.element.textSizing?.widthOnly
+  )
+    return;
+  const padding =
+    (layer.element.textSizing?.paddingTop ?? 0) + (layer.element.textSizing?.paddingBottom ?? 0);
   for (const frame of frames) {
-    const height = getLayerTransformAtFrame(layer, frame).height;
+    const height = Math.max(0, getLayerTransformAtFrame(layer, frame).height - padding);
     const ratio = height / layer.element.fontSize;
     if (ratio < 1.3) {
       summary.warnings.push(
-        `Operation ${operationIndex}: shrink-to-fit warning for text layer "${layer.name}": height/fontSize ratio ${ratio.toFixed(3)} at frame ${frame}; ratios below 1.3 can require the 50% legibility clamp and overflow.`,
+        `Operation ${operationIndex}: shrink-to-fit warning for text layer "${layer.name}": height/fontSize ratio ${ratio.toFixed(3)} at frame ${frame}; check overflow at the minimum font size of ${layer.element.minFontSize}px.`,
       );
     }
   }

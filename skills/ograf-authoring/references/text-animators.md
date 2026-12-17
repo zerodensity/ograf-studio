@@ -38,9 +38,9 @@ Word Reveal can use non-color animators. A narrowly verified Word Reveal subset 
 single-script Arabic with explicit RTL or Devanagari with LTR/auto, using solid fill and no enabled
 animators, styled runs, digits or punctuation. Check font availability on the target system.
 Other RTL/contextual-shaping combinations remain guarded. The current contract also excludes clocks
-and crawls, squeeze, shrink-to-fit and fit-to-width, negative tracking, other animator properties, shader strokes,
+and crawls, legacy squeeze, shrink-to-fit and fit-to-width, negative tracking, other animator properties, shader strokes,
 multiline, capitalize and non-ASCII case transforms, and more than 512 graphemes or 4,096 code units.
-Validation reports unsupported combinations before export.
+Path placement bypasses Horizontal Fit. Validation reports unsupported combinations before export.
 
 # Color sampling
 

@@ -54,21 +54,20 @@ export interface ProviderToolDefinition {
 /** Compact provider-only wording; canonical MCP records and validation remain unchanged. */
 const IN_APP_DESCRIPTIONS: Record<string, string> = {
   ograf_get_capabilities: 'Contracts/readiness.',
-  ograf_get_project: 'Project/revision. view=timeline: tracks/lifecycle/loops/incoming easing.',
-  ograf_inspect_scene: 'Links/motion/warnings/revision. mode=query or any filter: find layers.',
+  ograf_get_project: 'Revision and project or timeline with tracks and loops.',
+  ograf_inspect_scene: 'Inspect links, motion, warnings or query layers.',
   ograf_sample_tracks: 'Pose; absolute on-air loopElapsedFrame; no browser.',
   ograf_capture:
-    'PNG(first Step); composition-only matte/dataOverrides; reference=workspace picture: difference; URL5min; opt-in base64; uncertified. mode=strip: ≤12frames(lifecycle/midpoints default), tile maxDimension≤1024.',
+    'PNG at first Step, 5min URL. Composition matte/dataOverrides. Compare workspace reference. Strip: 12 frames max, tiles up to 1024px.',
   ograf_apply_operations: 'Atomic apply/dry-run/preview/propose(Accept/Reject).',
   ograf_validate_project:
-    'Advisory semantic/field/text/broadcast QA; uncertified. check=design: QA+IDs, includeStrip=frames. check=text: browser fit/overflow/clipping of layerId at frame.',
-  ograf_undo: 'Undo or redo an agent edit.',
+    'Advisory QA. check=design for findings and optional strip, check=text for fit and clipping at frame.',
+  ograf_undo: 'Undo or redo.',
   ograf_get_template_set: 'Set/revision; opt-in projects/usage; IDs/offset/limit.',
   ograf_update_template_set:
     'Set revision; read templateSets capabilities; confirm removal/replacement; UI files.',
-  ograf_read_result_page: 'Read retained JSON by resultId/path/offset.',
-  ograf_get_playout:
-    'Revision/readiness/current/pending/errors/tickers; target:preview=Studio; live(default)=independent.',
+  ograf_read_result_page: 'Page retained JSON.',
+  ograf_get_playout: 'Playout revision, readiness, slots, errors and tickers.',
   ograf_control_playout:
     'Revision+unique requestId; poll/retry same ID. target:preview=Studio(on-air Update only); live(default)=independent. Out/Clear cascades without restore; read templateSets capabilities.',
 };

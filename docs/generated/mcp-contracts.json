@@ -443,7 +443,7 @@
                         "shader"
                       ]
                     },
-                    "patch": { "$ref": "#/$defs/26" },
+                    "patch": { "$ref": "#/$defs/27" },
                     "index": { "$ref": "#/$defs/y" }
                   },
                   "required": ["effectType"]
@@ -456,7 +456,7 @@
                     "layerName": { "type": "string" },
                     "groupId": { "$ref": "#/$defs/4" },
                     "effectId": { "type": "string" },
-                    "patch": { "$ref": "#/$defs/26" },
+                    "patch": { "$ref": "#/$defs/27" },
                     "scope": { "$ref": "#/$defs/p" },
                     "frame": { "$ref": "#/$defs/y" }
                   },
@@ -610,7 +610,7 @@
                     "backgroundPaint": {
                       "anyOf": [{ "type": "string" }, { "type": "object" }, { "type": "null" }]
                     },
-                    "crop": { "$ref": "#/$defs/1w" }
+                    "crop": { "$ref": "#/$defs/1x" }
                   }
                 },
                 {
@@ -750,9 +750,9 @@
                   "properties": {
                     "type": { "const": "move_layer_items" },
                     "compositionId": { "type": "string" },
-                    "items": { "minItems": 1, "type": "array", "items": { "$ref": "#/$defs/1x" } },
+                    "items": { "minItems": 1, "type": "array", "items": { "$ref": "#/$defs/1y" } },
                     "move": { "enum": ["before", "after", "inside", "root", "up", "down", "out"] },
-                    "target": { "$ref": "#/$defs/1x" }
+                    "target": { "$ref": "#/$defs/1y" }
                   },
                   "required": ["items", "move"]
                 },
@@ -786,7 +786,7 @@
                       "maxLength": 256,
                       "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$"
                     },
-                    "offset": { "$ref": "#/$defs/Q" },
+                    "offset": { "$ref": "#/$defs/R" },
                     "linked": { "$ref": "#/$defs/5" }
                   },
                   "required": ["componentId"]
@@ -828,7 +828,7 @@
                     "patch": {
                       "type": "object",
                       "properties": {
-                        "type": { "$ref": "#/$defs/1r" },
+                        "type": { "$ref": "#/$defs/1s" },
                         "key": { "$ref": "#/$defs/4" },
                         "label": { "type": "string" },
                         "description": { "type": "string" },
@@ -836,8 +836,8 @@
                         "defaultTokenId": { "$ref": "#/$defs/0" },
                         "required": { "type": "boolean" },
                         "exposeToOgraf": { "type": "boolean" },
-                        "options": { "$ref": "#/$defs/Y" },
-                        "constraints": { "$ref": "#/$defs/25" },
+                        "options": { "$ref": "#/$defs/Z" },
+                        "constraints": { "$ref": "#/$defs/26" },
                         "fileExtensions": { "$ref": "#/$defs/e" },
                         "properties": { "$ref": "#/$defs/r" },
                         "items": { "$ref": "#/$defs/w" }
@@ -975,9 +975,9 @@
                       ]
                     },
                     "name": { "type": "string" },
-                    "transform": { "$ref": "#/$defs/1z" },
-                    "element": { "$ref": "#/$defs/2g" },
-                    "effects": { "$ref": "#/$defs/21" },
+                    "transform": { "$ref": "#/$defs/20" },
+                    "element": { "$ref": "#/$defs/2h" },
+                    "effects": { "$ref": "#/$defs/22" },
                     "index": { "$ref": "#/$defs/y" }
                   },
                   "required": ["kind"]
@@ -1021,7 +1021,7 @@
                     "compositionId": { "type": "string" },
                     "source": {
                       "anyOf": [
-                        { "$ref": "#/$defs/T" },
+                        { "$ref": "#/$defs/U" },
                         {
                           "properties": { "parentId": { "$ref": "#/$defs/4" } },
                           "required": ["parentId"],
@@ -1036,7 +1036,7 @@
                       "type": "object"
                     },
                     "count": { "type": "integer", "minimum": 1, "maximum": 100 },
-                    "transformOffset": { "$ref": "#/$defs/Q" },
+                    "transformOffset": { "$ref": "#/$defs/R" },
                     "frameOffset": {
                       "default": 0,
                       "type": "integer",
@@ -1045,8 +1045,8 @@
                     },
                     "namePattern": { "type": "string" },
                     "bindings": { "default": "clone", "enum": ["share", "clone", "clear"] },
-                    "fieldKeyRewrite": { "$ref": "#/$defs/V" },
-                    "labelRewrite": { "$ref": "#/$defs/V" }
+                    "fieldKeyRewrite": { "$ref": "#/$defs/W" },
+                    "labelRewrite": { "$ref": "#/$defs/W" }
                   },
                   "required": ["source", "count"]
                 },
@@ -1077,7 +1077,7 @@
                     "compositionId": { "type": "string" },
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
-                    "crop": { "$ref": "#/$defs/1w" },
+                    "crop": { "$ref": "#/$defs/1x" },
                     "coordinateSpace": { "default": "layer", "enum": ["layer", "composition"] },
                     "frame": { "$ref": "#/$defs/y" }
                   },
@@ -1181,7 +1181,7 @@
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
                     "layerIds": { "$ref": "#/$defs/v" },
-                    "layerNamePattern": { "$ref": "#/$defs/R" },
+                    "layerNamePattern": { "$ref": "#/$defs/S" },
                     "side": { "enum": ["in", "out"] },
                     "spec": {
                       "type": ["object", "null"],
@@ -1413,8 +1413,8 @@
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
                     "layerIds": { "$ref": "#/$defs/v" },
-                    "layerNamePattern": { "$ref": "#/$defs/R" },
-                    "patch": { "$ref": "#/$defs/2g" }
+                    "layerNamePattern": { "$ref": "#/$defs/S" },
+                    "patch": { "$ref": "#/$defs/2h" }
                   },
                   "required": ["patch"]
                 },
@@ -1452,10 +1452,10 @@
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
                     "layerIds": { "$ref": "#/$defs/v" },
-                    "layerNamePattern": { "$ref": "#/$defs/R" },
+                    "layerNamePattern": { "$ref": "#/$defs/S" },
                     "scope": { "$ref": "#/$defs/p" },
                     "frame": { "$ref": "#/$defs/y" },
-                    "patch": { "$ref": "#/$defs/1z" }
+                    "patch": { "$ref": "#/$defs/20" }
                   },
                   "required": ["patch"]
                 },
@@ -1467,7 +1467,7 @@
                     "layerName": { "type": "string" },
                     "scope": { "$ref": "#/$defs/p" },
                     "frame": { "$ref": "#/$defs/y" },
-                    "patch": { "$ref": "#/$defs/21" }
+                    "patch": { "$ref": "#/$defs/22" }
                   },
                   "required": ["patch"]
                 },
@@ -1477,11 +1477,11 @@
                     "compositionId": { "type": "string" },
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
-                    "property": { "$ref": "#/$defs/22" },
+                    "property": { "$ref": "#/$defs/23" },
                     "frame": { "$ref": "#/$defs/y" },
                     "value": { "type": "number" },
-                    "easing": { "$ref": "#/$defs/23" },
-                    "curve": { "$ref": "#/$defs/1q" }
+                    "easing": { "$ref": "#/$defs/24" },
+                    "curve": { "$ref": "#/$defs/1r" }
                   },
                   "required": ["property", "frame", "value"]
                 },
@@ -1492,9 +1492,9 @@
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
                     "layerIds": { "$ref": "#/$defs/v" },
-                    "layerNamePattern": { "$ref": "#/$defs/R" },
-                    "property": { "$ref": "#/$defs/22" },
-                    "keys": { "$ref": "#/$defs/2c" },
+                    "layerNamePattern": { "$ref": "#/$defs/S" },
+                    "property": { "$ref": "#/$defs/23" },
+                    "keys": { "$ref": "#/$defs/2d" },
                     "replace": { "$ref": "#/$defs/5" }
                   },
                   "required": ["property", "keys"]
@@ -1535,7 +1535,7 @@
                     },
                     "durationFrames": { "$ref": "#/$defs/D" },
                     "phaseOffsetFrames": { "$ref": "#/$defs/I" },
-                    "repeatCount": { "$ref": "#/$defs/O" },
+                    "repeatCount": { "$ref": "#/$defs/P" },
                     "timing": {
                       "type": ["object", "null"],
                       "properties": {
@@ -1567,8 +1567,8 @@
                     "compositionId": { "type": "string" },
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
-                    "property": { "$ref": "#/$defs/22" },
-                    "keys": { "$ref": "#/$defs/2c" },
+                    "property": { "$ref": "#/$defs/23" },
+                    "keys": { "$ref": "#/$defs/2d" },
                     "replace": { "$ref": "#/$defs/5" }
                   },
                   "required": ["property", "keys"]
@@ -1579,8 +1579,8 @@
                     "compositionId": { "type": "string" },
                     "layerIds": { "$ref": "#/$defs/v" },
                     "layerNamePattern": { "$ref": "#/$defs/4" },
-                    "property": { "$ref": "#/$defs/22" },
-                    "keys": { "$ref": "#/$defs/2c" },
+                    "property": { "$ref": "#/$defs/23" },
+                    "keys": { "$ref": "#/$defs/2d" },
                     "frameOffset": { "$ref": "#/$defs/I" },
                     "replace": { "$ref": "#/$defs/5" }
                   },
@@ -1592,7 +1592,7 @@
                     "compositionId": { "type": "string" },
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
-                    "property": { "$ref": "#/$defs/22" },
+                    "property": { "$ref": "#/$defs/23" },
                     "frame": { "$ref": "#/$defs/y" },
                     "loopElapsedFrames": { "$ref": "#/$defs/3" }
                   },
@@ -1604,7 +1604,7 @@
                     "compositionId": { "type": "string" },
                     "layerId": { "type": "string" },
                     "layerName": { "type": "string" },
-                    "property": { "$ref": "#/$defs/22" },
+                    "property": { "$ref": "#/$defs/23" },
                     "keyframeId": { "type": "string" }
                   },
                   "required": ["property", "keyframeId"]
@@ -1649,7 +1649,7 @@
                               "fieldId": { "type": "string" },
                               "targetProperty": { "type": "string" },
                               "sourcePath": { "type": "array", "items": { "$ref": "#/$defs/4" } },
-                              "valueMap": { "$ref": "#/$defs/29" },
+                              "valueMap": { "$ref": "#/$defs/2a" },
                               "imageLookup": { "const": "embedded-name" }
                             },
                             "required": ["fieldId"]
@@ -1659,7 +1659,7 @@
                               "fieldKey": { "type": "string" },
                               "targetProperty": { "type": "string" },
                               "sourcePath": { "type": "array", "items": { "$ref": "#/$defs/4" } },
-                              "valueMap": { "$ref": "#/$defs/29" },
+                              "valueMap": { "$ref": "#/$defs/2a" },
                               "imageLookup": { "const": "embedded-name" }
                             },
                             "required": ["fieldKey"]
@@ -1741,7 +1741,7 @@
                     "compositionId": { "type": "string" },
                     "transitionId": { "type": "string" },
                     "durationFrames": { "$ref": "#/$defs/y" },
-                    "easing": { "$ref": "#/$defs/23" }
+                    "easing": { "$ref": "#/$defs/24" }
                   },
                   "required": ["transitionId"]
                 },
@@ -1754,15 +1754,15 @@
                     "compositionId": { "type": "string" },
                     "fieldId": { "type": "string" },
                     "fieldKey": { "type": "string" },
-                    "fieldType": { "$ref": "#/$defs/1r" },
+                    "fieldType": { "$ref": "#/$defs/1s" },
                     "key": { "type": "string" },
                     "label": { "type": "string" },
                     "description": { "type": "string" },
                     "defaultValue": { "$ref": "#/$defs/1" },
                     "required": { "type": "boolean" },
                     "exposeToOgraf": { "type": "boolean" },
-                    "options": { "$ref": "#/$defs/Y" },
-                    "constraints": { "$ref": "#/$defs/25" },
+                    "options": { "$ref": "#/$defs/Z" },
+                    "constraints": { "$ref": "#/$defs/26" },
                     "fileExtensions": { "$ref": "#/$defs/e" },
                     "properties": { "$ref": "#/$defs/r" },
                     "items": { "$ref": "#/$defs/w" }
@@ -1999,7 +1999,7 @@
                           "additionalProperties": false,
                           "minProperties": 4
                         },
-                        "durationFrames": { "$ref": "#/$defs/O" },
+                        "durationFrames": { "$ref": "#/$defs/P" },
                         "trimEndMs": { "anyOf": [{ "$ref": "#/$defs/a" }, { "type": "null" }] },
                         "speed": { "type": "number", "minimum": 0.1, "maximum": 16 },
                         "volume": { "$ref": "#/$defs/d" },
@@ -2115,19 +2115,19 @@
                     "theme": {
                       "type": "object",
                       "properties": {
-                        "background": { "$ref": "#/$defs/27" },
-                        "accent": { "$ref": "#/$defs/27" },
+                        "background": { "$ref": "#/$defs/28" },
+                        "accent": { "$ref": "#/$defs/28" },
                         "primaryText": { "$ref": "#/$defs/4" },
                         "secondaryText": { "$ref": "#/$defs/4" }
                       },
                       "additionalProperties": false
                     },
                     "motion": {
-                      "anyOf": [{ "$ref": "#/$defs/1s" }, { "$ref": "#/$defs/1s" }],
+                      "anyOf": [{ "$ref": "#/$defs/1t" }, { "$ref": "#/$defs/1t" }],
                       "type": "object",
                       "properties": {
-                        "exitEasing": { "$ref": "#/$defs/23" },
-                        "entranceEasing": { "$ref": "#/$defs/23" },
+                        "exitEasing": { "$ref": "#/$defs/24" },
+                        "entranceEasing": { "$ref": "#/$defs/24" },
                         "exit": { "enum": ["left", "right", "up", "down", "none"] },
                         "style": { "enum": ["wipe", "stagger", "slide", "none"] },
                         "entrance": { "enum": ["left", "right", "up", "down", "none"] },
@@ -2141,7 +2141,7 @@
                       }
                     },
                     "fieldKey": { "$ref": "#/$defs/4" },
-                    "items": { "$ref": "#/$defs/2d" },
+                    "items": { "$ref": "#/$defs/2e" },
                     "speedPixelsPerSecond": { "type": "number", "minimum": 0, "maximum": 4000 },
                     "gap": { "$ref": "#/$defs/k" },
                     "direction": { "enum": ["left", "right"] },
@@ -2206,7 +2206,7 @@
                       ]
                     },
                     "layerIds": { "$ref": "#/$defs/v" },
-                    "layerNamePattern": { "$ref": "#/$defs/R" },
+                    "layerNamePattern": { "$ref": "#/$defs/S" },
                     "name": { "type": "string" },
                     "semantics": {
                       "type": "object",
@@ -2288,7 +2288,7 @@
           "0": { "type": ["string", "null"] },
           "1": {
             "anyOf": [
-              { "$ref": "#/$defs/24" },
+              { "$ref": "#/$defs/25" },
               { "type": "string" },
               { "type": "number" },
               { "type": "boolean" },
@@ -2302,7 +2302,21 @@
           "5": { "default": true, "type": "boolean" },
           "7": { "type": "string", "maxLength": 256 },
           "8": { "default": false, "type": "boolean" },
-          "21": {
+          "20": {
+            "type": "object",
+            "properties": {
+              "x": { "type": "number" },
+              "y": { "type": "number" },
+              "width": { "$ref": "#/$defs/a" },
+              "height": { "$ref": "#/$defs/a" },
+              "rotation": { "type": "number" },
+              "opacity": { "$ref": "#/$defs/d" },
+              "transformOriginX": { "type": "number" },
+              "transformOriginY": { "type": "number" }
+            },
+            "additionalProperties": false
+          },
+          "22": {
             "type": "object",
             "properties": {
               "blur": { "$ref": "#/$defs/3" },
@@ -2315,11 +2329,11 @@
             },
             "additionalProperties": false
           },
-          "22": {
+          "23": {
             "type": "string",
             "pattern": "^(x|y|width|height|rotation|opacity|scale|clip(Left|Right|Top|Bottom)|transformOrigin[XY]|motionPathProgress|strokeWidth|sourceFrame|revealThreshold|blur|dropShadow(Opacity|Offset[XY]|Blur)|fill\\.stops\\[(0|[1-9]\\d*)\\]\\.offset|(fill|strokePaint)\\.parameters\\.[A-Za-z_]\\w*(\\.[xyrgba])?|effects\\.[\\w-]+\\.(radius|offset[XY]|opacity|amount|angle)|modifiers\\.[\\w-]+\\.[A-Za-z]\\w*)$"
           },
-          "23": {
+          "24": {
             "enum": [
               "linear",
               "ease-in",
@@ -2357,7 +2371,7 @@
               "elastic-in-out"
             ]
           },
-          "24": {
+          "25": {
             "type": "object",
             "properties": {
               "type": { "enum": ["linear", "radial", "conic"] },
@@ -2380,7 +2394,7 @@
             "additionalProperties": false,
             "minProperties": 3
           },
-          "25": {
+          "26": {
             "type": "object",
             "properties": {
               "maxLength": { "$ref": "#/$defs/y" },
@@ -2394,7 +2408,7 @@
             },
             "additionalProperties": false
           },
-          "26": {
+          "27": {
             "type": "object",
             "properties": {
               "name": { "$ref": "#/$defs/4" },
@@ -2415,18 +2429,7 @@
             },
             "additionalProperties": false
           },
-          "27": { "anyOf": [{ "$ref": "#/$defs/4" }, { "$ref": "#/$defs/24" }] },
-          "29": {
-            "type": "object",
-            "additionalProperties": {
-              "anyOf": [
-                { "type": "string" },
-                { "type": "number" },
-                { "type": "boolean" },
-                { "$ref": "#/$defs/24" }
-              ]
-            }
-          },
+          "28": { "anyOf": [{ "$ref": "#/$defs/4" }, { "$ref": "#/$defs/25" }] },
           "__schema1": {
             "type": "object",
             "properties": {
@@ -2434,13 +2437,13 @@
               "key": { "$ref": "#/$defs/4" },
               "label": { "type": "string" },
               "description": { "type": "string" },
-              "fieldType": { "$ref": "#/$defs/1r" },
+              "fieldType": { "$ref": "#/$defs/1s" },
               "nodosType": { "$ref": "#/$defs/N" },
               "defaultValue": { "$ref": "#/$defs/1" },
               "required": { "type": "boolean" },
               "exposeToOgraf": { "type": "boolean" },
-              "options": { "$ref": "#/$defs/Y" },
-              "constraints": { "$ref": "#/$defs/25" },
+              "options": { "$ref": "#/$defs/Z" },
+              "constraints": { "$ref": "#/$defs/26" },
               "fileExtensions": { "$ref": "#/$defs/e" },
               "properties": { "$ref": "#/$defs/r" },
               "items": { "$ref": "#/$defs/w" }
@@ -2482,29 +2485,29 @@
             "maxLength": 256,
             "pattern": "^[A-Za-z_][A-Za-z0-9_.]*$"
           },
-          "O": { "anyOf": [{ "$ref": "#/$defs/D" }, { "type": "null" }] },
-          "Q": {
+          "P": { "anyOf": [{ "$ref": "#/$defs/D" }, { "type": "null" }] },
+          "R": {
             "type": "object",
             "properties": { "x": { "type": "number" }, "y": { "type": "number" } },
             "additionalProperties": false
           },
-          "R": {
+          "S": {
             "type": "string",
             "minLength": 1,
             "description": "Every layer whose name matches; * is any run of characters."
           },
-          "T": {
+          "U": {
             "properties": { "groupId": { "$ref": "#/$defs/4" } },
             "required": ["groupId"],
             "additionalProperties": false
           },
-          "V": {
+          "W": {
             "type": "object",
             "properties": { "from": { "type": "string" }, "to": { "type": "string" } },
             "additionalProperties": false,
             "minProperties": 2
           },
-          "Y": {
+          "Z": {
             "type": "array",
             "items": {
               "type": "object",
@@ -2513,7 +2516,7 @@
               "minProperties": 2
             }
           },
-          "1q": {
+          "1r": {
             "type": ["object", "null"],
             "properties": {
               "x1": { "type": "number" },
@@ -2523,7 +2526,7 @@
             },
             "required": ["x1", "y1", "x2", "y2"]
           },
-          "1r": {
+          "1s": {
             "enum": [
               "text",
               "textarea",
@@ -2542,7 +2545,7 @@
               "array"
             ]
           },
-          "1s": {
+          "1t": {
             "properties": {
               "style": {},
               "entrance": {},
@@ -2555,7 +2558,7 @@
             },
             "additionalProperties": false
           },
-          "1w": {
+          "1x": {
             "type": ["object", "null"],
             "properties": {
               "x": { "type": "number" },
@@ -2566,32 +2569,29 @@
             "additionalProperties": false,
             "minProperties": 4
           },
-          "1x": {
+          "1y": {
             "anyOf": [
               {
                 "properties": { "layerId": { "$ref": "#/$defs/4" } },
                 "required": ["layerId"],
                 "additionalProperties": false
               },
-              { "$ref": "#/$defs/T" }
+              { "$ref": "#/$defs/U" }
             ],
             "type": "object"
           },
-          "1z": {
+          "2a": {
             "type": "object",
-            "properties": {
-              "x": { "type": "number" },
-              "y": { "type": "number" },
-              "width": { "$ref": "#/$defs/a" },
-              "height": { "$ref": "#/$defs/a" },
-              "rotation": { "type": "number" },
-              "opacity": { "$ref": "#/$defs/d" },
-              "transformOriginX": { "type": "number" },
-              "transformOriginY": { "type": "number" }
-            },
-            "additionalProperties": false
+            "additionalProperties": {
+              "anyOf": [
+                { "type": "string" },
+                { "type": "number" },
+                { "type": "boolean" },
+                { "$ref": "#/$defs/25" }
+              ]
+            }
           },
-          "2c": {
+          "2d": {
             "minItems": 1,
             "type": "array",
             "items": {
@@ -2599,13 +2599,13 @@
               "properties": {
                 "frame": { "$ref": "#/$defs/y" },
                 "value": { "type": "number" },
-                "easing": { "$ref": "#/$defs/23" },
-                "curve": { "$ref": "#/$defs/1q" }
+                "easing": { "$ref": "#/$defs/24" },
+                "curve": { "$ref": "#/$defs/1r" }
               },
               "required": ["frame", "value"]
             }
           },
-          "2d": {
+          "2e": {
             "maxItems": 128,
             "type": "array",
             "items": {
@@ -2650,10 +2650,10 @@
               "additionalProperties": false
             }
           },
-          "2g": {
+          "2h": {
             "type": "object",
             "properties": {
-              "items": { "$ref": "#/$defs/2d" },
+              "items": { "$ref": "#/$defs/2e" },
               "speedPixelsPerSecond": { "type": "number", "minimum": 0, "maximum": 2000 },
               "gap": { "$ref": "#/$defs/k" },
               "direction": {
@@ -2665,6 +2665,17 @@
               "entryFade": { "$ref": "#/$defs/k" },
               "exitFade": { "$ref": "#/$defs/k" },
               "fadeSoftness": { "$ref": "#/$defs/d" },
+              "autoFit": {
+                "enum": [
+                  "horizontal-fit",
+                  "auto-size",
+                  "shrink-to-fit",
+                  "fit-to-width",
+                  "fixed",
+                  "squeeze"
+                ]
+              },
+              "textSizing": { "type": "object" },
               "revealThreshold": { "type": "number" },
               "crawl": {
                 "type": ["object", "null"],

@@ -447,6 +447,21 @@ export interface TextCrawl {
   direction: 'left' | 'right';
 }
 
+/** Single-pass text layout. Width and insets are composition pixels before layer transforms. */
+export interface TextSizing {
+  maxWidth?: number;
+  paddingLeft?: number;
+  paddingRight?: number;
+  paddingTop?: number;
+  paddingBottom?: number;
+  /** Ignore the height constraint when fitting proportional type. */
+  widthOnly?: boolean;
+  /** Allow automatic line breaks in Shrink to Fit. */
+  wrap?: boolean;
+  /** Optional Horizontal Fit floor, expressed as a ratio of the original advance. */
+  minScaleX?: number;
+}
+
 export interface TextElement {
   type: 'text';
   content: string;
@@ -478,8 +493,10 @@ export interface TextElement {
   clipMarginX?: number;
   /** Extra space on each vertical side of the text clipping box, in composition pixels. */
   clipMarginY?: number;
-  /** Squeeze deliberately scales glyph width and height independently to fill the authored box. */
-  autoFit: 'auto-size' | 'shrink-to-fit' | 'fit-to-width' | 'squeeze' | 'fixed';
+  /** Fixed and two-axis squeeze remain readable for previously authored graphics. */
+  autoFit: 'horizontal-fit' | 'auto-size' | 'shrink-to-fit' | 'fit-to-width' | 'squeeze' | 'fixed';
+  /** The absence of these options preserves previous layouts for existing sizing modes. */
+  textSizing?: TextSizing;
   runs: TextRun[];
   direction: 'auto' | 'ltr' | 'rtl';
   language: string;
