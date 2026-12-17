@@ -188,7 +188,8 @@ async function main(): Promise<void> {
   if (links) closeQr = showTerminalQr(links, shutdown);
 }
 
-void main().catch((error: unknown) => {
+// Keep the packaged entry point pending through skill loading and listener startup.
+await main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : String(error));
   process.exitCode = 1;
 });

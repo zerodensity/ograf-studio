@@ -42,17 +42,22 @@ lower thirds, scoreboards, tickers, full-screen graphics and reusable templates.
   build ordered conditions, interactive actions and coordinated template playout.
 - **AI with operator control** — Built-in AI chat and external MCP agents use revision-checked
   operations and visual review. The resulting layers and animation remain editable by the operator.
-- **Preview and output** — Export checked OGraf packages with browser previews, dockable controls
-  and FPS diagnostics; host trusted exports on websites or connect them to Nodos ElectroNode.
+- **Live playout** — Feed transparent output into OBS or vMix, rehearse in a browser Dock and
+  take a graphic to Program. Share a preview on the LAN with a QR code.
+- **Export** — Save OGraf packages and standalone HTML, render WebM movies or PNG sequences,
+  host trusted exports on websites or connect them to Nodos ElectroNode.
 
 ## Get started
 
 [Download a single-file server](https://github.com/zerodensity/ograf-studio/releases/latest) for
-Windows x64 or Linux x64/ARM64. Run it and open **http://127.0.0.1:4318/**.
-On Linux, first run `chmod +x <downloaded-file>`.
-No Node.js, npm or Bun installation is needed. Platform verification and signing details accompany each release.
+Windows x64, macOS (Apple silicon or Intel) or Linux (x64 or ARM64). No Node.js, npm or Bun
+installation is needed. Follow the [startup and verification guide](docs/USER_GUIDE.md#download-and-start-studio)
+to check your download, start Studio and open **http://127.0.0.1:4318/**.
 
-Standalone builds with bundled skill support also carry the matching OGraf Authoring skill.
+The **macOS** command-line binaries use ad hoc signatures for integrity only. They have no Apple
+Developer ID signature or notarization, so macOS may block them.
+
+The server includes the matching OGraf Authoring skill and serves it to compatible MCP clients.
 Run the executable with `--print-setup-prompt` for instructions to connect an AI client and install
 the skill. See the [AI client setup guide](docs/AI_AUTHORING.md#set-up-an-external-ai-client).
 
@@ -70,7 +75,7 @@ building executables and verification.
 
 - [Using Studio](docs/USER_GUIDE.md) — authoring, media, plugins, Rules and playout.
 - [AI authoring](docs/AI_AUTHORING.md) — built-in chat, MCP clients and the authoring skill.
-- [What's new](docs/releases/0.40.1.md) — 0.40.1 Preview fix.
+- [What's new in 0.50.0](docs/releases/0.50.0.md) — live playout, text fitting, macOS downloads and more.
 - [Contributing](CONTRIBUTING.md) — community development and verification.
 
 Contributions target `dev`; maintainers promote tested changes into `stable`, the default branch.

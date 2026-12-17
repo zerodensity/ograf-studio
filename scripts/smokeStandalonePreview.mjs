@@ -564,7 +564,9 @@ try {
       '--no-open',
     ],
     {
-      stdio: 'ignore',
+      // Start outside the checkout and preserve startup errors in the test log.
+      cwd: workspace,
+      stdio: ['ignore', 'ignore', 'inherit'],
       windowsHide: true,
       // Apply writes per-user preferences. Never touch the developer's own Studio profile.
       env: { ...process.env, HOME: workspace, XDG_CONFIG_HOME: workspace, LOCALAPPDATA: workspace },
@@ -574,7 +576,11 @@ try {
   server.on('error', (error) => (spawnError = error));
   await waitFor('the packaged Studio server', async () => {
     if (spawnError) throw spawnError;
-    if (server.exitCode !== null) throw new Error(`Studio exited with status ${server.exitCode}`);
+    if (server.exitCode !== null || server.signalCode !== null) {
+      throw new Error(
+        `Studio exited before /health was ready (${server.signalCode ?? server.exitCode})`,
+      );
+    }
     return (await readEndpoint(`${origin}/health`))?.ok;
   });
   chrome = await Chrome.launch(viewport);

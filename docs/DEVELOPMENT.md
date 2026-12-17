@@ -2,7 +2,7 @@
 
 [Back to overview](../README.md) · [Using Studio](USER_GUIDE.md) · [AI authoring](AI_AUTHORING.md)
 
-These instructions describe the 0.40.1 source line. See the [release notes](releases/0.40.1.md).
+These instructions describe the 0.50.0 source line. See the [release notes](releases/0.50.0.md).
 
 ## Requirements
 
@@ -42,7 +42,7 @@ For this source line, check it with:
 
 ```powershell
 npm pkg get version
-# Expected: "0.40.1"
+# Expected: "0.50.0"
 ```
 
 Restart the development server or rebuild after changing the version. Packaging creates local
@@ -90,10 +90,9 @@ This creates the Windows x64 executable. Build the complete release matrix with:
 npm run server:package:all
 ```
 
-Set `OGRAF_STANDALONE_PLATFORMS=windows,linux` to exclude macOS from packaging and artifact
-verification. The release workflow uses this selection.
-
-The matrix produces:
+The default matrix builds all five release executables. To build and verify a subset locally,
+set `OGRAF_STANDALONE_PLATFORMS` to a comma-separated list drawn from `windows`, `linux` and
+`macos`. Unset it for a complete build.
 
 | Operating system | Architecture  | Artifact                        |
 | ---------------- | ------------- | ------------------------------- |
@@ -103,13 +102,15 @@ The matrix produces:
 | Linux            | x64           | `OGrafStudioServer-linux-x64`   |
 | Linux            | ARM64         | `OGrafStudioServer-linux-arm64` |
 
-Bun, Node.js, npm, and the source tree are not needed on destination machines. Start the applicable
-file directly and open the reported URL in any normal browser:
+Destination machines need only the executable for their platform and a browser. See the
+[startup and verification guide](USER_GUIDE.md#download-and-start-studio) for checksum and
+launch instructions on all platforms. On Windows, run one of these commands from the folder
+containing the executable.
 
 ```powershell
-OGrafStudioServer.exe
-OGrafStudioServer.exe --open
-OGrafStudioServer.exe --port 4400 --workspace "D:\OGraf Projects"
+.\OGrafStudioServer.exe
+.\OGrafStudioServer.exe --open
+.\OGrafStudioServer.exe --port 4400 --workspace "D:\OGraf Projects"
 ```
 
 The standalone listener for the editor and MCP binds to `127.0.0.1`. Its default writable
@@ -129,11 +130,11 @@ and Space on Output to toggle interactive preview. The terminal shows one QR cod
 The viewer waits until Studio opens a template with playout content. Starting an empty template
 keeps any existing shared session on air until the new template has content to publish.
 
-Opening a template or coordinated template set prepares a playback copy in memory. The viewer
-and the **Live** screen in **Preview & Export** use that same session, including its data and
-playout controls. The **Preview** menu presents that session with Studio's fullscreen controls.
-The designer can keep editing the source document separately. Opening another template updates
-the viewer at the same URL.
+Opening a template or template set prepares a playback copy in memory. In **Preview & Export**,
+choose **Live** and enable **Shared Live** to control the published session. Turning it off
+returns the pane to local playback while external controls stay connected. The designer can
+keep editing the source document separately. Opening another template updates the viewer
+at the same URL.
 
 A set is published again when its template list or its transition logic changes. That request
 names the publication it updates (`replaces`), and the server then keeps the publication ID and
@@ -240,10 +241,13 @@ For source-level testing of the same combined host, use `npm run server:start`. 
 Bun because it runs the TypeScript entry point directly; only the generated executable is
 self-contained.
 
-Linux users must make the downloaded file executable with `chmod +x`. The macOS artifacts are raw,
-unsigned command-line executables; they require code signing and notarization before broad external
-distribution. The Windows executable contains Zero Density product/version metadata and the official OGraf
-icon; headless macOS/Linux executables do not have desktop application icons.
+The release workflow applies an ad hoc integrity signature to each raw macOS executable
+before verification. These builds have no Apple Developer ID signature or notarization.
+macOS may block a download even when the native startup tests pass.
+
+The Windows executable is unsigned and carries Zero Density
+version metadata and the OGraf icon. Check `RELEASE-MANIFEST.json` and `SHA256SUMS.txt`
+in the GitHub release for the source revision and artifact hashes.
 
 The source-level `npm run mcp:start` server also binds only to loopback, but defaults its writable
 workspace to the repository root. Set `OGRAF_WORKSPACE_ROOT` before starting that command to use a
