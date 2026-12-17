@@ -208,6 +208,9 @@ describe('unified settings scopes and saved documents', () => {
 
   it('uses a valid initial category for each scope and preserves the existing gear entry point', () => {
     expect(settingsSectionForScope('studio', 'nodos')).toBe('nodos');
+    expect(settingsSectionForScope('studio', 'network')).toBe('network');
+    expect(settingsSectionForScope('template-set', 'network')).toBe('output');
+    expect(settingsSectionForScope('template', 'network')).toBe('output');
     expect(settingsSectionForScope('template-set', 'nodos')).toBe('output');
     expect(settingsSectionForScope('template', 'nodos')).toBe('output');
     for (const scope of ['studio', 'template-set', 'template'] as const)

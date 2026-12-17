@@ -49,7 +49,7 @@ async function readEndpoint(url) {
   return result?.ok ? result.json() : null;
 }
 
-async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
+async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin }) {
   assert.equal(new URL(dockUrl).pathname, '/dock/');
   assert.equal(new URL(operatorUrl).pathname, '/control/');
   const { targetId } = await chrome.send('Target.createTarget', { url: 'about:blank' });
@@ -119,6 +119,31 @@ async function checkBrowserPairing(chrome, { code, dockUrl, operatorUrl }) {
     }
     await send('Emulation.clearDeviceMetricsOverride');
     console.log('Single monitor keeps Preview and Program controls visible across Dock widths.');
+    await waitFor('the local Dock to follow playout before changing its access', () =>
+      evaluate(() => !!document.querySelector('#layout[data-revision]')),
+    );
+    const requirePairing = async (requireDockPairing) => {
+      const applied = await fetch(origin + '/api/studio/network', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-OGraf-Network-Preferences': '1',
+          Origin: origin,
+        },
+        body: JSON.stringify({ mode: 'localhost', requireDockPairing }),
+      });
+      assert.equal(applied.status, 200);
+      assert.equal((await applied.json()).activeHost, '127.0.0.1');
+    };
+    await requirePairing(true);
+    await waitFor('the open local Dock to switch to the pairing form', () =>
+      evaluate(
+        () => location.pathname === '/dock/' && !!document.querySelector('form #code'),
+      ).catch(() => false),
+    );
+    await requirePairing(false);
+    await send('Page.reload');
+    await authorized(dockUrl);
     await send('Page.navigate', { url: operatorUrl });
     await waitFor('the fixed Operator pairing form', () =>
       evaluate(
@@ -522,7 +547,7 @@ async function checkPreview(chrome, origin) {
   await checkOutput();
   assert.equal(await selectMode('Compact dock layout', '/control/'), operatorUrl);
   assert(await sameCode(), 'Returning to Controller should restore its unexpired code');
-  await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl });
+  await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin });
 }
 
 const executable = process.argv[2];
@@ -546,7 +571,12 @@ try {
       workspace,
       '--no-open',
     ],
-    { stdio: 'ignore', windowsHide: true },
+    {
+      stdio: 'ignore',
+      windowsHide: true,
+      // Apply writes per-user preferences. Never touch the developer's own Studio profile.
+      env: { ...process.env, HOME: workspace, XDG_CONFIG_HOME: workspace, LOCALAPPDATA: workspace },
+    },
   );
   let spawnError;
   server.on('error', (error) => (spawnError = error));

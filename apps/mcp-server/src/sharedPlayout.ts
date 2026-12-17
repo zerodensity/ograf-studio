@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
 import { isIP } from 'node:net';
 import { extname } from 'node:path';
 import express, {
@@ -208,7 +208,7 @@ type Audience = 'viewer' | 'output' | 'operator' | 'studio';
 type PreparedPackage = {
   assetToken: string;
   manifestFileName: string;
-  manifestUrl: string;
+  manifestPath: string;
   studioManifestUrl: string;
   bytes: number;
   stepCount?: number;
@@ -469,7 +469,18 @@ export function createSharedPlayoutHost(
   const app = express();
   app.disable('x-powered-by');
   app.enable('strict routing');
-  const httpServer = createServer(app);
+  function createListener(): Server {
+    const server = createServer((request, response) => {
+      // A candidate may have bound successfully while the preference write is still pending.
+      if (server !== httpServer) {
+        response.writeHead(503, { Connection: 'close' }).end();
+        return;
+      }
+      app(request, response);
+    });
+    return server;
+  }
+  let httpServer = createListener();
 
   const origin = () => {
     const address = httpServer.address();
@@ -516,8 +527,11 @@ export function createSharedPlayoutHost(
   };
   const snapshot = (audience: Audience, root = operatorPath) => ({
     publicationId: current?.id ?? null,
-    manifestUrl:
-      (audience === 'studio' ? current?.studioManifestUrl : current?.manifestUrl) ?? null,
+    manifestUrl: !current
+      ? null
+      : audience === 'studio'
+        ? current.studioManifestUrl
+        : new URL(current.manifestPath, origin()).href,
     canControl: audience === 'operator' || audience === 'studio',
     ...dockTemplates(audience, root),
     ...(current?.manifestRevision !== undefined
@@ -745,28 +759,17 @@ export function createSharedPlayoutHost(
       authorize,
       serveDockCandidate,
     );
-    app.post(
-      `${path}/command`,
+    const operatorBody = (limit: number) => [
       authorize,
       validateOrigin,
-      express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
-      handleCommand,
-    );
-    app.post(`${path}/mode`, authorize, validateOrigin, express.json({ limit: 256 }), handleMode);
-    app.post(
-      `${path}/input`,
-      authorize,
-      validateOrigin,
-      express.json({ limit: inputBodyLimit }),
-      handleInput,
-    );
-    app.post(
-      `${path}/take-template`,
-      authorize,
-      validateOrigin,
-      express.json({ limit: MAX_PLAYOUT_REQUEST_BYTES }),
-      handleTakeTemplate,
-    );
+      express.json({ limit }),
+      // A local Dock can lose access while its request body is arriving.
+      ...(path === '/dock' ? [authorize] : []),
+    ];
+    app.post(`${path}/command`, operatorBody(MAX_PLAYOUT_REQUEST_BYTES), handleCommand);
+    app.post(`${path}/mode`, operatorBody(256), handleMode);
+    app.post(`${path}/input`, operatorBody(inputBodyLimit), handleInput);
+    app.post(`${path}/take-template`, operatorBody(MAX_PLAYOUT_REQUEST_BYTES), handleTakeTemplate);
   }
   for (const route of operatorRoutes) mountOperatorActions(route);
   app.use(sendErrors);
@@ -981,7 +984,6 @@ export function createSharedPlayoutHost(
     pool: Map<string, Buffer>,
     originalManifest: unknown = input.manifest,
   ): PreparedPackage {
-    const base = origin();
     const { manifestFileName, manifest, mainJs, resources } = input;
     if (
       !manifestFileName.endsWith('.ograf.json') ||
@@ -1030,7 +1032,7 @@ export function createSharedPlayoutHost(
     return {
       assetToken,
       manifestFileName,
-      manifestUrl: new URL(`/s/${assetToken}/package/${manifestPath}`, base).href,
+      manifestPath: `/s/${assetToken}/package/${manifestPath}`,
       studioManifestUrl: `${studioApiPath}/packages/${assetToken}/${manifestPath}`,
       bytes,
       stepCount: typeof manifest.stepCount === 'number' ? manifest.stepCount : undefined,
@@ -1282,8 +1284,69 @@ export function createSharedPlayoutHost(
     for (const response of subscribers.keys()) response.destroy();
   }
 
+  function stopListener(server: Server) {
+    // Bun's close() detaches the listener before closeAllConnections() can stop active sockets.
+    server.closeAllConnections();
+    if (server.listening) server.close();
+  }
+
+  async function reconfigure(
+    next: { host: string; port: number; requireDockPairing: boolean },
+    beforeCommit: () => Promise<void>,
+  ) {
+    const address = httpServer.address();
+    if (
+      address &&
+      typeof address !== 'string' &&
+      host === next.host &&
+      address.port === next.port
+    ) {
+      await beforeCommit();
+      requireDockPairing = next.requireDockPairing;
+      if (requireDockPairing) {
+        for (const [response, { root }] of subscribers) {
+          if (root === '/dock/' && !pairing.hasPairedBrowser(response.req)) {
+            subscribers.delete(response);
+            response.end();
+          }
+        }
+      }
+      return;
+    }
+
+    const candidate = createListener();
+    try {
+      await new Promise<void>((resolve, reject) => {
+        candidate.once('error', reject);
+        candidate.listen(next.port, next.host, () => {
+          candidate.off('error', reject);
+          resolve();
+        });
+      });
+      await beforeCommit();
+    } catch (error) {
+      stopListener(candidate);
+      throw error;
+    }
+
+    const previous = httpServer;
+    httpServer = candidate;
+    host = next.host;
+    requireDockPairing = next.requireDockPairing;
+    pairing.invalidateCode();
+    for (const [response, { audience }] of subscribers) {
+      if (audience === 'studio') continue;
+      subscribers.delete(response);
+      response.end();
+    }
+    stopListener(previous);
+  }
+
   return {
-    httpServer,
+    get httpServer() {
+      return httpServer;
+    },
+    reconfigure,
     publish,
     disconnectClients,
     origin,

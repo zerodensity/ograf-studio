@@ -17,6 +17,7 @@ import {
 interface SharedPlayoutEditorState {
   checking: boolean;
   links: SharedPlayoutLinks | null;
+  refreshLinks: (() => Promise<boolean>) | null;
   preparingName: string | null;
   publicationName: string | null;
   publicationId: string | null;
@@ -31,6 +32,7 @@ interface SharedPlayoutEditorState {
 const initialState: SharedPlayoutEditorState = {
   checking: true,
   links: null,
+  refreshLinks: null,
   preparingName: null,
   publicationName: null,
   publicationId: null,
@@ -211,6 +213,7 @@ export function installSharedPlayoutAutoFollow(): () => void {
   let preparing: AbortController | null = null;
   let running = false;
   let queued = false;
+  let linkRequest = 0;
 
   const follow = async () => {
     if (running) return;
@@ -235,11 +238,12 @@ export function installSharedPlayoutAutoFollow(): () => void {
               ? published.publicationId
               : undefined;
           // Once a POST begins, let it settle before sending the next publication.
+          const network = linkRequest;
           const links = await publishSharedPlayout(artifacts, lifetime.signal, updates);
           published = { target, publicationId: links.publicationId };
           if (!lifetime.signal.aborted)
             setState((state) => ({
-              links,
+              links: network === linkRequest ? links : state.links,
               publicationName: target.name,
               publicationId: links.publicationId,
               publicationKey: target.key,
@@ -294,8 +298,20 @@ export function installSharedPlayoutAutoFollow(): () => void {
     });
   };
 
+  // A listener change updates the URLs, leaving the on-air publication and its state alone.
+  const refreshLinks = async () => {
+    const request = ++linkRequest;
+    const links = await getSharedPlayoutLinks(lifetime.signal).catch(() => null);
+    if (lifetime.signal.aborted || request !== linkRequest) return false;
+    const wasOffline = !useSharedPlayoutEditor.getState().links;
+    setState({ checking: false, links });
+    if (wasOffline && links) schedule();
+    return links !== null;
+  };
+
   setState({
     ...initialState,
+    refreshLinks,
     retry: () => {
       failed = undefined;
       desired = null;
@@ -304,13 +320,7 @@ export function installSharedPlayoutAutoFollow(): () => void {
   });
   const unsubscribeProject = useProjectStore.subscribe(schedule);
   const unsubscribeSet = useProjectSetStore.subscribe(schedule);
-  void getSharedPlayoutLinks(lifetime.signal)
-    .catch(() => null)
-    .then((links) => {
-      if (lifetime.signal.aborted) return;
-      setState({ checking: false, links });
-      schedule();
-    });
+  void refreshLinks();
 
   return () => {
     lifetime.abort();

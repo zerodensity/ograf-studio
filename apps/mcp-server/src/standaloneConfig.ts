@@ -10,6 +10,7 @@ export interface StandaloneServerOptions {
   help: boolean;
   printSetupPrompt?: true;
   exportSkillPath?: string;
+  playoutHostOverride?: true;
   playout?: { host: string; port: number; requireDockPairing: boolean };
 }
 
@@ -74,7 +75,7 @@ function parsePort(value: string): number {
   return port;
 }
 
-function parsePlayoutHost(value: string): string {
+export function parsePlayoutHost(value: string): string {
   const family = isIP(value);
   if (!family || value.includes('%'))
     throw new Error('--playout-host must be a literal IP address.');
@@ -84,7 +85,7 @@ function parsePlayoutHost(value: string): string {
   return family === 6 ? host.slice(1, -1) : host;
 }
 
-function defaultPlayoutHost(interfaces: ReturnType<typeof networkInterfaces>): string {
+export function defaultPlayoutHost(interfaces: ReturnType<typeof networkInterfaces>): string {
   for (const addresses of Object.values(interfaces)) {
     for (const entry of addresses ?? []) {
       if (entry.internal || entry.family !== 'IPv4') continue;
@@ -203,6 +204,7 @@ export function parseStandaloneServerOptions(
     ...(exportSkillPath ? { exportSkillPath } : {}),
     ...(!noPlayout
       ? {
+          ...(playoutHost ? { playoutHostOverride: true as const } : {}),
           playout: {
             host: playoutHost ?? defaultPlayoutHost(interfaces),
             port: playoutPort ?? defaultPlayoutPort,
@@ -233,4 +235,6 @@ Options:
 Repository: ${OGRAF_STUDIO_REPOSITORY_URL}
 
 Environment variables OGRAF_MCP_PORT and OGRAF_WORKSPACE_ROOT remain supported.
+Preferences > Network remembers the playout interface and local Dock pairing.
+Explicit playout options override saved choices at startup. Apply saves new choices.
 The editor and MCP listener binds to 127.0.0.1 only.`;

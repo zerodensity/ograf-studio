@@ -329,6 +329,4 @@ for (const action of [
 ]) {
   streamDeck.actions.registerAction(new BrowserKey(action));
 }
-// Stream Deck versions before 7.1 require legacy settings events.
-streamDeck.settings.useLegacySettingsBehavior = true;
 streamDeck.connect();

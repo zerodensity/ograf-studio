@@ -78,6 +78,61 @@ describe('Shared Live opening behavior', () => {
     vi.unstubAllGlobals();
   });
 
+  it('refreshes network links and pairing without rebuilding or replacing the live graphic', async () => {
+    useProjectStore.getState().loadProject(savedProject('On air'));
+    await flushPublication();
+    const before = useSharedPlayoutEditor.getState();
+    const next = {
+      ...links,
+      outputUrl: 'http://192.168.0.8:4320/output/',
+      dockPairingRequired: true,
+    };
+    mocks.links.mockResolvedValueOnce(next);
+    expect(await before.refreshLinks?.()).toBe(true);
+    await flushPublication();
+    const after = useSharedPlayoutEditor.getState();
+    expect(after.links).toEqual(next);
+    expect(after.publicationId).toBe(before.publicationId);
+    expect(after.publishedSource).toBe(before.publishedSource);
+    expect(mocks.build).toHaveBeenCalledTimes(1);
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts sharing the open graphic on recovery after an unavailable listener at startup', async () => {
+    stopFollowing?.();
+    mocks.links.mockResolvedValueOnce(null);
+    stopFollowing = installSharedPlayoutAutoFollow();
+    useProjectStore.getState().loadProject(savedProject('Waiting'));
+    await flushPublication();
+    expect(mocks.publish).not.toHaveBeenCalled();
+    expect(await useSharedPlayoutEditor.getState().refreshLinks?.()).toBe(true);
+    await flushPublication();
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+    expect(useSharedPlayoutEditor.getState().publicationName).toBe('Waiting');
+  });
+
+  it('ignores old links returned by a publication started before an address change', async () => {
+    let finish!: () => void;
+    mocks.publish.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ ...links, publicationId: 'in-flight' });
+        }),
+    );
+    useProjectStore.getState().loadProject(savedProject('Publishing'));
+    await flushPublication();
+    const next = { ...links, outputUrl: 'http://192.168.0.8:4320/output/' };
+    mocks.links.mockResolvedValueOnce(next);
+    await useSharedPlayoutEditor.getState().refreshLinks?.();
+    finish();
+    await flushPublication();
+    expect(useSharedPlayoutEditor.getState()).toMatchObject({
+      links: next,
+      publicationId: 'in-flight',
+    });
+    expect(mocks.publish).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps an empty MCP starter unpublished until its first object is added', async () => {
     await flushPublication();
     expect(useSharedPlayoutEditor.getState()).toMatchObject({

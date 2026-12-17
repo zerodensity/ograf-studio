@@ -380,8 +380,8 @@ active template.
 | **Template Set** | The gear in the **Templates** pane                                   | Output, data transitions, canvas/snapping and inheritance defaults are staged. **Apply** updates the open set; **OK** applies and closes. Save the set `.ogs` to keep them on disk.             |
 | **Template**     | **Template Settings…** in a template's context menu or in Properties | Output/timing, background, canvas and guides use the same controls as composition Properties. Changes apply immediately and are undoable. Save the template or set `.ogs` to keep them on disk. |
 
-Studio preferences and Template edits do not wait for Apply. Closing the window does not undo
-those immediate changes; use Undo for template authoring edits. Unapplied Template Set changes
+**OGraf Studio → Network** waits for **Apply**. Other Studio preferences and Template edits take
+effect immediately. Use Undo for template authoring edits. Unapplied Template Set changes
 remain a draft while switching scopes and are discarded when the window is closed. Opening
 Preferences does not create a template set.
 
@@ -652,13 +652,29 @@ Publishing another document updates the graphic at the same URL. Keep Studio run
 
 For an OBS custom browser dock, check **Compact dock layout** and choose **Copy** beside
 **Controller**. Open **Docks → Custom Browser Docks…** in OBS, name the dock and paste the URL.
-The compact dock opens directly on the Studio computer unless you start Studio with
-`--require-dock-pairing`. The full Controller and remote docks require pairing.
+The compact dock opens directly on the Studio computer by default. Turn on **Require pairing for
+local Dock** in **File → Preferences → Network** to require a code here too. The full Controller
+and remote Docks always require pairing.
 
-Select the circle beside a link to show its options. **Output** and **Interactive preview** both
-open without pairing. On a LAN, Studio also shows the selected link's QR code. If the links work
-only on this computer, restart Studio with
-`--playout-host <LAN IPv4>` using this computer's network address.
+Select the circle beside a link to show its options. **Output** and **Interactive preview** open
+without pairing. On a LAN, Studio also shows the selected link's QR code.
+
+#### Choose who can reach playout
+
+Open **File → Preferences → Network** in standalone Studio. Use a trusted network for shared
+playout. Anyone who can reach the playout address can see the graphic.
+
+- **Localhost only** keeps all playout links on this computer.
+- **Automatic LAN** uses the first private IPv4 address available, or localhost if there is none.
+  This is the default on first launch.
+- **Custom interface** lets you select a specific adapter address. Use **Refresh interfaces**
+  after connecting to a different network. If the saved address is missing at startup, Studio
+  warns you and uses localhost.
+
+Select **Apply** to save the choices for this user across projects and restarts. Changing the
+address moves the live graphic to the new links while the editor and MCP stay connected. Copy
+the updated links from **Preview & Export** into OBS, vMix and other viewers. Controllers may
+need to pair at the new address. Changing only the pairing setting keeps the same links.
 
 In the standalone terminal, use the **arrow keys** to switch between **Output** and **Controller**.
 Press **Space** to toggle the selected option. Each keeps its own setting. Direct shortcuts still

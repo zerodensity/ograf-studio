@@ -185,7 +185,8 @@ Plain sets use `take-template` and coordinated states use `transition.take` as b
 
 The fixed operator and dock entry points are `/control/` and `/dock/` on the shared playout
 listener. A Dock browser connecting directly from the Studio computer opens without a code.
-Launch Studio with `--require-dock-pairing` to require pairing there too. The server compares the
+Enable **Require pairing for local Dock** in **File → Preferences → Network** or start Studio
+with `--require-dock-pairing` to require pairing there too. The server compares the
 connection's TCP endpoints with the bound interface to recognize same-computer traffic, so a
 reverse proxy on the Studio computer should use `--require-dock-pairing`. The full controller and
 connections from other computers require pairing.
@@ -208,9 +209,19 @@ after a restart on the same playout address and port. Deleting that file and res
 revokes paired browsers as well as old secret-bearing links. If the file cannot be read or
 written, Studio warns in the console and uses a key for that run only.
 
-Use `--playout-host 127.0.0.1` for a viewer on this workstation, or specify another assigned IP
-and port with `--playout-host` and `--playout-port`. Use `--no-playout` to start Studio without
-the viewer listener. The editor and MCP stay on loopback.
+Standalone Studio stores the access mode, a custom IP when selected and the local Dock pairing
+setting in `network.json` in the same settings folder. Automatic LAN selects the first private
+IPv4 address at startup or Apply, falling back to loopback. A missing custom address also uses
+loopback and leaves the saved choice intact. An unreadable profile defaults to loopback with
+pairing required. Explicit `--playout-host` and `--require-dock-pairing` options take precedence
+at startup and leave the file unchanged. Use `--playout-port` to change the port or
+`--no-playout` to disable the listener and Network preferences.
+
+The local editor reads and applies preferences with GET and PUT on `/api/studio/network`
+and the header `X-OGraf-Network-Preferences: 1`. The editor and MCP stay on loopback. When
+changing address, Studio binds the replacement listener before saving the settings and
+switching traffic. A failed bind or save leaves the previous listener active. The live
+publication and playback state survive. Address changes invalidate unused pairing codes.
 
 ### Export the bundled skill or print the setup prompt
 

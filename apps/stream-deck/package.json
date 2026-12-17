@@ -1,17 +1,19 @@
 {
   "name": "@ograf-editor/stream-deck",
-  "version": "0.3.5",
+  "version": "0.3.8",
   "private": true,
   "type": "module",
   "license": "AGPL-3.0-only",
   "scripts": {
     "prepackage": "npm --prefix ../.. run skill:package && npm --prefix ../.. run skill:check",
-    "package": "node packagePlugin.mjs"
+    "package": "node packagePlugin.mjs",
+    "test:package": "node --test testPackage.mjs"
   },
   "dependencies": {
-    "@elgato/streamdeck": "3.0.7"
+    "@elgato/streamdeck": "3.0.8"
   },
   "devDependencies": {
-    "@elgato/cli": "1.10.6"
+    "@elgato/cli": "1.10.7",
+    "ws": "^8.19.0"
   }
 }

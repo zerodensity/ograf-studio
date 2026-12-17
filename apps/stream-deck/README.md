@@ -1,11 +1,36 @@
 # OGraf Studio for Stream Deck
 
-Install the `.streamDeckPlugin` file on Windows through the Elgato Stream Deck app.
+Install the `.streamDeckPlugin` file on Windows through Stream Deck 7.1 or later. Stream Deck
+provides the Node.js 24 runtime. Version 0.3.8 keeps the plugin and action IDs used by 0.3.5,
+so existing profiles retain their key assignments.
 Open a graphic in the standalone OGraf Studio server with Shared Live available.
 Keep a Shared Live viewer or the operator page open to see the graphic respond.
 
 The keys connect to Studio on the same computer. The default port is `4318`. Use the port from
 the Studio **editor** URL.
+
+## Use the included profile
+
+When Stream Deck offers the **OGraf Studio** profile for your device, accept it and select it
+from the profile menu. The profile is editable. Installing it leaves your active profile selected.
+The installer includes layouts for Stream Deck + and Stream Deck + XL (Stream Deck 7.3 or later
+for + XL). Both use the top-left group of keys and leave the dials free.
+
+**Template sets** opens first. Select a lane, then a template if the lane offers several choices.
+
+| Choice 1 | Choice 2 | Choice 3 | Choice 4 |
+| -------- | -------- | -------- | -------- |
+| Page     | Back     | Take     | Out      |
+
+**Page** cycles through the available lanes or templates. **Back** returns to the lanes.
+Green **Take** puts the selected template on air. Red **Out** clears the selected lane.
+
+Swipe the touch strip to reach **Single template**. The top row contains **Previous Step**,
+**Take In / Next** and **Take Out**. Swipe back for template sets.
+
+If you already have the plugin and receive no prompt, import the matching `.streamDeckProfile`
+from the plugin's `profiles` folder using Stream Deck preferences. You can also assign the
+actions manually on other Stream Deck models.
 
 ## Single templates
 
@@ -45,10 +70,18 @@ output.
 
 ## Build the installer
 
-Run from the repository root after `npm ci`:
+Use Node.js 24 for the plugin. Run from the repository root after `npm ci`:
 
 ```powershell
 npm run package --workspace @ograf-editor/stream-deck
+npm run test:package --workspace @ograf-editor/stream-deck
 ```
 
 The Elgato CLI validates the plugin and writes the installer to `release/stream-deck/`.
+The package test checks manifest SDK version 3, the runtime requirements, action IDs and both bundled layouts.
+It verifies startup and the saved Studio port with both a readable manifest and a simulated
+protected manifest on a Stream Deck 7.1 connection.
+
+[Elgato applies DRM during Maker Console processing](https://docs.elgato.com/streamdeck/sdk/introduction/distribution/).
+To test the protected build before publication, leave **Publish after review** unchecked on
+upload. Download the processed installer from **Versions** and test it in Stream Deck.
