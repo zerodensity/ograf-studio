@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import manifest from './plugin/manifest.json' with { type: 'json' };
 
 const fromHere = (path) => fileURLToPath(new URL(path, import.meta.url));
 const require = createRequire(import.meta.url);
@@ -38,7 +39,7 @@ try {
     outfile: join(plugin, 'plugin.js'),
     bundle: true,
     platform: 'node',
-    target: 'node20',
+    target: `node${manifest.Nodejs.Version}`,
     format: 'esm',
     banner: {
       js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',

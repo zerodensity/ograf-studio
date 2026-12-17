@@ -24,6 +24,18 @@ jobs:
           if [ "$BASE_BRANCH" = stable ] && [ "$HEAD_BRANCH" = dev ] && [ "$HEAD_REPOSITORY" = "$GITHUB_REPOSITORY" ]; then exit 0; fi
           echo '::error::Please target dev. Only promotions from the repository dev branch should target stable.'
           exit 1
+  stream-deck:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --workspace @ograf-editor/stream-deck --include-workspace-root
+      - run: npm run package --workspace @ograf-editor/stream-deck
+      - run: npm run test:package --workspace @ograf-editor/stream-deck
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15

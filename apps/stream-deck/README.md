@@ -1,6 +1,8 @@
 # OGraf Studio for Stream Deck
 
-Install the `.streamDeckPlugin` file on Windows through the Elgato Stream Deck app.
+Install the `.streamDeckPlugin` file on Windows through Stream Deck 7.1 or later. Stream Deck
+provides the Node.js 24 runtime. Version 0.3.6 keeps the plugin and action IDs used by 0.3.5,
+so existing profiles retain their key assignments.
 Open a graphic in the standalone OGraf Studio server with Shared Live available.
 Keep a Shared Live viewer or the operator page open to see the graphic respond.
 
@@ -45,10 +47,13 @@ output.
 
 ## Build the installer
 
-Run from the repository root after `npm ci`:
+Use Node.js 24 for the plugin. Run from the repository root after `npm ci`:
 
 ```powershell
 npm run package --workspace @ograf-editor/stream-deck
+npm run test:package --workspace @ograf-editor/stream-deck
 ```
 
 The Elgato CLI validates the plugin and writes the installer to `release/stream-deck/`.
+The package test checks runtime requirements and action IDs, then starts the packaged code
+against a simulated Stream Deck 7.1 connection to verify the saved Studio port.
