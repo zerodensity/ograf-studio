@@ -47,7 +47,8 @@ export function formatTerminalQr(url: string, width = Infinity, height = Infinit
 
 type PlayoutLinks = ReturnType<SharedPlayoutHost['entryLinks']>;
 const PREVIEW = 'Interactive preview';
-const DOCK = 'Compact dock layout (for OBS, vMix, etc.)';
+const destinations = ['Output', 'Controller', 'Dock'] as const;
+type Destination = (typeof destinations)[number];
 
 function qrMode(links: PlayoutLinks, input: ReadStream, output: WriteStream) {
   const { hostname } = new URL(links.outputUrl);
@@ -71,8 +72,7 @@ export function formatTerminalLinks(
   const interactive = qrMode(links, input, output) === 'interactive';
   const lines = [`Output:     ${links.outputUrl}`];
   if (!interactive) lines.push(`  ${PREVIEW}: ${links.viewerUrl}`);
-  lines.push(`Controller: ${links.operatorUrl}`);
-  if (!interactive) lines.push(`  ${DOCK}: ${links.dockUrl}`);
+  lines.push(`Controller: ${links.operatorUrl}`, `Dock:       ${links.dockUrl}`);
   return lines.join('\n');
 }
 
@@ -86,10 +86,12 @@ export function showTerminalQr(
   const mode = qrMode(links, input, output);
   if (mode === 'off') return;
   const interactive = mode === 'interactive';
-  const outputPage = { url: links.outputUrl, alternate: links.viewerUrl, checked: false };
-  const controller = { url: links.operatorUrl, alternate: links.dockUrl, checked: false };
-  let selected = outputPage;
-  const selectedUrl = () => (selected.checked ? selected.alternate : selected.url);
+  let selected: Destination = 'Output';
+  let preview = false;
+  const selectedUrl = () => {
+    if (selected === 'Output') return preview ? links.viewerUrl : links.outputUrl;
+    return selected === 'Dock' ? links.dockUrl : links.operatorUrl;
+  };
   let printed = 0;
   const draw = () => {
     const url = selectedUrl();
@@ -98,13 +100,14 @@ export function showTerminalQr(
     const height = output.rows || 24;
     const lines: string[] = [];
     if (interactive) {
-      const menu = selected === outputPage ? '[Output]  Controller' : 'Output  [Controller]';
-      const dockLabel = DOCK.length + 4 <= width ? DOCK : 'Compact dock (OBS, vMix)';
-      const option = selected === outputPage ? PREVIEW : dockLabel;
-      lines.push(
-        menu.slice(0, width),
-        `[${selected.checked ? 'x' : ' '}] ${option}`.slice(0, width),
-      );
+      const menu = destinations.map((name) => (selected === name ? `[${name}]` : name)).join('  ');
+      const hint =
+        selected === 'Output'
+          ? `[${preview ? 'x' : ' '}] ${PREVIEW}`
+          : selected === 'Dock'
+            ? 'For OBS, vMix and other mixers'
+            : 'Full playout controls';
+      lines.push(menu.slice(0, width), hint.slice(0, width));
       if (url.length <= width && height >= 24) lines.push(url);
     } else {
       const title = `Output QR: ${url}`;
@@ -116,7 +119,13 @@ export function showTerminalQr(
     if (qr.columns > width || rows.length > available)
       lines.push('Enlarge the terminal to scan.'.slice(0, width));
     else lines.push(...rows);
-    if (interactive) lines.push('Arrows select | Space toggles | Ctrl+C'.slice(0, width));
+    if (interactive) {
+      const keys =
+        selected === 'Output'
+          ? 'Arrows select | Space toggles | Ctrl+C'
+          : 'Arrows select | Ctrl+C to stop';
+      lines.push(keys.slice(0, width));
+    }
     const rewind = printed ? `\u001b[${printed}F\u001b[J` : '';
     output.write(rewind + lines.join('\r\n') + '\r\n');
     printed = lines.length;
@@ -130,16 +139,17 @@ export function showTerminalQr(
   const onKey = (_: unknown, key: Key) => {
     if (key.ctrl && key.name === 'c') return shutdown();
     const previous = selectedUrl();
-    if (['left', 'right', 'up', 'down'].includes(key.name ?? ''))
-      selected = selected === outputPage ? controller : outputPage;
-    else if (key.name === 'space') selected.checked = !selected.checked;
+    if (['left', 'right', 'up', 'down'].includes(key.name ?? '')) {
+      const delta = key.name === 'left' || key.name === 'up' ? -1 : 1;
+      const next = destinations.indexOf(selected) + delta;
+      selected = destinations[(next + destinations.length) % destinations.length]!;
+    } else if (key.name === 'space' && selected === 'Output') preview = !preview;
     // Keep the original direct shortcuts for operators who know them.
     else if (key.name === '1' || key.name === '2') {
-      selected = outputPage;
-      selected.checked = key.name === '1';
+      selected = 'Output';
+      preview = key.name === '1';
     } else if (key.name === '3' || key.name === '4') {
-      selected = controller;
-      selected.checked = key.name === '4';
+      selected = key.name === '3' ? 'Controller' : 'Dock';
     }
     if (selectedUrl() !== previous) draw();
   };

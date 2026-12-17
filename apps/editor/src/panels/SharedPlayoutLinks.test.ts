@@ -38,6 +38,7 @@ it('defaults to Output without offering or issuing a pairing code before publica
   expect(html).toContain('Open a template to start the shared Live session.');
   expect(html).toContain('href="http://127.0.0.1:4320/control/"');
   expect(html).toContain('href="http://127.0.0.1:4320/output/"');
+  expect(html).toContain('href="http://127.0.0.1:4320/dock/"');
   expect(html).toMatch(/<input [^>]*aria-label="Select Output"[^>]*checked/);
   expect(html).not.toMatch(/pairing|enter the code|copy code|the compact dock opens/i);
   expect(issue).not.toHaveBeenCalled();
@@ -53,25 +54,28 @@ it.each(['127.0.0.1', '127.0.0.2', '[::1]', 'localhost'])(
     expect(html).not.toContain('<img');
     expect(html).toContain('aria-label="Select Output"');
     expect(html).toContain('aria-label="Select Controller"');
+    expect(html).toContain('aria-label="Select Dock"');
+    expect(html).toContain('aria-label="Copy dock link"');
     expect(html).not.toContain('Create pairing code');
   },
 );
 
 it.each(['192.168.1.42', '[fd00::42]'])(
-  'starts with clean Output and full Controller and one Output code for %s',
+  'shows separate Output, Controller and Dock links with only the Output QR selected for %s',
   (host) => {
     playout.host = host;
     const html = renderToStaticMarkup(createElement(SharedPlayoutLinks));
     expect(html.match(/<img /g)).toHaveLength(1);
-    expect(html.match(/type="radio"/g)).toHaveLength(2);
-    expect(html.match(/<a href=/g)).toHaveLength(2);
-    expect(html.match(/type="checkbox"/g)).toHaveLength(2);
+    expect(html.match(/type="radio"/g)).toHaveLength(3);
+    expect(html.match(/<a href=/g)).toHaveLength(3);
+    expect(html.match(/type="checkbox"/g)).toHaveLength(1);
     expect(html).toContain('Interactive preview');
-    expect(html).toContain('Compact dock layout');
-    expect(html).toContain('for OBS, vMix, etc.');
+    expect(html).not.toContain('Compact dock layout');
+    expect(html).toContain('For OBS, vMix, etc.');
+    expect(html).toContain(`href="http://${host}:4320/dock/"`);
     expect(html).toContain(`href="http://${host}:4320/control/"`);
     expect(html).toContain(`href="http://${host}:4320/output/"`);
-    for (const label of ['Output', 'Controller']) {
+    for (const label of ['Output', 'Controller', 'Dock']) {
       expect(html).toContain(`aria-label="Select ${label}"`);
       expect(html).toContain(`aria-label="Copy ${label.toLowerCase()} link"`);
     }

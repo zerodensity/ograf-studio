@@ -842,10 +842,11 @@
   cursor: pointer;
 }
 
-.preview-playout-option small {
+.preview-dock-hint {
   display: block;
+  margin: 2px 0 0 17px;
   color: var(--text-dim);
-  font-size: inherit;
+  font-size: 11px;
 }
 
 .preview-playout-destinations input {

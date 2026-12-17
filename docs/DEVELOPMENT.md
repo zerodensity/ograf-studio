@@ -120,13 +120,12 @@ while the default remains suitable for a console or background process. Run
 
 ### View Studio's Live preview on the LAN
 
-Studio groups the fixed links under **Output** and **Controller**. The default URLs are
-`/output/` and `/control/`. **Interactive preview** selects the viewer at `/preview/`.
-**Compact dock layout** selects `/dock/` for OBS, vMix and other mixers. These options only
-select addresses. They leave the shared session, access rules and previously saved links intact.
+Studio lists **Output** (`/output/`), **Controller** (`/control/`) and **Dock** (`/dock/`)
+as separate links. **Interactive preview** changes only the Output destination to `/preview/`.
+Selecting a link leaves the shared session, access rules and previously saved links intact.
 
 With a LAN address and an interactive color terminal, use the arrows to select a destination
-and Space to toggle its mode. The terminal shows one QR code for the selected URL.
+and Space on Output to toggle interactive preview. The terminal shows one QR code for the selected URL.
 The viewer waits until Studio opens a template with playout content. Starting an empty template
 keeps any existing shared session on air until the new template has content to publish.
 
@@ -166,7 +165,7 @@ in OBS or a vision mixer. It has no controls, status text or operator pointer. T
 output follows Studio and the operator even while **Sync viewers** is unchecked. It reports a
 graphic that fails to load in the browser console; reload the source to try again.
 
-The **Compact dock layout** keeps controls visible in an OBS custom browser dock or a vMix panel.
+The **Dock** link keeps controls visible in an OBS custom browser dock or a vMix panel.
 **Program** is the shared session. **Preview** is a second
 copy of the graphic that the page loads for itself, off air; the **Preview** set of buttons runs
 its commands on that copy only and sends nothing to the server, so no other page sees them. The

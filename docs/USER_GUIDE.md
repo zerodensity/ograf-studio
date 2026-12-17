@@ -636,28 +636,28 @@ use your browser's Downloads list to locate the file. Keep Studio's tab in front
 
 ### Show the Live session in OBS
 
-Go to **Preview & Export → Export**. Choose one of two links and set its option before you
-open it, copy it or scan its QR code. Changing an option changes the link in Studio. It leaves
-the live graphic and already open pages alone.
+Go to **Preview & Export → Export**. Open a link, choose **Copy** beside it or select its
+circle to show its QR code on a LAN. Selecting a link leaves Program and open pages alone.
 
-| Link           | Default                                                  | Optional mode                                                                              |
-| -------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| **Output**     | A transparent graphic that follows Program               | **Interactive preview** opens a monitor with a black background. Right-click for controls. |
-| **Controller** | Full playout page. Right-click the graphic for controls. | **Compact dock layout** keeps controls visible in a panel for OBS, vMix and other mixers.  |
+| Link           | Use                                                                                                                           |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| **Output**     | Transparent graphic that follows Program. Check **Interactive preview** for a black-backed monitor with right-click controls. |
+| **Controller** | Full playout page. Right-click the graphic for controls.                                                                      |
+| **Dock**       | Compact panel with persistent controls for OBS, vMix and other mixers.                                                        |
 
 For an OBS Browser Source, leave **Interactive preview** off and choose **Copy** beside **Output**.
 Paste the URL into the source and set its width and height to the template's output size.
 The graphic appears above the other sources. Take it in or out from Studio or Controller.
 Publishing another document updates the graphic at the same URL. Keep Studio running while on air.
 
-For an OBS custom browser dock, check **Compact dock layout** and choose **Copy** beside
-**Controller**. Open **Docks → Custom Browser Docks…** in OBS, name the dock and paste the URL.
-The compact dock opens directly on the Studio computer by default. Turn on **Require pairing for
-local Dock** in **File → Preferences → Network** to require a code here too. The full Controller
-and remote Docks always require pairing.
+For an OBS custom browser dock, choose **Copy** beside **Dock**. Open **Docks → Custom Browser
+Docks…** in OBS, name the dock and paste the URL. The Dock opens directly on the Studio
+computer by default. To require a code here too, enable **Require pairing for local Dock** in
+**File → Preferences → Network**. The full Controller and remote Docks always require pairing.
 
-Select the circle beside a link to show its options. **Output** and **Interactive preview** open
-without pairing. On a LAN, Studio also shows the selected link's QR code.
+**Output** and **Interactive preview** open without pairing. Only the selected QR code is
+shown. Changing **Interactive preview** updates the Output link and leaves the Controller
+and Dock links unchanged.
 
 #### Choose who can reach playout
 
@@ -676,13 +676,13 @@ address moves the live graphic to the new links while the editor and MCP stay co
 the updated links from **Preview & Export** into OBS, vMix and other viewers. Controllers may
 need to pair at the new address. Changing only the pairing setting keeps the same links.
 
-In the standalone terminal, use the **arrow keys** to switch between **Output** and **Controller**.
-Press **Space** to toggle the selected option. Each keeps its own setting. Direct shortcuts still
-work with **1** for interactive preview, **2** for clean output, **3** for the full controller
-and **4** for the compact dock. Enlarge the terminal if the code doesn't fit. **Ctrl+C** stops Studio.
+In the standalone terminal, use the **arrow keys** to cycle through **Output**, **Controller**
+and **Dock**. Press **Space** on Output to toggle **Interactive preview**. Use **1** for
+interactive preview, **2** for clean output, **3** for Controller or **4** for Dock.
+Enlarge the terminal if the code doesn't fit. **Ctrl+C** stops Studio.
 
-If the controller asks to pair, select **Controller** in Studio, choose **Create pairing code** and
-enter the eight-digit code in the controller browser. Each code works once and expires after five
+If a browser asks to pair, select **Controller** or **Dock** in Studio, choose **Create pairing code**
+and enter the eight-digit code in that browser. Each code works once and expires after five
 minutes. Creating a new code replaces the previous one. Chrome and OBS pair separately. A paired profile
 keeps authorization on reload and needs a new code after its browser data is cleared. Pairing is
 available before opening a template. The page waits for Studio to publish one.
