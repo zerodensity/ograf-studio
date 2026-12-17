@@ -37,12 +37,13 @@ editor port plus two. Refresh saved browser sources and Docks after an address c
 | Output · `/output/`               | Read-only transparent Program feed. Use as an OBS or vMix browser source at the authored dimensions.                                            |
 | Interactive preview · `/preview/` | Right-click for local controls. **Sync viewers** follows Program and makes viewers read-only. With sync off, each viewer controls its own copy. |
 | Controller · `/control/`          | Paired operator page. Right-click for controls.                                                                                                 |
-| Compact dock layout · `/dock/`    | Persistent controls for an OBS custom browser dock or a vMix panel.                                                                             |
+| Dock · `/dock/`                   | Separate link with persistent controls for an OBS custom browser dock or a vMix panel.                                                          |
 
-LAN destinations have QR codes. In the interactive terminal use arrows to choose Output
-or Controller and Space to toggle the variant. Local Docks open directly by default.
+Output, Controller and Dock each have a Copy action. Select a link to show its LAN QR code.
+In the terminal use arrows to select a destination. Space toggles Interactive preview only
+on Output. Local Docks open directly by default.
 **Require pairing for local Dock** adds a code check. Remote Docks and the full Controller
-always require pairing. Under Controller choose **Create pairing code**. Enter the one-use
+always require pairing. Under Controller or Dock choose **Create pairing code**. Enter the one-use
 eight-digit code in the requesting browser within five minutes. Pair each browser separately.
 Never share legacy links containing operator secrets.
 

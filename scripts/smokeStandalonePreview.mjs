@@ -491,7 +491,7 @@ async function checkPreview(chrome, origin) {
   await checkOutput();
   await click(`${playoutLinks} [aria-label="Select Controller"]`);
   await click(`${playoutLinks} button`, 'Create pairing code');
-  const { code, operatorUrl, outputUrl } = await waitFor(
+  const { code, operatorUrl, outputUrl, dockUrl } = await waitFor(
     'the pairing code and default links in Studio',
     () =>
       evaluate((selector) => {
@@ -501,25 +501,17 @@ async function checkPreview(chrome, origin) {
         const links = Array.from(section.querySelectorAll('a'));
         const outputUrl = links.find((link) => link.textContent.trim() === 'Output')?.href;
         const operatorUrl = links.find((link) => link.textContent.trim() === 'Controller')?.href;
-        return links.length === 2 && outputUrl && operatorUrl
-          ? { code, outputUrl, operatorUrl }
+        const dockUrl = links.find((link) => link.textContent.trim() === 'Dock')?.href;
+        return links.length === 3 && outputUrl && operatorUrl && dockUrl
+          ? { code, outputUrl, operatorUrl, dockUrl }
           : null;
       }, playoutLinks),
   );
   assert.equal(new URL(outputUrl).pathname, '/output/');
   assert.equal(new URL(operatorUrl).pathname, '/control/');
-  const selectMode = async (option, path) => {
-    await evaluate(
-      (selector, text) => {
-        const labels = Array.from(document.querySelectorAll(`${selector} label`));
-        labels
-          .find((label) => label.textContent.includes(text))
-          .querySelector('input')
-          .click();
-      },
-      playoutLinks,
-      option,
-    );
+  assert.equal(new URL(dockUrl).pathname, '/dock/');
+  const togglePreview = async (path) => {
+    await click(`${playoutLinks} input[type="checkbox"]`);
     return waitFor(path, () =>
       evaluate(
         (selector, pathname) => {
@@ -531,9 +523,9 @@ async function checkPreview(chrome, origin) {
       ),
     );
   };
-  await selectMode('Interactive preview', '/preview/');
+  await togglePreview('/preview/');
   await checkOutput();
-  const dockUrl = await selectMode('Compact dock layout', '/dock/');
+  await click(`${playoutLinks} [aria-label="Select Dock"]`);
   const sameCode = () =>
     evaluate(
       (selector, expected) =>
@@ -542,10 +534,10 @@ async function checkPreview(chrome, origin) {
       playoutLinks,
       code,
     );
-  assert(await sameCode(), 'The compact dock should retain the active Controller code');
-  assert.equal(await selectMode('Interactive preview', '/output/'), outputUrl);
+  assert(await sameCode(), 'Dock should retain the active Controller code');
+  assert.equal(await togglePreview('/output/'), outputUrl);
   await checkOutput();
-  assert.equal(await selectMode('Compact dock layout', '/control/'), operatorUrl);
+  await click(`${playoutLinks} [aria-label="Select Controller"]`);
   assert(await sameCode(), 'Returning to Controller should restore its unexpired code');
   await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin });
 }
