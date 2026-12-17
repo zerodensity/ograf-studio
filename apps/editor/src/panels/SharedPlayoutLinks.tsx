@@ -24,7 +24,8 @@ function PlayoutQr({ label, url }: { label: string; url: string }) {
   );
 }
 
-type Destination = 'Output' | 'Controller';
+const destinations = ['Output', 'Controller', 'Dock'] as const;
+type Destination = (typeof destinations)[number];
 
 function PlayoutDestinations({
   links,
@@ -39,39 +40,37 @@ function PlayoutDestinations({
 }) {
   const group = useId();
   const [interactive, setInteractive] = useState(false);
-  const [compact, setCompact] = useState(false);
   const { origin, hostname } = new URL(links.outputUrl);
   const local = hostname === 'localhost' || hostname === '[::1]' || hostname.startsWith('127.');
-  const output = {
-    label: 'Output',
-    option: 'Interactive preview',
-    checked: interactive,
-    setChecked: setInteractive,
-    url: interactive ? links.viewerUrl : links.outputUrl,
-    path: interactive ? '/preview/' : '/output/',
-    hint: interactive
-      ? 'Right-click the preview for controls. Turn off Sync viewers to rehearse independently.'
-      : 'Use Output as a transparent browser source. It always follows Program.',
-  } as const;
-  const controller = {
-    label: 'Controller',
-    option: 'Compact dock layout',
-    checked: compact,
-    setChecked: setCompact,
-    url: compact ? links.dockUrl : links.operatorUrl,
-    path: compact ? '/dock/' : '/control/',
-    hint: compact
-      ? 'Add Controller as a custom browser dock to keep the controls visible.'
-      : 'Right-click the graphic in Controller to open the playout controls.',
-  } as const;
-  const active = selected === 'Output' ? output : controller;
+  const targets = {
+    Output: {
+      url: interactive ? links.viewerUrl : links.outputUrl,
+      path: interactive ? '/preview/' : '/output/',
+      hint: interactive
+        ? 'Right-click the preview for controls. Turn off Sync viewers to rehearse independently.'
+        : 'Use Output as a transparent browser source. It always follows Program.',
+    },
+    Controller: {
+      url: links.operatorUrl,
+      path: '/control/',
+      hint: 'Right-click the graphic in Controller to open the playout controls.',
+    },
+    Dock: {
+      url: links.dockUrl,
+      path: '/dock/',
+      hint: 'Add the Dock link as a custom browser dock to keep playout controls visible.',
+    },
+  };
+  const linkName = (label: Destination) =>
+    label === 'Output' && interactive ? 'Interactive preview' : label;
+  const active = targets[selected];
   // Never encode a legacy bookmark containing an operator key.
   const canScan = !local && active.url === origin + active.path;
   return (
     <>
       <div className="preview-playout-links">
         <div className="preview-playout-destinations" role="group" aria-label="Playout links">
-          {[output, controller].map(({ label, option, checked, setChecked, url }) => (
+          {destinations.map((label) => (
             <div className="preview-playout-destination" key={label}>
               <div className="preview-controls-row">
                 <input
@@ -82,7 +81,12 @@ function PlayoutDestinations({
                   checked={selected === label}
                   onChange={() => select(label)}
                 />
-                <a href={url} target="_blank" rel="noreferrer" onClick={() => select(label)}>
+                <a
+                  href={targets[label].url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={() => select(label)}
+                >
                   {label}
                 </a>
                 <button
@@ -90,32 +94,30 @@ function PlayoutDestinations({
                   aria-label={`Copy ${label.toLowerCase()} link`}
                   onClick={() => {
                     select(label);
-                    onCopy(checked ? option : label, url);
+                    onCopy(linkName(label), targets[label].url);
                   }}
                 >
                   Copy
                 </button>
               </div>
-              <label className="preview-playout-option">
-                <input
-                  type="checkbox"
-                  checked={checked}
-                  onChange={(event) => {
-                    setChecked(event.currentTarget.checked);
-                    select(label);
-                  }}
-                />
-                <span>
-                  {option}
-                  {label === 'Controller' && <small> (for OBS, vMix, etc.)</small>}
-                </span>
-              </label>
+              {label === 'Output' && (
+                <label className="preview-playout-option">
+                  <input
+                    type="checkbox"
+                    checked={interactive}
+                    onChange={(event) => {
+                      setInteractive(event.currentTarget.checked);
+                      select('Output');
+                    }}
+                  />
+                  Interactive preview
+                </label>
+              )}
+              {label === 'Dock' && <small className="preview-dock-hint">For OBS, vMix, etc.</small>}
             </div>
           ))}
         </div>
-        {canScan && (
-          <PlayoutQr label={active.checked ? active.option : active.label} url={active.url} />
-        )}
+        {canScan && <PlayoutQr label={linkName(selected)} url={active.url} />}
       </div>
       <p className="preview-export-status">{active.hint}</p>
       {local && (
@@ -235,7 +237,7 @@ export function SharedPlayoutLinks() {
               setCopyStatus('');
             }}
           />
-          {selected === 'Controller' && (
+          {selected !== 'Output' && (
             <>
               <div className="preview-controls-row">
                 <button
@@ -257,10 +259,11 @@ export function SharedPlayoutLinks() {
                 )}
               </div>
               <p className="preview-export-status">
-                Enter the code in the Controller browser if prompted. It works once and expires in
+                Enter the code in the {selected} browser if prompted. It works once and expires in
                 five minutes. A new code replaces the previous one.
-                {links.dockPairingRequired === false &&
-                  ' The compact dock opens directly on the Studio computer.'}
+                {selected === 'Dock' &&
+                  links.dockPairingRequired === false &&
+                  ' Dock opens directly on the Studio computer.'}
               </p>
               {pairingStatus && (
                 <p className="preview-export-status" role="status">

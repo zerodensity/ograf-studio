@@ -56,42 +56,49 @@ describe('terminal QR selector', () => {
   });
   afterEach(() => vi.unstubAllEnvs());
 
-  it('switches destinations in place, remembers each option and restores stdin', () => {
+  it('cycles through three destinations, keeps the Output option and restores stdin', () => {
     const { input, output, frames, start, shutdown, summary } = terminal();
     expect(summary().split('\n')).toEqual([
       `Output:     ${links.outputUrl}`,
       `Controller: ${links.operatorUrl}`,
+      `Dock:       ${links.dockUrl}`,
     ]);
     const close = start();
     try {
       expect(input.setRawMode).toHaveBeenCalledWith(true);
-      expect(frames[0]).toContain('[Output]  Controller');
+      expect(frames[0]).toContain('[Output]  Controller  Dock');
       expect(frames[0]).toContain('[ ] Interactive preview');
       expect(frames[0]).toContain('Arrows select | Space toggles');
       expect(frames[0]).toContain(links.outputUrl);
       input.write(' ');
       expect(frames.at(-1)).toContain('[x] Interactive preview');
-      input.write('\x1b[D');
-      expect(frames.at(-1)).toContain('Output  [Controller]');
-      expect(frames.at(-1)).toContain('[ ] Compact dock layout (for OBS, vMix, etc.)');
+      input.write('\x1b[D'); // Left wraps to Dock
+      expect(frames.at(-1)).toContain('Output  Controller  [Dock]');
+      expect(frames.at(-1)).toContain('For OBS, vMix');
+      expect(frames.at(-1)).not.toContain('Space');
       input.write(' ');
-      expect(frames.at(-1)).toContain('[x] Compact dock layout');
-      input.write('\x1b[C');
-      input.write('\x1b[B');
-      input.write('\x1b[A');
+      expect(frames).toHaveLength(3);
+      input.write('\x1b[A'); // Up to Controller
+      expect(frames.at(-1)).toContain('Output  [Controller]  Dock');
+      expect(frames.at(-1)).not.toContain('Compact dock');
+      expect(frames.at(-1)).not.toContain('Space');
+      input.write(' ');
+      expect(frames).toHaveLength(4);
+      input.write('\x1b[C'); // Right to Dock
+      input.write('\x1b[B'); // Down wraps to Output
+      expect(frames.at(-1)).toContain('[x] Interactive preview');
       input.write(' ');
       input.write('\x1b[C');
       const { outputUrl, viewerUrl, operatorUrl, dockUrl } = links;
       const urls = [
         outputUrl,
         viewerUrl,
+        dockUrl,
         operatorUrl,
         dockUrl,
         viewerUrl,
-        dockUrl,
-        viewerUrl,
         outputUrl,
-        dockUrl,
+        operatorUrl,
       ];
       expect(frames).toHaveLength(urls.length);
       urls.forEach((url, i) => {
@@ -115,14 +122,21 @@ describe('terminal QR selector', () => {
   });
 
   it('keeps shortcuts and Ctrl+C working after a live address change', () => {
-    const { input, frames, start, shutdown } = terminal();
+    const { input, frames, start, shutdown, summary } = terminal();
     start()?.(true);
     expect(frames.at(-1)).toContain('\x1b[J');
-    const next = { ...links, viewerUrl: 'http://10.0.0.7:4320/preview/' };
+    const next = {
+      ...links,
+      viewerUrl: 'http://10.0.0.7:4320/preview/',
+      dockUrl: 'http://10.0.0.7:4320/dock/',
+    };
     const close = start(next);
     try {
       input.write(' ');
       expect(frames.at(-1)).toContain(next.viewerUrl);
+      input.write('4');
+      expect(frames.at(-1)).toContain(next.dockUrl);
+      expect(summary(next)).toContain(`Dock:       ${next.dockUrl}`);
       input.write('\x03');
       expect(shutdown).toHaveBeenCalledOnce();
     } finally {
@@ -131,7 +145,7 @@ describe('terminal QR selector', () => {
     expect(input.listenerCount('keypress')).toBe(0);
   });
 
-  it('keeps the four original direct shortcuts without changing the two primary choices', () => {
+  it('keeps the original direct shortcuts for preview, output, controller and dock', () => {
     const { input, frames, start } = terminal();
     const close = start();
     try {
@@ -151,20 +165,21 @@ describe('terminal QR selector', () => {
     output.columns = 28;
     const close = start();
     try {
-      input.write('3');
+      input.write('4');
       expect(frames.at(-1)).toContain('Enlarge the terminal');
       output.columns = 40;
       output.emit('resize');
-      expect(frames.at(-1)).toContain('[ ] Compact dock (OBS, vMix)');
+      expect(frames.at(-1)).toContain('Output  Controller  [Dock]');
+      expect(frames.at(-1)).toContain('For OBS, vMix');
       expect(frames.at(-1)).toContain(
-        formatTerminalQr(links.operatorUrl, 39, 19).text.replaceAll('\n', '\r\n'),
+        formatTerminalQr(links.dockUrl, 39, 19).text.replaceAll('\n', '\r\n'),
       );
       output.columns = 80;
       output.rows = 48;
       output.emit('resize');
-      expect(frames.at(-1)).toContain('Output  [Controller]');
+      expect(frames.at(-1)).toContain('Output  Controller  [Dock]');
       expect(frames.at(-1)).toContain(
-        formatTerminalQr(links.operatorUrl).text.replaceAll('\n', '\r\n'),
+        formatTerminalQr(links.dockUrl).text.replaceAll('\n', '\r\n'),
       );
     } finally {
       close?.();
@@ -175,8 +190,12 @@ describe('terminal QR selector', () => {
     const { input, frames, start, summary } = terminal();
     input.isTTY = false;
     const clear = start();
-    expect(summary()).toContain(links.viewerUrl);
-    expect(summary()).toContain(links.dockUrl);
+    expect(summary().split('\n')).toEqual([
+      `Output:     ${links.outputUrl}`,
+      `  Interactive preview: ${links.viewerUrl}`,
+      `Controller: ${links.operatorUrl}`,
+      `Dock:       ${links.dockUrl}`,
+    ]);
     expect(frames[0]).toContain(links.outputUrl);
     expect(frames[0]).not.toContain('Arrows');
     clear?.(true);
@@ -185,10 +204,11 @@ describe('terminal QR selector', () => {
   });
 
   it('skips loopback, redirected output and terminals without colour', () => {
-    const { input, output, frames, start } = terminal();
+    const { input, output, frames, start, summary } = terminal();
     for (const host of ['127.0.0.1', '[::1]'])
       start({ ...links, outputUrl: `http://${host}:4320/output/` });
     output.isTTY = false;
+    expect(summary().split('\n')).toContain(`Dock:       ${links.dockUrl}`);
     start();
     output.isTTY = true;
     vi.stubEnv('TERM', 'dumb');
