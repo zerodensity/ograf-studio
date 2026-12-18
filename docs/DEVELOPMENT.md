@@ -249,6 +249,13 @@ The Windows executable is unsigned and carries Zero Density
 version metadata and the OGraf icon. Check `RELEASE-MANIFEST.json` and `SHA256SUMS.txt`
 in the GitHub release for the source revision and artifact hashes.
 
+The Windows release build uses Node.js 24 to package and test the separate
+`com.zerodensity.ograf-studio.streamDeckPlugin` installer. Its own version and minimum
+Stream Deck version appear under `streamDeckPlugin` in the release manifest. The installer
+also has an entry in `artifacts` and `SHA256SUMS.txt`. Both tag builds and manual builds of
+current releases check the tested installer's SHA-256 before publication. Run
+`node --test scripts/releaseArtifacts.test.mjs` to exercise these checks locally.
+
 The source-level `npm run mcp:start` server also binds only to loopback, but defaults its writable
 workspace to the repository root. Set `OGRAF_WORKSPACE_ROOT` before starting that command to use a
 different confined workspace. Set `OGRAF_MCP_PORT` to change port `4318`, and set the editor's
