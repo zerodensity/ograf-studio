@@ -26,7 +26,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft | grep -qx true
-          if test -f scripts/smokeStandaloneUnix.sh; then
+          # Tags with the Stream Deck plugin must never use the older binary-only workflow.
+          if test -f scripts/smokeStandaloneUnix.sh || test -f apps/stream-deck/plugin/manifest.json; then
             echo 'native=true' >> "$GITHUB_OUTPUT"
           else
             echo 'native=false' >> "$GITHUB_OUTPUT"
