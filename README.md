@@ -19,7 +19,26 @@ lower thirds, scoreboards, tickers, full-screen graphics and reusable templates.
 [Documentation](https://ografstudio.org/docs) ·
 [LinkedIn community](https://www.linkedin.com/groups/40618425/)
 
+[![OGraf Studio editor with six channel cards selected as a grid, template thumbnails on the left, Smart layout on the right and keyframes below](docs/images/ograf-studio-editor.png)](docs/images/ograf-studio-editor.png)
+
+Open [Modifier Examples](examples/modifier-examples.ogs) and choose **01 · Grid Arrange**.
+Select **Grid / Container** in **Layers**, then click **Edit Smart layout** in **Properties**.
+Change **Columns** from 3 to 2 to rearrange all six cards.
+
+|                                        Animation graph                                         |                                            Live playout dock                                            |
+| :--------------------------------------------------------------------------------------------: | :-----------------------------------------------------------------------------------------------------: |
+| [![Atlas News lower third with the width curve and a selected keyframe][animation]][animation] | [![Signal Blue with a breaking news banner in Preview and the current headline on Program][dock]][dock] |
+|                     [Atlas News Package](templates/atlas-news-package.ogs)                     |                                 [Signal Blue](examples/signal-blue.ogs)                                 |
+
+[animation]: docs/images/ograf-studio-animation.png
+[dock]: docs/images/ograf-studio-dock.png
+
+<details>
+<summary>See the interactive showcase on OGrafStudio.org</summary>
+
 [![Data-driven charts in the OGraf Studio website showcase](docs/images/ograf-studio-showcase.png)](https://ografstudio.org/)
+
+</details>
 
 ## Key features
 
