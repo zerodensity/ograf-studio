@@ -6,6 +6,7 @@ import {
   createTextElement,
 } from '@ograf-editor/scene-model';
 import {
+  applyCompiledTextPaths,
   assertTextPathFxSupported,
   cachedTextPathGeometry,
   layoutDirectionalPathUnits,
@@ -14,7 +15,8 @@ import {
 } from './textPathRendering';
 import { setTextGradientSource } from './textGradientTint';
 import { resolveBoundElement } from './renderElement';
-import type { CompiledLayer } from '@ograf-editor/ograf-types';
+import type { CompiledGraphicDescriptor, CompiledLayer } from '@ograf-editor/ograf-types';
+import type { CompiledLayerVisualState } from './loopRendering';
 
 describe('guarded path text runtime', () => {
   it('reuses sampled geometry for unchanged frames and invalidates when the path moves', () => {
@@ -105,5 +107,34 @@ describe('guarded path text runtime', () => {
       /contextual-shaping/,
     );
     expect(resolveBoundElement(compiled, { headline: 'NEWS' })).toMatchObject({ content: 'NEWS' });
+  });
+  it('skips a text path layer that is not mounted or sampled yet instead of throwing', () => {
+    const layer = {
+      id: 'kicker',
+      element: createTextElement(),
+      textPath: { sourceLayerId: 'arc', startOffset: 0, alignment: 'start' },
+    };
+    const descriptor = { layers: [layer] } as unknown as CompiledGraphicDescriptor;
+    expect(() => applyCompiledTextPaths(descriptor, new Map(), new Map())).not.toThrow();
+  });
+  it('names the layer when a text path source is missing', () => {
+    const layer = {
+      id: 'kicker',
+      element: createTextElement(),
+      textPath: { sourceLayerId: 'arc', startOffset: 0, alignment: 'start' },
+    };
+    const descriptor = { layers: [layer] } as unknown as CompiledGraphicDescriptor;
+    const state = {} as CompiledLayerVisualState;
+    const host = { querySelector: () => ({}) } as unknown as HTMLElement;
+    expect(() =>
+      applyCompiledTextPaths(
+        descriptor,
+        new Map([
+          ['arc', state],
+          ['kicker', state],
+        ]),
+        new Map([['kicker', host]]),
+      ),
+    ).toThrow(/source is unavailable for kicker/);
   });
 });
