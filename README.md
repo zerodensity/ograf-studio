@@ -19,20 +19,21 @@ lower thirds, scoreboards, tickers, full-screen graphics and reusable templates.
 [Documentation](https://ografstudio.org/docs) ·
 [LinkedIn community](https://www.linkedin.com/groups/40618425/)
 
-[![Signal Blue in the OGraf Studio Dock with a breaking news banner in Preview and the current headline on Program][dock]][dock]
+[![OGraf Studio editing a headline ticker over a city skyline, with multilingual greetings, football scores, market charts and the keyframe timeline][ticker]][ticker]
 
-In the [Signal Blue](examples/signal-blue.ogs) news package, cue a breaking news banner in
-**Preview** while the current headline stays on **Program**. Click **Take** under **Program**
-when you're ready to put the banner on air.
+**Ticker Showcase · Newsroom Edition** shows five [tickers](docs/USER_GUIDE.md#native-ticker)
+at once. Multilingual greetings scroll in opposite directions above football scores, headlines
+and market charts.
 
-|                                          Smart layout                                           |                                        Animation graph                                         |
-| :---------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------: |
-| [![Six channel cards in Grid Arrange with Smart layout controls and keyframes][editor]][editor] | [![Atlas News lower third with the width curve and a selected keyframe][animation]][animation] |
-|                       [Modifier Examples](examples/modifier-examples.ogs)                       |                     [Atlas News Package](templates/atlas-news-package.ogs)                     |
+|                                          Smart layout                                           |                                        Animation graph                                         |                                       Live playout dock                                        |
+| :---------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------: | :--------------------------------------------------------------------------------------------: |
+| [![Six channel cards in Grid Arrange with Smart layout controls and keyframes][editor]][editor] | [![Atlas News lower third with the width curve and a selected keyframe][animation]][animation] | [![Signal Blue with breaking news in Preview and the current headline on Program][dock]][dock] |
+|                       [Modifier Examples](examples/modifier-examples.ogs)                       |                     [Atlas News Package](templates/atlas-news-package.ogs)                     |                            [Signal Blue](examples/signal-blue.ogs)                             |
 
-[dock]: docs/images/ograf-studio-dock.png
+[ticker]: docs/images/ograf-studio-ticker.png
 [editor]: docs/images/ograf-studio-editor.png
 [animation]: docs/images/ograf-studio-animation.png
+[dock]: docs/images/ograf-studio-dock.png
 
 <details>
 <summary>See the interactive showcase on OGrafStudio.org</summary>
