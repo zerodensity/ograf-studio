@@ -188,6 +188,33 @@ afterEach(() => {
 });
 
 describe('external renderer provider lifecycle', () => {
+  it('selects readable source pixels before Chart.js starts offline playback, even after a realtime mount', async () => {
+    const { snapshot, element } = providerFixture('ograf.chartjs');
+    const { host, canvas } = chartHost();
+    const realtime = { rendererPlugins: [snapshot], deterministicChart: false };
+    const offline = { ...realtime, deterministicChart: true };
+    mountChart(host, element, realtime);
+    expect(canvas().getContext).not.toHaveBeenCalled();
+    expect(updateMountedChart(host, element, offline)).toBe(false);
+    disposeChart(host);
+    const next = chartHost();
+    mountChart(next.host, element, offline);
+    expect(next.canvas().getContext).toHaveBeenCalledWith('2d', { willReadFrequently: true });
+    await waitForChartsReady(next.host);
+    expect(updateMountedChart(next.host, element, { rendererPlugins: [snapshot] })).toBe(true);
+    expect(updateMountedChart(next.host, element, realtime)).toBe(false);
+    disposeChart(next.host);
+  });
+
+  it('does not choose a 2D context for other providers during offline playback', async () => {
+    const { snapshot, element } = providerFixture('test.another-renderer');
+    const { host, canvas } = chartHost();
+    mountChart(host, element, { rendererPlugins: [snapshot], deterministicChart: true });
+    await waitForChartsReady(host);
+    expect(canvas().getContext).not.toHaveBeenCalled();
+    disposeChart(host);
+  });
+
   it.each(['fade', 'reveal'] as const)(
     'retains interrupted %s morph origins until the final staggered point settles',
     (type) => {

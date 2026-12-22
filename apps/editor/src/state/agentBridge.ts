@@ -15,7 +15,7 @@ import {
 } from '@ograf-editor/scene-model';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
 import { create } from 'zustand';
-import { certifyExportArtifacts } from './ografCompatibility';
+import { certifyAgentArtifacts } from './agentCertification';
 import {
   applyRemoteProjectUpdate,
   currentAuthoringPromptTarget,
@@ -878,7 +878,7 @@ export function useAgentBridge(): void {
             .then(async () => {
               status({ activity: 'Agent requested OGraf certification…' });
               try {
-                const result = await certifyExportArtifacts(message.artifacts);
+                const result = await certifyAgentArtifacts(message.artifacts);
                 send({ type: 'certification.result', requestId: message.requestId, result });
                 status({
                   activity: result.valid

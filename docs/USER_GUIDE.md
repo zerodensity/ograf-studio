@@ -185,7 +185,8 @@ and also require review before preview/application. Updated
 versions install alongside old versions. Version selection, Enable, Details, and removal controls apply to the selected bundle.
 Existing charts retain their saved renderer version and digest. When an enabled, trusted installed
 build has the same plugin ID and version and supports the chart's settings, Studio uses its
-verified bytes in the editor, Preview and new exports. Preview & Export offers explicit upgrades
+verified bytes in the editor, Preview, MCP certification and new exports. Studio verifies the
+exact renderer bytes in the resulting package. Preview & Export offers explicit upgrades
 to other compatible versions. Renderer changes are undoable, and individual charts can change
 provider in Properties. Save the `.ogs` document to keep explicit reference changes.
 Opening a template or template set checks every template's chart renderers, including inactive

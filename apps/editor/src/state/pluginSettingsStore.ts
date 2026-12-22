@@ -611,7 +611,7 @@ export function assertStudioRendererPluginsAllowed(
     if (errors.length) throw new Error(errors.join('\n'));
     if (!rendererPluginAllowed(snapshot))
       throw new Error(
-        `Chart plugin ${snapshot.manifest.name} ${snapshot.manifest.version} is not installed, trusted and enabled. Open Plugins to review these exact bytes.`,
+        `Chart plugin ${snapshot.manifest.name} ${snapshot.manifest.version} is not installed, trusted and enabled. Open Plugins to review these exact bytes. Required SHA-256: ${snapshot.sha256}.`,
       );
   }
 }

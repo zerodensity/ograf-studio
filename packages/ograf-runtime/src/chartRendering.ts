@@ -28,6 +28,7 @@ import type {
 export type RuntimeRendererPluginSnapshot = RendererPluginSnapshot & { moduleUrl?: string };
 export type RendererPluginPolicy = (snapshot: RendererPluginSnapshot) => boolean;
 export interface ChartRenderOptions {
+  deterministicChart?: boolean;
   frameRate?: number;
   rendererPlugins?: readonly RuntimeRendererPluginSnapshot[] | undefined;
   chartMarkAnimations?: CompiledChartMarkAnimations | undefined;
@@ -40,6 +41,7 @@ declare global {
 interface MountedChart {
   container: HTMLElement;
   canvas: HTMLCanvasElement;
+  readableCanvas: boolean;
   mask?: HTMLCanvasElement;
   paintCanvas?: HTMLCanvasElement;
   foreground?: HTMLCanvasElement;
@@ -366,6 +368,13 @@ export function applyChartPaintTracks(
   return true;
 }
 
+// The shipped Chart.js v1 renderer draws into a 2D context. Other providers may need WebGL.
+// Select the backing on the source, before Chart.js takes its first context. A readable
+// snapshot alone cannot prevent accelerated line edges varying by a channel level on redraw.
+function needsReadableCanvas(snapshot: RuntimeRendererPluginSnapshot, deterministic: boolean) {
+  return deterministic && snapshot.manifest.id === 'ograf.chartjs';
+}
+
 /** Every chart uses an explicitly selected, pinned external renderer. */
 export function mountChart(
   container: HTMLElement,
@@ -386,6 +395,8 @@ export function mountChart(
     canvas.width = initialSize.width;
     canvas.height = initialSize.height;
   }
+  const readableCanvas = needsReadableCanvas(snapshot, options.deterministicChart ?? false);
+  if (readableCanvas) canvas.getContext('2d', { willReadFrequently: true });
   host.appendChild(canvas);
   let markLayers: Pick<MountedChart, 'mask' | 'paintCanvas' | 'foreground'> = {};
   if (element.fill !== undefined) {
@@ -416,6 +427,7 @@ export function mountChart(
   const state: MountedChart = {
     container,
     canvas,
+    readableCanvas,
     ...markLayers,
     revision: 0,
     element: structuredClone(element),
@@ -484,6 +496,8 @@ export function updateMountedChart(
   assertChartMarkArtifacts(element, options.chartMarkAnimations);
   const previous = state.snapshot;
   if (
+    (options.deterministicChart !== undefined &&
+      needsReadableCanvas(selected, options.deterministicChart) !== state.readableCanvas) ||
     rendererPluginKey({
       id: selected.manifest.id,
       version: selected.manifest.version,

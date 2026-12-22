@@ -35,13 +35,11 @@ import {
   renderCompositionFrameSvg,
   type AuthoringOperation,
 } from '@ograf-editor/authoring-core';
+import { certifyProjectArtifacts, mainComposition } from './certifyProjectArtifacts';
 import {
-  buildExportArtifactsWithRuntime,
   buildOfflinePreviewHtml,
   resolveExportFonts,
   getExportProfile,
-  validatePackageLayout,
-  withExportThumbnail,
   type ExportProfileMode,
   type ExportArtifacts,
 } from '@ograf-editor/codegen';
@@ -678,13 +676,6 @@ function dataUriBase64(dataUri: string): string {
   return dataUri.slice(separator + 1);
 }
 
-function mainComposition(project: Project): Composition {
-  const composition = project.compositions.find((item) => item.id === project.mainCompositionId);
-  if (!composition)
-    throw new Error('mainCompositionId does not reference an existing composition.');
-  return composition;
-}
-
 let runtimeSourcePromise: Promise<string> | null = null;
 function runtimeSource(): Promise<string> {
   const embeddedRuntime = (globalThis as { __OGRAF_STANDALONE_RUNTIME__?: string })
@@ -728,33 +719,25 @@ async function certifiedArtifacts(
   // Only an explicit export may download a missing face. Keep validation local.
   const composition = mainComposition(project);
   const fontWarnings = includeThumbnail ? await resolveExportFonts([composition]) : [];
-  let artifacts = buildExportArtifactsWithRuntime(
+  const { artifacts, certification } = await certifyProjectArtifacts(
     project,
-    composition,
     await runtimeSource(),
+    bridge,
     profileId ? getExportProfile(profileId) : undefined,
+    includeThumbnail
+      ? async () => {
+          const thumbnail = await bridge.capture({
+            target: 'composition',
+            project: thumbnailRenderProject(project),
+            compositionId: project.mainCompositionId,
+            frame: projectThumbnailFrame(project),
+            maxDimension: THUMBNAIL_MAX_DIMENSION,
+            matte: 'transparent',
+          });
+          return thumbnail.data;
+        }
+      : undefined,
   );
-  const staticErrors = [...artifacts.errors, ...validatePackageLayout(artifacts)];
-  if (staticErrors.length > 0) {
-    throw new Error(`OGraf certification failed:\n${staticErrors.join('\n')}`);
-  }
-  if (includeThumbnail) {
-    const thumbnail = await bridge.capture({
-      target: 'composition',
-      project: thumbnailRenderProject(project),
-      compositionId: project.mainCompositionId,
-      frame: projectThumbnailFrame(project),
-      maxDimension: THUMBNAIL_MAX_DIMENSION,
-      matte: 'transparent',
-    });
-    artifacts = withExportThumbnail(artifacts, project, thumbnail.data);
-    const errors = [...artifacts.errors, ...validatePackageLayout(artifacts)];
-    if (errors.length) throw new Error(`OGraf certification failed:\n${errors.join('\n')}`);
-  }
-  const certification = await bridge.certify(artifacts);
-  if (!certification.valid) {
-    throw new Error(`OGraf certification failed:\n${certification.errors.join('\n')}`);
-  }
   return {
     artifacts,
     certification,
@@ -5789,16 +5772,11 @@ export function createOGrafToolRecords(
         project.thumbnailFrame = thumbnailFrame;
       }
       const frame = projectThumbnailFrame(project);
-      const artifacts = buildExportArtifactsWithRuntime(
+      const { certification } = await certifyProjectArtifacts(
         project,
-        mainComposition(project),
         await runtimeSource(),
+        bridge,
       );
-      const errors = [...artifacts.errors, ...validatePackageLayout(artifacts)];
-      if (errors.length) throw new Error(`OGraf certification failed:\n${errors.join('\n')}`);
-      const certification = await bridge.certify(artifacts);
-      if (!certification.valid)
-        throw new Error(`OGraf certification failed:\n${certification.errors.join('\n')}`);
       const thumbnail = await bridge.capture({
         target: 'composition',
         project: thumbnailRenderProject(project),

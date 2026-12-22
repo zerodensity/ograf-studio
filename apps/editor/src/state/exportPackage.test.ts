@@ -17,6 +17,7 @@ import {
 import { RUNTIME_PACKAGE_LICENSES, validatePackageLayout } from '@ograf-editor/codegen';
 import {
   certificationSeekTimestamps,
+  chartSeekDifference,
   canvasPixelSignatures,
   certifyExportArtifacts,
   certifyProject,
@@ -235,6 +236,24 @@ describe('canvas pixel certification', () => {
       spy.mockRestore();
     }
   });
+  it('attributes a one-level chart difference to the source pixel without accepting it', async () => {
+    const fixture = webglFixture();
+    fixture.source.hasAttribute = () => false;
+    fixture.source.dataset.ografChartCanvas = 'true';
+    Object.assign(fixture.source, {
+      closest: () => ({ dataset: { ografLayerName: 'Win Probability' } }),
+    });
+    const before = new Map();
+    const after = new Map();
+    const first = await canvasPixelSignatures(fixture.graphic, before);
+    fixture.pixels[1]!++;
+    const second = await canvasPixelSignatures(fixture.graphic, after);
+    expect(first.signatures).not.toEqual(second.signatures);
+    expect(chartSeekDifference(before.get(0), after.get(0))).toContain(
+      'Chart "Win Probability" changed 1 pixel. First difference at (0, 0), maximum channel difference 1/255.',
+    );
+  });
+
   it('still reads ordinary Canvas2D artwork through a separate canvas', async () => {
     const fixture = webglFixture();
     fixture.source.hasAttribute = () => false;

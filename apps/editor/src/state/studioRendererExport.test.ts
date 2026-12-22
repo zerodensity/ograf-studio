@@ -7,10 +7,12 @@ import {
   defaultTransformFor,
   studioPluginReference,
 } from '@ograf-editor/scene-model';
+import { buildExportArtifactsWithRuntime } from '@ograf-editor/codegen';
+import { certifyAgentArtifacts } from './agentCertification';
 import { buildExportArtifacts } from './ografCompatibility';
 import { useRendererPluginSettingsStore } from './pluginSettingsStore';
 
-it('exports the trusted installed same-version renderer without changing the saved pin', () => {
+function chartFixture() {
   const saved = createRendererPluginSnapshot({
     manifest: {
       schemaVersion: 1,
@@ -38,6 +40,11 @@ it('exports the trusted installed same-version renderer without changing the sav
   chart.keyframes = [createLayerKeyframe(0, defaultTransformFor('chart'))];
   composition.layers.push(chart);
   composition.rendererPlugins = [saved];
+  return { saved, local, project, composition };
+}
+
+it('exports the trusted installed same-version renderer without changing the saved pin', () => {
+  const { saved, local, project, composition } = chartFixture();
   const before = structuredClone(project);
   const { installed } = useRendererPluginSettingsStore.getState();
 
@@ -61,5 +68,25 @@ it('exports the trusted installed same-version renderer without changing the sav
     expect(project).toEqual(before);
   } finally {
     useRendererPluginSettingsStore.setState({ installed });
+  }
+});
+
+it('reports the same trusted local renderer to MCP while rejecting the unmodified artifact', async () => {
+  const { saved, local, project, composition } = chartFixture();
+  const artifacts = buildExportArtifactsWithRuntime(project, composition, '/* runtime */');
+  const state = useRendererPluginSettingsStore.getState();
+  try {
+    const entry = { snapshot: local, installedAt: '', enabled: true, trusted: true };
+    useRendererPluginSettingsStore.setState({ installed: [entry], initialize: async () => {} });
+    const result = await certifyAgentArtifacts(artifacts);
+    expect(result.valid).toBe(false);
+    expect(result.errors.join(' ')).toContain(saved.sha256);
+    expect(result).toMatchObject({ rendererCandidates: [entry] });
+    for (const disabled of [{ trusted: false }, { enabled: false }]) {
+      useRendererPluginSettingsStore.setState({ installed: [{ ...entry, ...disabled }] });
+      expect(await certifyAgentArtifacts(artifacts)).not.toHaveProperty('rendererCandidates');
+    }
+  } finally {
+    useRendererPluginSettingsStore.setState(state);
   }
 });
