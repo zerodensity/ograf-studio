@@ -31,6 +31,7 @@ import {
   applyCompositionFrameLayout,
   disposeElementContent,
   expandRuntimeCollections,
+  finishCompositionFrame,
   isRuntimeCollectionLayerActive,
   renderAnimatedElementAtTime,
   renderElementContent,
@@ -673,8 +674,13 @@ function buildCompositionDom(
             : undefined,
         );
       }
-      applyCompiledClipPaths(descriptor, rendered, states);
-      applyCompiledMasks(descriptor, rendered, states, data);
+      // The detached pass starts loading assets. Measure path glyphs only after mount,
+      // when settleCaptureContent replays this frame with the actual font metrics.
+      if (root.isConnected) {
+        finishCompositionFrame(descriptor, states, data, rendered, (layer) =>
+          resolvedElements.get(layer.id)!,
+        );
+      }
     };
     captureFrameRenders.set(root, renderFrame);
     renderFrame();
