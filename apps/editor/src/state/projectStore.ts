@@ -278,7 +278,7 @@ import {
   type TextElement,
   type TickerElement,
   normalizeTicker,
-  resizeConstrainedLayer,
+  resizeConstrainedLayers,
   tickerErrors,
 } from '@ograf-editor/scene-model';
 import {
@@ -1372,14 +1372,7 @@ function writeUiLayerTransform(
   }
 }
 
-export function resizeConstrainedLayers(
-  composition: Composition,
-  oldSize: { width: number; height: number },
-  newSize: { width: number; height: number },
-): void {
-  if (oldSize.width === newSize.width && oldSize.height === newSize.height) return;
-  for (const layer of composition.layers) resizeConstrainedLayer(layer, oldSize, newSize);
-}
+export { resizeConstrainedLayers };
 
 function descendantLayers(composition: Composition, parentId: string): Layer[] {
   const result: Layer[] = [];

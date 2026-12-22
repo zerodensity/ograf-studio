@@ -487,7 +487,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #imageContentAdoption: ReadonlyMap<string, DecodedImage> | undefined;
   #updateGeneration = 0;
 
-  private get descriptor(): CompiledGraphicDescriptor {
+  protected get descriptor(): CompiledGraphicDescriptor {
     return (this.constructor as typeof GraphicElement).descriptor;
   }
 
@@ -1936,6 +1936,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #remountAnimatedCanvasContent(): void {
     for (const layer of this.activeDescriptor.layers) {
       if (
+        layer.element.type !== 'chart' &&
         layer.element.type !== 'ticker' &&
         !hasElementShaderPaint(layer.element) &&
         !hasElementMediaPaint(layer.element) &&
@@ -1948,7 +1949,10 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         element,
         this.#clockText.get(layer.id) ?? this.#resolveLayerElement(layer),
         0,
-        compiledLayerContentOptions(this.activeDescriptor, layer),
+        {
+          ...compiledLayerContentOptions(this.activeDescriptor, layer),
+          deterministicChart: this.#renderType === 'non-realtime',
+        },
       );
     }
   }
@@ -2142,6 +2146,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
         } else if (el.dataset.ografRenderedElement !== JSON.stringify(element)) {
           renderElementContent(el, element, 0, {
             ...compiledLayerContentOptions(this.activeDescriptor, layer),
+            deterministicChart: this.#renderType === 'non-realtime',
             timestampMs: this.#contentElapsedMs,
             ...(this.#imageContentAdoption?.get(layer.id)
               ? { stagedImage: this.#imageContentAdoption.get(layer.id) }

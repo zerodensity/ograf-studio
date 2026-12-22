@@ -180,6 +180,7 @@ interface LottieSizedLayer {
 }
 
 export interface ElementContentRenderOptions {
+  deterministicChart?: boolean;
   timestampMs?: number;
   tickerUpdateContext?: 'authoring' | 'playout';
   tickerAuthoringPaused?: boolean;

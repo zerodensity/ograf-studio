@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import {
   createOGrafToolRecords,
@@ -53,6 +53,65 @@ describe('merged agent tools', () => {
     for (const merge of TOOL_MERGES) expect(names).toContain(merge.into);
     for (const name of MERGED_TOOL_NAMES) expect(names).not.toContain(name);
     expect(names).toHaveLength(23);
+  });
+
+  it('keeps static samples explicit and forwards opt-in replay data without an authoring edit', async () => {
+    const session = host.workspace.get(sessionId);
+    const before = session.snapshot();
+    const snapshot = structuredClone(before);
+    const composition = snapshot.project.compositions[0]!;
+    composition.functions = [{ enabled: true }] as typeof composition.functions;
+    const source = vi.spyOn(session, 'snapshot').mockReturnValue(snapshot);
+    const sample = {
+      mimeType: 'image/png' as const,
+      data: '',
+      width: 1,
+      height: 1,
+      originalWidth: 1,
+      originalHeight: 1,
+      resolvedFonts: [],
+      url: 'http://localhost/capture',
+      expiresAt: '',
+    };
+    const capture = vi.spyOn(host.bridge, 'capture').mockImplementation(async (request) => ({
+      ...sample,
+      replayMs: request.replayMs,
+    }));
+    try {
+      const still = await call('ograf_capture', { sessionId, frame: 0 });
+      expect(text(still)).toContain('skips enabled Functions');
+      expect(still.structuredContent).toMatchObject({
+        frame: 0,
+        warnings: [expect.stringContaining('replayMs')],
+      });
+      const dataOverrides = { demoPreset: 'Quarter 4' };
+      const live = await call('ograf_capture', { sessionId, replayMs: 2000, dataOverrides });
+      expect(live.isError, text(live)).not.toBe(true);
+      expect(live.structuredContent).toMatchObject({ replayMs: 2000, revision: before.revision });
+      expect(live.structuredContent).not.toHaveProperty('frame');
+      expect(live.structuredContent).not.toHaveProperty('warnings');
+      expect(capture.mock.calls.at(-1)?.[0]).toMatchObject({ replayMs: 2000, dataOverrides });
+      capture.mockResolvedValueOnce(sample);
+      expect(text(await call('ograf_capture', { sessionId, replayMs: 0 }))).toContain(
+        'did not confirm',
+      );
+      for (const input of [
+        { frame: 1 },
+        { target: 'viewport' },
+        { mode: 'svg' },
+        { mode: 'strip' },
+        { replayMs: 10001 },
+      ]) {
+        expect((await call('ograf_capture', { sessionId, replayMs: 1000, ...input })).isError).toBe(
+          true,
+        );
+      }
+      expect(capture).toHaveBeenCalledTimes(3);
+    } finally {
+      source.mockRestore();
+      capture.mockRestore();
+    }
+    expect(session.revision).toBe(before.revision);
   });
 
   it('still answers a caller of an earlier tool name exactly as the selector does', async () => {

@@ -7,6 +7,7 @@ export * from './buildCoordinatedExportArtifacts';
 export * from './discovery';
 export * from './compileTransitionContentAnimations';
 export * from './exportProfiles';
+export * from './studioRendererResolution';
 export { resolveExportFonts } from './exportFonts';
 export * from './runtimeLicenses';
 export * from './offlinePreview';

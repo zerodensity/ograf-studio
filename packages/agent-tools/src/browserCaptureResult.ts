@@ -30,6 +30,7 @@ export interface CaptureComparisonResult {
 
 export interface BrowserCaptureResult {
   mimeType: 'image/png';
+  replayMs?: number;
   data: string;
   width: number;
   height: number;

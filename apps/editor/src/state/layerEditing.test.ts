@@ -399,6 +399,52 @@ describe('layer editing commands', () => {
     expect(findLayerKeyframeAtFrame(layer, 12)?.transform).toMatchObject({ x: 200, y: 200 });
   });
 
+  it('resizes every preset using the controlled layer constraints, including disabled rules', () => {
+    const store = useProjectStore.getState();
+    const host = store.addLayer('text');
+    const window = store.addLayer('rectangle');
+    store.setLayerConstraints(host, { horizontal: 'left', vertical: 'top' });
+    store.setLayerConstraints(window, { horizontal: 'scale', vertical: 'scale' });
+    for (const [preset, enabled] of [
+      ['ONE', true],
+      ['TWO', false],
+    ] as const) {
+      const rule = store.addLayerVisualRule(host)!;
+      store.updateLayerVisualRule(host, rule, {
+        value: preset,
+        enabled,
+        actions: [
+          {
+            type: 'property',
+            targetLayerId: window,
+            targetProperty: 'layer.x',
+            value: 360,
+            transitionFrames: 12,
+          },
+          { type: 'property', targetLayerId: window, targetProperty: 'layer.y', value: 260 },
+          { type: 'property', targetLayerId: window, targetProperty: 'layer.width', value: 1200 },
+          { type: 'property', targetLayerId: window, targetProperty: 'layer.height', value: 675 },
+          { type: 'property', targetProperty: 'layer.x', value: 30 },
+        ],
+      });
+    }
+    const rules = () => activeComposition().layers.find((layer) => layer.id === host)!.visualRules!;
+    const before = structuredClone(rules());
+    store.updateCompositionSettings({ width: 3840, height: 2160 });
+    expect(rules()).toHaveLength(2);
+    for (const rule of rules()) {
+      expect(rule.actions).toMatchObject([
+        { targetLayerId: window, value: 720, transitionFrames: 12 },
+        { value: 520 },
+        { value: 2400 },
+        { value: 1350 },
+        { value: 30 },
+      ]);
+    }
+    store.updateCompositionSettings({ width: 1920, height: 1080 });
+    expect(rules()).toEqual(before);
+  });
+
   it('preserves animated layer geometry across a one-pixel canvas', () => {
     const store = useProjectStore.getState();
     const layerId = store.addLayer('rectangle');

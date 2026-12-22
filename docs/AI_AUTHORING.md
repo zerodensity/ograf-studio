@@ -15,6 +15,18 @@ The connected editor exposes `ograf_get_template_set` and `ograf_update_template
 structure, template duplication/clipboard operations, shared defaults/inheritance, and control/asset
 links. Set commands use the opaque set revision from the read tool; layer batches use the separate
 numeric project revision. Re-read the active project after activation or set-default changes.
+
+Studio automatically sends repeated embedded resources once per editor bridge message.
+Large messages travel in bounded, acknowledged parts. A broken connection discards incomplete
+transfers. After a disconnect, wait for the editor to reconnect and read both the set and the
+editor project again. Check that the selected member's project ID matches the editor before
+retrying an edit. If both sides changed, Studio asks before replacing the MCP session with the
+visible project. Cancel keeps the two copies separate and suspends MCP edits.
+
+The bridge limits each serialized message to 128 MiB, including its expanded form. Reduce
+embedded assets if Studio reports that limit. This does not change the file format or the
+separate limits on tool arguments and template-set archives.
+
 `ograf_save_project` with `scope: "set"` saves the whole connected set to a workspace-confined `.ogs` path using
 its opaque `expectedRevision`, `confirm:true` and optional `overwrite:true`. `archiveMode:"compact"`
 (default, schema 6) stores shared fonts, resources and component sources once; `"compatible"` writes
@@ -622,6 +634,21 @@ The result adds `comparison`:
 Capture over a solid `matte` in the reference's background colour, and export the reference in
 the composition's aspect ratio, because a reference of another shape is stretched to fit. The
 comparison applies to one composition frame, not to a strip or the editor viewport.
+
+### Capture a running replay
+
+Static frames, strips and SVG samples skip Functions. A preset can change a bound logo while
+the score and clock still show their initial values. To run the template, pass `replayMs`
+instead of `frame` to `ograf_capture`.
+
+```json
+{ "replayMs": 2000, "dataOverrides": { "demoPreset": "Quarter 4" } }
+```
+
+Use a preset value from your template. Studio loads a separate real-time copy with those
+values, takes it in and captures a PNG after the requested delay (0–10000 ms). Each request
+starts fresh and leaves Preview and Program alone. Timing follows the browser clock and can
+vary between runs. Keep Studio visible. Replay capture applies to a single composition.
 
 ## Live input routing
 

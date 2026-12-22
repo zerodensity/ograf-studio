@@ -3,7 +3,16 @@ import {
   PIXEL_TRANSFORM_KEYS,
   type PixelTransformKey,
 } from './authoredTransform';
-import type { Layer, LayerConstraints, LayerResizeBasis, LayerTransform } from './types';
+import { layerRuleGeometryProperty, layerRulePropertyValueError } from './layerRuleProperties';
+import type {
+  Composition,
+  Layer,
+  LayerConstraints,
+  LayerResizeBasis,
+  LayerTransform,
+  VisualRuleAction,
+} from './types';
+import { visualRuleGroupMembers } from './visualRules';
 
 type CanvasSize = { width: number; height: number };
 type Constraint = LayerConstraints[keyof LayerConstraints];
@@ -65,11 +74,7 @@ export function resizeConstrainedTransform(
 }
 
 /** Resizes the existing pose and property keys, keeping their timing, easing and identities. */
-export function resizeConstrainedLayer(
-  layer: Layer,
-  oldSize: CanvasSize,
-  newSize: CanvasSize,
-): void {
+function resizeLayerKeys(layer: Layer, oldSize: CanvasSize, newSize: CanvasSize): void {
   const nextBasis: LayerResizeBasis = { ...layer.resizeBasis };
   for (const property of PIXEL_TRANSFORM_KEYS) {
     const { axis, dimension, offsets } = geometryChannels[property];
@@ -151,4 +156,63 @@ export function resizeConstrainedLayer(
   }
   if (Object.keys(nextBasis).length) layer.resizeBasis = nextBasis;
   else if (layer.resizeBasis) delete layer.resizeBasis;
+}
+
+/** Rule geometry follows the object it controls, which may differ from the rule owner. */
+export function resizeConstrainedLayers(
+  composition: Pick<Composition, 'layers'>,
+  oldSize: CanvasSize,
+  newSize: CanvasSize,
+): void {
+  if (oldSize.width === newSize.width && oldSize.height === newSize.height) return;
+  const { layers } = composition;
+  const targets = new Map(layers.map((layer) => [layer.id, layer.constraints]));
+  const groups = visualRuleGroupMembers(layers);
+  for (const layer of layers) {
+    resizeLayerKeys(layer, oldSize, newSize);
+    for (const rule of layer.visualRules ?? []) {
+      rule.actions = rule.actions.flatMap((action): VisualRuleAction[] => {
+        if (action.type !== 'property') return [action];
+        const property = layerRuleGeometryProperty(action.targetProperty);
+        if (!property || layerRulePropertyValueError(action.targetProperty, action.value))
+          return [action];
+        const { dimension, axis, offsets } = geometryChannels[property];
+        const from = oldSize[dimension];
+        const to = newSize[dimension];
+        if (from === to) return [action];
+        const value = Number(action.value);
+        const project = (id: string) => {
+          const constraint = targets.get(id)?.[axis];
+          if (!constraint) return action.value;
+          const projected = projectGeometry(value, from, to, constraint, offsets[constraint] ?? 0);
+          // Unlike authored keys, rule values support fractional pixels and a zero size.
+          const next =
+            property === 'width' || property === 'height' ? Math.max(0, projected) : projected;
+          if (next === value) return action.value;
+          return typeof action.value === 'string' ? String(next) : next;
+        };
+        const group = action.targetGroupId ?? (action.targetLayerId ? undefined : rule.hostGroupId);
+        if (!group) return [{ ...action, value: project(action.targetLayerId ?? layer.id) }];
+        const members = groups.get(group);
+        if (!members?.length) return [action];
+        const values = members.map(project);
+        if (values.every((item) => item === values[0])) return [{ ...action, value: values[0] }];
+        // A group can hold only one literal. Preserve the action order for mixed constraints.
+        return members.map((targetLayerId, index) => {
+          const next = { ...action, targetLayerId, value: values[index] };
+          delete next.targetGroupId;
+          return next;
+        });
+      });
+    }
+  }
+}
+
+/** For standalone layers. Pass all composition layers to resizeConstrainedLayers for cross-target rules. */
+export function resizeConstrainedLayer(
+  layer: Layer,
+  oldSize: CanvasSize,
+  newSize: CanvasSize,
+): void {
+  resizeConstrainedLayers({ layers: [layer] }, oldSize, newSize);
 }

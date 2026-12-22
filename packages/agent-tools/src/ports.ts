@@ -1,5 +1,5 @@
 import type { AuthoringSession } from '@ograf-editor/authoring-core';
-import type { ExportArtifacts } from '@ograf-editor/codegen';
+import type { ExportArtifacts, RendererInstallation } from '@ograf-editor/codegen';
 import type { FieldValue, Project } from '@ograf-editor/scene-model';
 import type { LivePlayoutRequest } from './playoutSchemas';
 import type { TemplateTransferRequest } from './templateTransferReview';
@@ -13,6 +13,8 @@ export type {
 } from './browserCaptureResult';
 
 export interface CompatibilityResult {
+  /** Internal response only. Recompile and certify the exact replacement before writing. */
+  rendererCandidates?: RendererInstallation[];
   valid: boolean;
   checks: Array<{ id: string; label: string; valid: boolean; errors: string[] }>;
   errors: string[];
@@ -23,6 +25,7 @@ export interface BrowserCaptureRequest {
   project: Project;
   compositionId?: string;
   frame: number;
+  replayMs?: number;
   maxDimension: number;
   matte: string;
   dataOverrides?: Record<string, FieldValue>;

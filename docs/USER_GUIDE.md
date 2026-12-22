@@ -185,7 +185,8 @@ and also require review before preview/application. Updated
 versions install alongside old versions. Version selection, Enable, Details, and removal controls apply to the selected bundle.
 Existing charts retain their saved renderer version and digest. When an enabled, trusted installed
 build has the same plugin ID and version and supports the chart's settings, Studio uses its
-verified bytes in the editor, Preview and new exports. Preview & Export offers explicit upgrades
+verified bytes in the editor, Preview, MCP certification and new exports. Studio verifies the
+exact renderer bytes in the resulting package. Preview & Export offers explicit upgrades
 to other compatible versions. Renderer changes are undoable, and individual charts can change
 provider in Properties. Save the `.ogs` document to keep explicit reference changes.
 Opening a template or template set checks every template's chart renderers, including inactive
@@ -1433,6 +1434,11 @@ Coordinates must be finite numbers; sizes must also be zero or more. Older templ
 use `x`, `y`, `width` or `height` already use this behavior without re-authoring. Auto layout,
 modifiers, masks and crops continue to operate on the resulting geometry. Explicit shared-element
 values controlled by **Transitions** keep priority over a rule targeting the same channel.
+
+When the canvas size changes, absolute rule values follow the **target** layer's constraints.
+For example, moving from HD to UHD doubles X, Y, Width and Height on a layer set to **Scale**
+on both axes. Additive offsets stay unchanged. If members of a group need different values,
+Studio splits that property action into individual object actions.
 
 **Playout actions.** In **Then**, choose **Take**, **Update**, **Out** or **Clear** from the
 **Playout** section, then choose a **Lane**. Configure the lane and its templates in **Transitions**

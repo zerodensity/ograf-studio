@@ -183,9 +183,40 @@ function graphicElements<T extends HTMLElement>(
   return result;
 }
 
+interface ChartSample {
+  width: number;
+  height: number;
+  pixels: Uint8Array;
+  name: string;
+}
+
+/** Additional context only. Signature equality, never a tolerance, decides the result. */
+export function chartSeekDifference(before: ChartSample, after: ChartSample): string {
+  const chart = `Chart "${before.name}"`;
+  if (before.width !== after.width || before.height !== after.height)
+    return `${chart} resized from ${before.width}×${before.height} to ${after.width}×${after.height}.`;
+  let count = 0;
+  let maxDelta = 0;
+  let first = -1;
+  for (let i = 0; i < before.pixels.length; i += 4) {
+    let delta = 0;
+    for (let channel = i; channel < i + 4; channel++) {
+      delta = Math.max(delta, Math.abs(before.pixels[channel]! - after.pixels[channel]!));
+    }
+    if (!delta) continue;
+    if (!count) first = i / 4;
+    count++;
+    maxDelta = Math.max(maxDelta, delta);
+  }
+  return `${chart} changed ${count} ${count === 1 ? 'pixel' : 'pixels'}. First difference at (${first % before.width}, ${Math.floor(first / before.width)}), maximum channel difference ${maxDelta}/255.`;
+}
+
 export async function canvasPixelSignatures(
   graphic: Pick<CallableGraphic, 'shadowRoot'>,
+  charts?: Map<number, ChartSample>,
 ): Promise<{ signatures: string[]; shaderCanvasCount: number; errors: string[] }> {
+  // Bound extra memory held across seeks, even for projects with many UHD canvases.
+  let diagnosticBytes = 32 * 1024 * 1024;
   const snapshots: Array<{ width: number; height: number; pixels: Uint8Array }> = [];
   const errors: string[] = [];
   let shaderCanvasCount = 0;
@@ -233,10 +264,24 @@ export async function canvasPixelSignatures(
         const snapshot = canvas.ownerDocument.createElement('canvas');
         snapshot.width = canvas.width;
         snapshot.height = canvas.height;
-        const context = snapshot.getContext('2d');
+        const context = snapshot.getContext('2d', { willReadFrequently: true });
         if (!context) throw new Error('Could not create a 2D pixel inspection context.');
         context.drawImage(canvas, 0, 0);
         pixels = new Uint8Array(context.getImageData(0, 0, canvas.width, canvas.height).data);
+      }
+      if (
+        charts &&
+        canvas.dataset?.ografChartCanvas === 'true' &&
+        pixels.length <= diagnosticBytes
+      ) {
+        diagnosticBytes -= pixels.length;
+        charts.set(snapshots.length, {
+          width: canvas.width,
+          height: canvas.height,
+          pixels,
+          name:
+            canvas.closest<HTMLElement>('[data-ograf-layer-id]')?.dataset.ografLayerName ?? 'chart',
+        });
       }
       snapshots.push({ width: canvas.width, height: canvas.height, pixels });
       if (isShader) shaderCanvasCount += 1;
@@ -940,7 +985,12 @@ async function validateModuleAndLifecycle(
             timestamp: seekTimestamps.target,
           })),
         );
-        const canvasSnapshot = await awaitExportOperation(canvasPixelSignatures(graphic), signal);
+        const initialCharts = new Map<number, ChartSample>();
+        const replayedCharts = new Map<number, ChartSample>();
+        const canvasSnapshot = await awaitExportOperation(
+          canvasPixelSignatures(graphic, initialCharts),
+          signal,
+        );
         lifecycleErrors.push(...canvasSnapshot.errors);
         if (canvasSnapshot.signatures.length < expectedCanvases) {
           lifecycleErrors.push(
@@ -984,7 +1034,7 @@ async function validateModuleAndLifecycle(
           );
         }
         const replayedCanvasSnapshot = await awaitExportOperation(
-          canvasPixelSignatures(graphic),
+          canvasPixelSignatures(graphic, replayedCharts),
           signal,
         );
         lifecycleErrors.push(...replayedCanvasSnapshot.errors);
@@ -999,15 +1049,28 @@ async function validateModuleAndLifecycle(
           );
         }
         if (
-          canvasSnapshot.signatures.length > 0 &&
           JSON.stringify(canvasSnapshot.signatures) !==
-            JSON.stringify(replayedCanvasSnapshot.signatures)
+          JSON.stringify(replayedCanvasSnapshot.signatures)
         ) {
-          const changed = canvasSnapshot.signatures.flatMap((signature, index) =>
-            signature !== replayedCanvasSnapshot.signatures[index] ? [index + 1] : [],
-          );
+          const changed: number[] = [];
+          const details: string[] = [];
+          for (
+            let index = 0;
+            index <
+            Math.max(canvasSnapshot.signatures.length, replayedCanvasSnapshot.signatures.length);
+            index++
+          ) {
+            if (canvasSnapshot.signatures[index] === replayedCanvasSnapshot.signatures[index])
+              continue;
+            changed.push(index + 1);
+            const before = initialCharts.get(index);
+            const after = replayedCharts.get(index);
+            if (before && after) details.push(chartSeekDifference(before, after));
+          }
           lifecycleErrors.push(
-            `Canvas pixels changed after backward and repeated non-realtime goToTime seeking (canvases ${changed.join(', ')}).`,
+            `Canvas pixels changed after backward and repeated non-realtime goToTime seeking (canvases ${changed.join(', ')}). ` +
+              `Seek sequence ${seekTimestamps.target} → ${seekTimestamps.rewind} → ${seekTimestamps.target} ms.` +
+              (details.length ? ' ' + details.join(' ') : ''),
           );
         }
       }

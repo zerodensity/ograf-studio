@@ -1,6 +1,10 @@
 import type { Server as HttpServer, IncomingMessage } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import {
+  EDITOR_TRANSFER_CAPABILITY,
+  EditorTransport,
+} from '@ograf-editor/agent-tools/editor-transport';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
 import {
   assertComponentGraphProjectUpdate,
@@ -43,6 +47,7 @@ export interface BrowserCaptureRequest {
   project: Project;
   compositionId?: string;
   frame: number;
+  replayMs?: number;
   maxDimension: number;
   matte: string;
   dataOverrides?: Record<string, FieldValue>;
@@ -59,6 +64,7 @@ export interface ResolvedFontResult {
 
 export interface BrowserCaptureResult {
   mimeType: 'image/png';
+  replayMs?: number;
   data: string;
   width: number;
   height: number;
@@ -198,6 +204,7 @@ export interface ProposalDecisionResult {
 }
 
 interface EditorSetContext {
+  selection?: { setId: string; templateId: string };
   componentGraphContext?: ComponentGraphContext | null;
   nodosTextureSlotLabels?: NodosTextureSlotLabels;
 }
@@ -205,6 +212,8 @@ interface EditorSetContext {
 type EditorInbound =
   | (EditorSetContext & {
       type: 'editor.hello';
+      clientId?: string;
+      lastRevision?: number | null;
       project: Project;
       capabilities?: string[];
     })
@@ -226,6 +235,7 @@ type EditorInbound =
   | (EditorSetContext & {
       type: 'editor.project';
       project: Project;
+      resolveRevision?: number;
       reason?: string;
     })
   | { type: 'heartbeat.result'; requestId: string }
@@ -332,6 +342,13 @@ export class EditorBridge {
     }
   >();
   #socket: WebSocket | null = null;
+  #transport: EditorTransport | null = null;
+  #supportsTransfers = false;
+  #lastClientId: string | undefined;
+  #clientId: string | undefined;
+  #conflictRevision: number | null = null;
+  #selection: EditorSetContext['selection'];
+  #receivingProject = false;
   #pendingCertifications = new Map<string, PendingCertification>();
   #pendingCaptures = new Map<string, PendingCapture>();
   #pendingStrips = new Map<string, PendingStrip>();
@@ -360,6 +377,19 @@ export class EditorBridge {
     private readonly workspace: AuthoringWorkspace,
   ) {
     this.workspace.get('editor').setMutationValidator((previous, candidate, context) => {
+      if (
+        !this.#receivingProject &&
+        this.connected &&
+        (!this.#editorReady ||
+          this.#editorSyncError ||
+          this.#transport?.receiving ||
+          (this.#selection && this.#componentGraphContext?.projectId !== previous.id))
+      ) {
+        throw new Error(
+          this.#editorSyncError ??
+            'The selected Studio template is still synchronizing. Re-read its revision before editing.',
+        );
+      }
       // Opening a standalone document closes the previous set. Its graph references belong
       // to that previous document, even when this file is an export retaining the child's ID.
       if (context?.documentContext === 'standalone') return;
@@ -412,9 +442,19 @@ export class EditorBridge {
 
   #updateSetContext(message: EditorSetContext): void {
     if (!Object.hasOwn(message, 'componentGraphContext')) return;
+    if (
+      message.selection &&
+      (!message.selection.setId ||
+        !message.componentGraphContext?.templateIds.includes(message.selection.templateId))
+    ) {
+      throw new Error(
+        'The selected template is missing from the Studio set. Reselect the template.',
+      );
+    }
     this.#setTextureContext = null;
     if (message.nodosTextureSlotLabels !== undefined)
       validateNodosTextureSlotLabels(message.nodosTextureSlotLabels);
+    this.#selection = message.selection;
     this.#componentGraphContext = message.componentGraphContext ?? null;
     this.#componentGraphReady = true;
     if (this.#componentGraphContext)
@@ -456,6 +496,8 @@ export class EditorBridge {
     const responseFresh =
       this.#lastHeartbeatAt !== null && now - this.#lastHeartbeatAt <= HEARTBEAT_STALE_MS;
     const responsive =
+      !this.#editorSyncError &&
+      !this.#transport?.receiving &&
       !this.#readinessProbeRequired &&
       responseFresh &&
       latencyMs !== null &&
@@ -490,6 +532,10 @@ export class EditorBridge {
 
   #send(payload: unknown): void {
     if (!this.connected) return;
+    if (this.#supportsTransfers && this.#transport) {
+      this.#transport.send(payload);
+      return;
+    }
     this.#socket!.send(JSON.stringify(payload));
   }
 
@@ -506,7 +552,21 @@ export class EditorBridge {
       );
       this.#socket.close(1000, 'Replaced by a newer editor connection');
     }
+    this.#transport?.dispose();
     this.#socket = socket;
+    this.#supportsTransfers = false;
+    this.#selection = undefined;
+    this.#conflictRevision = null;
+    this.#clientId = undefined;
+    const transport = new EditorTransport(
+      (data) => socket.send(data),
+      (message) => {
+        this.#editorSyncError = message;
+        this.#editorReady = false;
+        socket.close(4002, 'Studio transfer failed. Reopen a smaller project or retry.');
+      },
+    );
+    this.#transport = transport;
     this.#templateSetsReady = false;
     this.#templateTransfersReady = false;
     this.#playoutReady = false;
@@ -532,6 +592,7 @@ export class EditorBridge {
       this.#send({
         type: 'project.replace',
         sessionId: change.sessionId,
+        ...(this.#selection && !change.documentContext ? { selection: this.#selection } : {}),
         revision: change.revision,
         project: change.project,
         source: change.source,
@@ -544,7 +605,8 @@ export class EditorBridge {
     socket.on('message', (raw) => {
       if (this.#socket !== socket) return;
       try {
-        this.#receive(raw.toString());
+        const message = transport.receive(raw.toString());
+        if (message) this.#receive(message as EditorInbound);
       } catch (error) {
         this.#editorSyncError = error instanceof Error ? error.message : String(error);
         this.#editorReady = false;
@@ -555,8 +617,10 @@ export class EditorBridge {
       }
     });
     socket.on('close', () => {
+      transport.dispose();
       if (this.#socket !== socket) return;
       this.#socket = null;
+      this.#transport = null;
       this.#setTextureContext = null;
       this.#notifyReadinessWaiters();
       this.#editorReady = false;
@@ -603,19 +667,47 @@ export class EditorBridge {
     });
   }
 
-  #receive(raw: string): void {
-    let message: EditorInbound;
+  #acceptProject(project: Project, context: EditorSetContext, reason: string) {
+    this.#checkSelection(project, context);
+    const previous = this.#componentGraphContext;
+    const previousReady = this.#componentGraphReady;
+    const previousSelection = this.#selection;
+    const previousTextures = this.#setTextureContext;
+    this.#receivingProject = true;
     try {
-      message = JSON.parse(raw) as EditorInbound;
-    } catch {
-      return;
+      this.#updateSetContext(context);
+      this.workspace.setEditorProject(project, reason);
+    } catch (error) {
+      this.#componentGraphContext = previous;
+      this.#componentGraphReady = previousReady;
+      this.#selection = previousSelection;
+      this.#setTextureContext = previousTextures;
+      throw error;
+    } finally {
+      this.#receivingProject = false;
+    }
+  }
+
+  #checkSelection(project: Project, context: EditorSetContext) {
+    // Legacy graph-only metadata has its own structural mutation guard. Only a
+    // selected set member establishes the project identity for reconciliation.
+    if (context.selection && context.componentGraphContext?.projectId !== project.id)
+      throw new Error(
+        'The selected template does not match the editor project. Reselect it before editing.',
+      );
+  }
+
+  #receive(message: EditorInbound): void {
+    if (message.type === 'editor.hello') {
+      this.#supportsTransfers = message.capabilities?.includes(EDITOR_TRANSFER_CAPABILITY) ?? false;
+      this.#clientId = message.clientId;
     }
     if (message.type === 'editor.hello' || message.type === 'editor.project') {
       const candidate = migrateProject(message.project);
       const validation = validateProject(candidate);
       if (!validation.valid) throw new Error(validation.errors.slice(0, 3).join(' '));
       message.project = candidate;
-      this.#updateSetContext(message);
+      this.#checkSelection(candidate, message);
     }
     if (message.type === 'editor.component-graph') {
       this.#updateSetContext(message);
@@ -628,19 +720,56 @@ export class EditorBridge {
       this.#playoutReady = message.capabilities?.includes('playout-v1') ?? false;
       const session = this.workspace.get('editor');
       if (!this.#editorBaselineInitialized && session.revision === 0) {
+        this.#updateSetContext(message);
         this.workspace.initializeEditorProject(message.project);
       } else if (!session.matchesExternal(message.project)) {
-        const snapshot = session.snapshot();
-        this.#send({
-          type: 'project.replace',
-          sessionId: 'editor',
-          revision: snapshot.revision,
-          project: snapshot.project,
-          source: 'system',
-          reason:
-            'Editor handshake conflict: the connected tab differed from the authoritative MCP session and was synchronized without creating a revision.',
-        });
+        // Only the returning tab may advance the editor baseline. A lost acknowledgement
+        // is safe if every revision since its last ack came from that editor.
+        const last = message.lastRevision;
+        const changes = typeof last === 'number' ? session.getChanges(last) : [];
+        const returning =
+          !!message.clientId &&
+          message.clientId === this.#lastClientId &&
+          typeof last === 'number' &&
+          last >= 0 &&
+          last <= session.revision &&
+          changes.length === session.revision - last &&
+          changes.every((change) => change.source === 'editor');
+        if (returning) {
+          this.#acceptProject(message.project, message, 'Reconnected Studio editor');
+        } else if (
+          message.componentGraphContext ||
+          (message.clientId && message.clientId === this.#lastClientId)
+        ) {
+          // Never put a different project underneath the current selection. Neither an
+          // ordinary keystroke nor a previously queued snapshot can resolve this conflict.
+          this.#editorReady = false;
+          this.#conflictRevision = session.revision;
+          this.#editorSyncError =
+            'Studio and MCP have different projects. Resolve the conflict before continuing with MCP.';
+          this.#send({
+            type: 'editor.conflict',
+            revision: session.revision,
+            message: this.#editorSyncError,
+          });
+          return;
+        } else {
+          this.#updateSetContext(message);
+          const snapshot = session.snapshot();
+          this.#send({
+            type: 'project.replace',
+            sessionId: 'editor',
+            revision: snapshot.revision,
+            project: snapshot.project,
+            source: 'system',
+            reason:
+              'Editor handshake conflict: the connected tab differed from the authoritative MCP session and was synchronized without creating a revision.',
+          });
+        }
+      } else {
+        this.#updateSetContext(message);
       }
+      this.#lastClientId = message.clientId;
       this.#editorBaselineInitialized = true;
       this.#editorSyncError = null;
       this.#send({ type: 'editor.ack', revision: this.workspace.get('editor').revision });
@@ -654,9 +783,20 @@ export class EditorBridge {
       return;
     }
     if (message.type === 'editor.project') {
+      if (
+        this.#conflictRevision !== null &&
+        (message.resolveRevision !== this.#conflictRevision ||
+          message.resolveRevision !== this.workspace.get('editor').revision)
+      ) {
+        throw new Error(
+          'The project conflict still needs confirmation. Reconnect before editing with MCP.',
+        );
+      }
       const changedTemplate =
         this.workspace.get('editor').snapshot().project.id !== message.project.id;
-      this.workspace.setEditorProject(message.project, message.reason ?? message.type);
+      this.#acceptProject(message.project, message, message.reason ?? message.type);
+      this.#lastClientId = this.#clientId;
+      this.#conflictRevision = null;
       this.#editorBaselineInitialized = true;
       this.#editorSyncError = null;
       this.#send({ type: 'editor.ack', revision: this.workspace.get('editor').revision });
@@ -757,15 +897,22 @@ export class EditorBridge {
           (pending.action === 'transfer-review' || pending.action === 'transfer-preview')
         )
           throw new Error('Studio returned a project change during transfer review.');
-        this.#updateSetContext(message);
         if (message.project) {
+          if (
+            message.selection &&
+            message.result.activeTemplateId !== undefined &&
+            message.result.activeTemplateId !== message.selection.templateId
+          )
+            throw new Error(
+              'The template command returned a different selection. Reselect the intended template.',
+            );
           const candidate = migrateProject(message.project);
           const validation = validateProject(candidate);
           if (!validation.valid) throw new Error(validation.errors.slice(0, 3).join(' '));
-          this.workspace.setEditorProject(candidate, 'Template-set command');
+          this.#acceptProject(candidate, message, 'Template-set command');
           this.#send({ type: 'editor.ack', revision: this.workspace.get('editor').revision });
           this.#beginReadinessProbe();
-        }
+        } else this.#updateSetContext(message);
         pending.resolve({
           ...message.result,
           ...(message.captures
@@ -779,6 +926,17 @@ export class EditorBridge {
           projectRevision: this.workspace.get('editor').revision,
         });
       } catch (cause) {
+        if (
+          message.project &&
+          (pending.action === 'command' || pending.action === 'transfer-commit')
+        ) {
+          this.#editorReady = false;
+          this.#editorSyncError = cause instanceof Error ? cause.message : 'Template sync failed.';
+          this.#send({
+            type: 'editor.error',
+            message: 'The editor update could not be synchronized: ' + this.#editorSyncError,
+          });
+        }
         pending.reject(cause instanceof Error ? cause : new Error(String(cause)));
       }
       return;
@@ -1013,6 +1171,17 @@ export class EditorBridge {
     return new Promise((resolve, reject) => {
       const timeout = setTimeout(() => {
         this.#pendingTemplateSets.delete(requestId);
+        if (
+          this.#supportsTransfers &&
+          (request.action === 'command' || request.action === 'transfer-commit')
+        ) {
+          // The editor may already have changed members while the result was in flight.
+          // Re-read the current state instead of applying an expired result or retrying a mutation.
+          this.#editorReady = false;
+          this.#editorSyncError =
+            'Waiting for the current Studio project after a template-set timeout.';
+          this.#send({ type: 'editor.resync' });
+        }
         reject(
           new Error(
             'Template-set request timed out. Inspect the live set before retrying; expired queued requests do not execute.',
@@ -1111,8 +1280,10 @@ export class EditorBridge {
   }
 
   async #awaitResponsive(operation: string, timeoutMs: number): Promise<void> {
+    if (this.#editorSyncError) throw new Error(this.#editorSyncError);
     const health = this.health;
     if (
+      !this.#transport?.receiving &&
       !this.#readinessProbeRequired &&
       (health.responsive ||
         health.latencyMs === null ||

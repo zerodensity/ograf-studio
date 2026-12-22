@@ -191,6 +191,11 @@ These captures sample native layers directly without instantiating the interacti
 editable source and real export retain Functions. Keep useful initial field defaults so these
 stills communicate the design.
 
+For replay QA, call `ograf_capture` with `{"replayMs":2000,"dataOverrides":{"demoPreset":"Quarter 4"}}`
+using the template's actual field and value. Omit `frame`. Studio starts an isolated real-time
+copy with the overrides and samples it 0–10000 ms after Take In. Keep the editor visible.
+This uses elapsed browser time, so timings can vary. Preview and Program stay unchanged.
+
 Version 1 supports **standalone realtime playback only**. Installing functions selects the realtime
 project profile. Non-realtime and coordinated exports reject Functions explicitly; do not strip
 them from exported packages to obtain a misleading pass. Standard custom actions remain the

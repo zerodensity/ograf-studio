@@ -1,4 +1,4 @@
-/** Base64 transport stays below the editor WebSocket's message limit. Studio file saves support larger archives. */
+/** Archive limit before base64 encoding. The editor bridge frames the encoded message separately. */
 export const MAX_TEMPLATE_SET_MCP_ARCHIVE_BYTES = 64 * 1024 * 1024;
 
 export const LOCAL_BRANDING_TEMPLATE_SET_ARCHIVE_SCHEMA_VERSION = 7;

@@ -452,6 +452,47 @@ describe('embedded capture fonts', () => {
     fontStyle: 'italic',
     dataUri: 'data:font/woff2;base64,Zm9udA==',
   };
+  it('embeds project fonts used inside the running replay’s shadow tree', async () => {
+    const project = createProject();
+    project.compositions[0]!.assets.push(asset);
+    const owner = { createElement: vi.fn(), fonts: { ready: Promise.resolve() } };
+    const root = { ownerDocument: owner, style: {}, querySelector: () => null };
+    owner.createElement.mockReturnValue(root);
+    vi.stubGlobal('document', owner);
+    vi.doMock('./agentReplayCapture', () => ({
+      captureReplay: (
+        _descriptor: unknown,
+        _data: unknown,
+        _elapsed: number,
+        _root: HTMLElement,
+        picture: (signal: AbortSignal) => Promise<unknown>,
+      ) => picture(new AbortController().signal),
+    }));
+    capture.usedFontFaceCss.mockImplementation(async (_root, _inherit, source) =>
+      source === 'computed' ? capture.declared.join('') : '',
+    );
+    capture.drawer.mockReturnValue(capture.draw);
+    capture.draw.mockResolvedValue({ toDataURL: () => 'data:image/png;base64,cG5n' });
+    try {
+      const result = await captureAgentPng({
+        project,
+        target: 'composition',
+        frame: 0,
+        replayMs: 2000,
+        maxDimension: 800,
+        matte: 'transparent',
+      });
+      expect(result.replayMs).toBe(2000);
+      expect(capture.usedFontFaceCss).toHaveBeenCalledExactlyOnceWith(root, true, 'computed');
+      expect(capture.drawer).toHaveBeenCalledWith(
+        root,
+        expect.objectContaining({ fontEmbedCSS: expect.stringContaining('Project Face') }),
+      );
+      expect(capture.declared).toEqual([]);
+    } finally {
+      vi.doUnmock('./agentReplayCapture');
+    }
+  });
   it('draws a capture tree with the faces its text uses, the project faces declared while it reads them', async () => {
     const root = { ownerDocument: {}, querySelector: () => null } as unknown as HTMLElement;
     capture.usedFontFaceCss.mockImplementation(async () => capture.declared.join(''));
