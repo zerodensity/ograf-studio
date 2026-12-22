@@ -15,6 +15,18 @@ The connected editor exposes `ograf_get_template_set` and `ograf_update_template
 structure, template duplication/clipboard operations, shared defaults/inheritance, and control/asset
 links. Set commands use the opaque set revision from the read tool; layer batches use the separate
 numeric project revision. Re-read the active project after activation or set-default changes.
+
+Studio automatically sends repeated embedded resources once per editor bridge message.
+Large messages travel in bounded, acknowledged parts. A broken connection discards incomplete
+transfers. After a disconnect, wait for the editor to reconnect and read both the set and the
+editor project again. Check that the selected member's project ID matches the editor before
+retrying an edit. If both sides changed, Studio asks before replacing the MCP session with the
+visible project. Cancel keeps the two copies separate and suspends MCP edits.
+
+The bridge limits each serialized message to 128 MiB, including its expanded form. Reduce
+embedded assets if Studio reports that limit. This does not change the file format or the
+separate limits on tool arguments and template-set archives.
+
 `ograf_save_project` with `scope: "set"` saves the whole connected set to a workspace-confined `.ogs` path using
 its opaque `expectedRevision`, `confirm:true` and optional `overwrite:true`. `archiveMode:"compact"`
 (default, schema 6) stores shared fonts, resources and component sources once; `"compatible"` writes

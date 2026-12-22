@@ -4444,6 +4444,14 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
         );
       }
     });
+    // A live browser always identifies its project before MCP can mutate it.
+    socket.send(
+      JSON.stringify({
+        type: 'editor.hello',
+        project: host.workspace.get('editor').snapshot().project,
+      }),
+    );
+    await vi.waitFor(() => expect(host.bridge.health.certificationReady).toBe(true));
     return { socket, transparentPixel };
   }
 

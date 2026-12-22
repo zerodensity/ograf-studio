@@ -5,6 +5,10 @@ import { useEffect } from 'react';
 import type { NodosPackageFile } from './nodosPreset';
 import { setNodosTypes, type NodosTypeList, type NodosTypesResult } from './nodosTypes';
 import type { AgentAreaReference } from '@ograf-editor/agent-tools/chat-references';
+import {
+  EDITOR_TRANSFER_CAPABILITY,
+  EditorTransport,
+} from '@ograf-editor/agent-tools/editor-transport';
 import type { LivePlayoutRequest } from '@ograf-editor/agent-tools/playout';
 import { resolveAgentBridgeUrl } from './agentBridgeUrl';
 import {
@@ -469,10 +473,13 @@ type BridgeMessage =
         | TemplateTransferRequest;
     }
   | { type: 'editor.ack'; revision: number }
+  | { type: 'editor.resync' }
+  | { type: 'editor.conflict'; message: string; revision: number }
   | { type: 'editor.error'; message: string }
   | { type: 'heartbeat.request'; requestId: string }
   | {
       type: 'project.replace';
+      selection?: { setId: string; templateId: string };
       revision: number;
       project: Project;
       source: string;
@@ -540,6 +547,10 @@ const BRIDGE_URL = resolveAgentBridgeUrl(
 export function useAgentBridge(): void {
   useEffect(() => {
     let socket: WebSocket | null = null;
+    let transport: EditorTransport | null = null;
+    const clientId = randomUuid();
+    let lastRevision: number | null = null;
+    let transferError: string | undefined;
     let reconnectTimer: number | undefined;
     let syncTimer: number | undefined;
     let stopped = false;
@@ -564,14 +575,14 @@ export function useAgentBridge(): void {
 
     const send = (payload: unknown): boolean => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
-      socket.send(JSON.stringify(payload));
-      return true;
+      return transport?.send(payload) ?? false;
     };
     const editorSetContext = () => {
       const { projectSet, activeTemplateId } = useProjectSetStore.getState();
       const active = projectSet?.templates.find((template) => template.id === activeTemplateId);
       if (!projectSet || !active) return { componentGraphContext: null };
       return {
+        selection: { setId: projectSet.id, templateId: active.id },
         componentGraphContext: createComponentGraphContext(
           active.project.id,
           projectSet.templates.map((template) => template.id),
@@ -587,11 +598,19 @@ export function useAgentBridge(): void {
         state.activeTemplateId === previous.activeTemplateId
       )
         return;
-      send({ type: 'editor.component-graph', ...editorSetContext() });
+      // A template activation carries the graph and the selected project together.
+      if (state.activeTemplateId === previous.activeTemplateId || !state.projectSet)
+        send({ type: 'editor.component-graph', ...editorSetContext() });
     });
     const syncProject = () => {
       window.clearTimeout(syncTimer);
       syncTimer = undefined;
+      // Don't retry an oversized hello in a loop. Retry once the user changes the payload.
+      if (transferError && socket?.readyState === WebSocket.CLOSED && !replaced) {
+        transferError = undefined;
+        connect();
+        return;
+      }
       send({
         type: 'editor.project',
         project: useProjectStore.getState().project,
@@ -623,18 +642,32 @@ export function useAgentBridge(): void {
 
     const connect = () => {
       if (stopped) return;
-      socket = new WebSocket(BRIDGE_URL);
-      socket.addEventListener('open', () => {
+      const current = new WebSocket(BRIDGE_URL);
+      socket = current;
+      const peer = new EditorTransport(
+        (data) => current.send(data),
+        (error) => {
+          transferError = error;
+          current.close(4002, 'Editor transfer failed');
+        },
+      );
+      transport = peer;
+      current.addEventListener('open', () => {
         if (stopped) {
           socket?.close();
           return;
         }
-        status({ connected: true, authoritative: true, activity: 'Agent connected' });
+        window.clearTimeout(syncTimer);
+        syncTimer = undefined;
+        status({ connected: true, authoritative: true, activity: 'Synchronizing editor…' });
         send({
           type: 'editor.hello',
+          clientId,
+          lastRevision,
           project: useProjectStore.getState().project,
           ...editorSetContext(),
           capabilities: [
+            EDITOR_TRANSFER_CAPABILITY,
             'template-sets-v1',
             TEMPLATE_TRANSFER_CAPABILITY,
             'playout-v1',
@@ -642,11 +675,32 @@ export function useAgentBridge(): void {
           ],
         });
       });
-      socket.addEventListener('message', async (event) => {
-        let message: BridgeMessage;
-        try {
-          message = JSON.parse(String(event.data)) as BridgeMessage;
-        } catch {
+      current.addEventListener('message', async (event) => {
+        if (stopped || replaced || current !== socket) return;
+        const message = peer.receive(String(event.data)) as BridgeMessage | undefined;
+        if (!message) return;
+        if (message.type === 'editor.resync') {
+          syncProject();
+          return;
+        }
+        if (message.type === 'editor.conflict') {
+          window.clearTimeout(syncTimer);
+          syncTimer = undefined;
+          status({ authoritative: false, activity: message.message });
+          if (
+            window.confirm(
+              message.message +
+                '\n\nUse the project currently visible in Studio to replace the MCP session? Cancel keeps both copies separate and suspends MCP edits.',
+            )
+          ) {
+            send({
+              type: 'editor.project',
+              project: useProjectStore.getState().project,
+              ...editorSetContext(),
+              resolveRevision: message.revision,
+              reason: 'Confirmed Studio project after reconnect',
+            });
+          }
           return;
         }
         if (message.type === 'nodos.result') {
@@ -666,6 +720,7 @@ export function useAgentBridge(): void {
           return;
         }
         if (message.type === 'editor.ack') {
+          lastRevision = message.revision;
           useAgentReviewStore
             .getState()
             .invalidate(
@@ -675,7 +730,10 @@ export function useAgentBridge(): void {
           const prior = useAgentBridgeStatus.getState();
           status({
             revision: message.revision,
-            ...(prior.activity.startsWith('The editor update could not be synchronized:')
+            authoritative: true,
+            ...(!prior.authoritative ||
+            prior.activity === 'Synchronizing editor…' ||
+            prior.activity.startsWith('The editor update could not be synchronized:')
               ? { activity: 'Agent connected' }
               : {}),
           });
@@ -780,6 +838,24 @@ export function useAgentBridge(): void {
           return;
         }
         if (message.type === 'project.replace') {
+          const { projectSet, activeTemplateId } = useProjectSetStore.getState();
+          const selected = projectSet?.templates.find(
+            (template) => template.id === activeTemplateId,
+          );
+          if (
+            message.documentContext !== 'standalone' &&
+            ((selected && selected.project.id !== message.project.id) ||
+              (message.selection &&
+                (message.selection.setId !== projectSet?.id ||
+                  message.selection.templateId !== activeTemplateId)))
+          ) {
+            status({
+              activity:
+                'Ignored a stale MCP update for another template. Synchronizing the current selection.',
+            });
+            syncProject();
+            return;
+          }
           window.clearTimeout(syncTimer);
           syncTimer = undefined;
           useAgentReviewStore
@@ -791,6 +867,7 @@ export function useAgentBridge(): void {
           applyingRemote = true;
           try {
             applyRemoteProjectUpdate(message.project, message);
+            lastRevision = message.revision;
           } catch (cause) {
             const detail = cause instanceof Error ? cause.message : String(cause);
             status({ activity: `Update rejected: ${detail}` });
@@ -909,9 +986,7 @@ export function useAgentBridge(): void {
               ? handlePreviewPlayoutRequest(message.request)
               : handleLivePlayoutRequest(message.request));
             if (requestSocket.readyState === WebSocket.OPEN)
-              requestSocket.send(
-                JSON.stringify({ type: 'playout.result', requestId: message.requestId, result }),
-              );
+              peer.send({ type: 'playout.result', requestId: message.requestId, result });
             if (message.request.action === 'command')
               status({
                 activity:
@@ -921,13 +996,11 @@ export function useAgentBridge(): void {
               });
           } catch (cause) {
             if (requestSocket.readyState === WebSocket.OPEN)
-              requestSocket.send(
-                JSON.stringify({
-                  type: 'playout.result',
-                  requestId: message.requestId,
-                  error: cause instanceof Error ? cause.message : String(cause),
-                }),
-              );
+              peer.send({
+                type: 'playout.result',
+                requestId: message.requestId,
+                error: cause instanceof Error ? cause.message : String(cause),
+              });
           }
           return;
         }
@@ -935,6 +1008,13 @@ export function useAgentBridge(): void {
           browserWorkQueue = browserWorkQueue
             .catch(() => undefined)
             .then(async () => {
+              if (
+                stopped ||
+                replaced ||
+                current !== socket ||
+                current.readyState !== WebSocket.OPEN
+              )
+                return;
               try {
                 if (Date.now() >= message.expiresAt)
                   throw new Error(
@@ -945,6 +1025,11 @@ export function useAgentBridge(): void {
                     message.request,
                     { expiresAt: message.expiresAt },
                   );
+                  if (current !== socket) return;
+                  if (message.request.action === 'transfer-commit') {
+                    window.clearTimeout(syncTimer);
+                    syncTimer = undefined;
+                  }
                   send({
                     type: 'template-set.result',
                     requestId: message.requestId,
@@ -973,6 +1058,13 @@ export function useAgentBridge(): void {
                           onProgress: (message) => status({ activity: message }),
                         })
                       : handleTemplateSetRequest(message.request);
+                if (current !== socket) return;
+                if (message.request.action === 'command') {
+                  // The command response already carries this full project. A second delayed
+                  // editor.project would duplicate all its assets and could echo stale state.
+                  window.clearTimeout(syncTimer);
+                  syncTimer = undefined;
+                }
                 send({
                   type: 'template-set.result',
                   requestId: message.requestId,
@@ -1075,7 +1167,9 @@ export function useAgentBridge(): void {
             });
         }
       });
-      socket.addEventListener('close', () => {
+      current.addEventListener('close', (event) => {
+        peer.dispose();
+        if (current !== socket) return;
         // React StrictMode intentionally mounts, cleans up, and remounts effects in development.
         // The disposed bridge must not overwrite the status of its replacement connection.
         if (stopped) return;
@@ -1107,15 +1201,22 @@ export function useAgentBridge(): void {
           ok: false,
           message: "OGraf Studio's server disconnected before Nodos answered.",
         });
-        status({ connected: false, revision: null, activity: 'Agent bridge offline' });
-        if (!replaced) reconnectTimer = window.setTimeout(connect, 3000);
+        if (event.code === 4002)
+          transferError ??= event.reason || 'Editor transfer failed. Reload Studio to retry.';
+        status({
+          connected: false,
+          revision: null,
+          activity: transferError ?? 'Agent bridge offline',
+        });
+        if (!replaced && !transferError) reconnectTimer = window.setTimeout(connect, 3000);
       });
-      socket.addEventListener('error', () => socket?.close());
+      current.addEventListener('error', () => current.close());
     };
 
     connect();
     return () => {
       stopped = true;
+      transport?.dispose();
       window.clearTimeout(reconnectTimer);
       window.clearTimeout(syncTimer);
       unsubscribe();
