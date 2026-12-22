@@ -14,9 +14,16 @@ const mocks = vi.hoisted(() => ({
   update: vi.fn(),
   mount: vi.fn(),
   dispose: vi.fn(),
+  loopRunning: false,
+  loopDrawn: false,
 }));
 vi.mock('./shaderPaintMask', () => ({ createShaderPaintMask: mocks.mask }));
 vi.mock('./shaderRendering', () => ({
+  DIRECT_SHADER_ATTRIBUTE: 'data-ograf-direct-shaders',
+  shaderUpdatesCoalesce: (host?: { hasAttribute?: (name: string) => boolean }) =>
+    host?.hasAttribute?.('data-ograf-direct-shaders') === true,
+  shaderLoopRunning: () => mocks.loopRunning,
+  shaderLoopWillDraw: () => mocks.loopRunning && !mocks.loopDrawn,
   mountShader: (host: HTMLElement, paint: unknown, size: unknown) => {
     mocks.mount(host, paint, size);
     const canvas = host.ownerDocument.createElement('canvas');
@@ -234,6 +241,91 @@ describe('shader fill content lifecycle', () => {
     disposeShaderPaintContent(container);
   });
 
+  it('leaves the data updates of a realtime graphic to a running content loop and draws every other update at once', async () => {
+    const frames: Array<() => void> = [];
+    const mask = {
+      ready: Promise.resolve(),
+      update: vi.fn(async () => ({}) as HTMLCanvasElement),
+      dispose: vi.fn(),
+    };
+    mocks.mask.mockReturnValue(mask);
+    const { container, element, native } = fixture();
+    Object.assign(container, {
+      getRootNode: () => ({
+        host: { hasAttribute: (name: string) => name === 'data-ograf-direct-shaders' },
+      }),
+    });
+    Object.assign(container.ownerDocument, {
+      defaultView: {
+        requestAnimationFrame: (cb: () => void) => frames.push(cb),
+        cancelAnimationFrame: vi.fn(),
+      },
+    });
+    mocks.loopRunning = false;
+    mocks.loopDrawn = false;
+    mountShaderPaintContent(container, element, {}, native);
+    await waitForShaderPaintContentReady(container);
+    mocks.draw.mockClear();
+    // No content loop is running: an update draws at once.
+    updateShaderPaintContent(container, element, {});
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(1);
+    expect(frames).toHaveLength(0);
+    // The loop is running and has not drawn the coming frame: updates wait for it and add no draw.
+    mocks.loopRunning = true;
+    mocks.draw.mockClear();
+    updateShaderPaintContent(container, element, {});
+    updateShaderPaintContent(container, element, {});
+    expect(frames).toHaveLength(1);
+    renderShaderPaintAtTime(container, 100);
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(1);
+    frames.shift()!();
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(1);
+    // After the loop's draw in the same frame, an update draws at once.
+    mocks.loopDrawn = true;
+    updateShaderPaintContent(container, element, {});
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(2);
+    // The loop stopped before it drew a waiting update: the flush does.
+    mocks.loopDrawn = false;
+    updateShaderPaintContent(container, element, {});
+    mocks.loopRunning = false;
+    frames.shift()!();
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(3);
+    mocks.loopDrawn = false;
+    disposeShaderPaintContent(container);
+  });
+
+  it('draws a non-realtime update at once, even right after a seek', async () => {
+    const attributes = new Set(['data-ograf-direct-shaders']);
+    const mask = {
+      ready: Promise.resolve(),
+      update: vi.fn(async () => ({}) as HTMLCanvasElement),
+      dispose: vi.fn(),
+    };
+    mocks.mask.mockReturnValue(mask);
+    const { container, element, native } = fixture();
+    Object.assign(container, {
+      getRootNode: () => ({ host: { hasAttribute: (name: string) => attributes.has(name) } }),
+    });
+    Object.assign(container.ownerDocument, {
+      defaultView: { requestAnimationFrame: () => 1, cancelAnimationFrame: vi.fn() },
+    });
+    // Mounted while the graphic is still realtime by default; load('non-realtime') then clears the mode.
+    mountShaderPaintContent(container, element, {}, native);
+    await waitForShaderPaintContentReady(container);
+    attributes.clear();
+    renderShaderPaintAtTime(container, 100);
+    await waitForShaderPaintContentReady(container);
+    mocks.draw.mockClear();
+    updateShaderPaintContent(container, element, {});
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(1);
+    disposeShaderPaintContent(container);
+  });
   it('settles pending readiness on disposal and never draws late asynchronous coverage', async () => {
     let ready = () => {};
     const gate = new Promise<void>((resolve) => {
