@@ -43,6 +43,7 @@ import {
 import { resolvePlayTarget } from './lifecycle';
 import {
   DIRECT_SHADER_ATTRIBUTE,
+  markShaderLoopDrawn,
   setShaderLoopProbe,
   ShaderContextLostError,
   shaderContextCounts,
@@ -1986,6 +1987,8 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
       this.#contentAnimationFrame = null;
       const elapsedMs = Math.max(0, now - this.#contentAnimationEpoch);
       try {
+        // From here until the frame is shown, a shader update draws at once (see markShaderLoopDrawn).
+        markShaderLoopDrawn(this);
         this.#renderAnimatedContentAt(elapsedMs, true);
       } catch (error) {
         if (error instanceof ShaderContextLostError) {

@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   mount: vi.fn(),
   dispose: vi.fn(),
   loopRunning: false,
+  loopDrawn: false,
 }));
 vi.mock('./shaderPaintMask', () => ({ createShaderPaintMask: mocks.mask }));
 vi.mock('./shaderRendering', () => ({
@@ -22,6 +23,7 @@ vi.mock('./shaderRendering', () => ({
   shaderUpdatesCoalesce: (host?: { hasAttribute?: (name: string) => boolean }) =>
     host?.hasAttribute?.('data-ograf-direct-shaders') === true,
   shaderLoopRunning: () => mocks.loopRunning,
+  shaderLoopWillDraw: () => mocks.loopRunning && !mocks.loopDrawn,
   mountShader: (host: HTMLElement, paint: unknown, size: unknown) => {
     mocks.mount(host, paint, size);
     const canvas = host.ownerDocument.createElement('canvas');
@@ -239,7 +241,7 @@ describe('shader fill content lifecycle', () => {
     disposeShaderPaintContent(container);
   });
 
-  it('draws the data updates of a realtime graphic once per frame, and leaves them to a running animation tick', async () => {
+  it('leaves the data updates of a realtime graphic to a running content loop and draws every other update at once', async () => {
     const frames: Array<() => void> = [];
     const mask = {
       ready: Promise.resolve(),
@@ -260,33 +262,40 @@ describe('shader fill content lifecycle', () => {
       },
     });
     mocks.loopRunning = false;
+    mocks.loopDrawn = false;
     mountShaderPaintContent(container, element, {}, native);
     await waitForShaderPaintContentReady(container);
     mocks.draw.mockClear();
-    // No animation tick yet (a static shader): two updates in a frame draw once, in the next frame.
+    // No content loop is running: an update draws at once.
     updateShaderPaintContent(container, element, {});
-    updateShaderPaintContent(container, element, {});
-    expect(mocks.draw).not.toHaveBeenCalled();
-    expect(frames).toHaveLength(1);
-    frames.shift()!();
     await waitForShaderPaintContentReady(container);
     expect(mocks.draw).toHaveBeenCalledTimes(1);
-    // A running content loop draws every frame itself: updates add no draw of their own.
+    expect(frames).toHaveLength(0);
+    // The loop is running and has not drawn the coming frame: updates wait for it and add no draw.
     mocks.loopRunning = true;
-    renderShaderPaintAtTime(container, 100);
-    await waitForShaderPaintContentReady(container);
     mocks.draw.mockClear();
     updateShaderPaintContent(container, element, {});
     updateShaderPaintContent(container, element, {});
-    frames.shift()!();
+    expect(frames).toHaveLength(1);
+    renderShaderPaintAtTime(container, 100);
     await waitForShaderPaintContentReady(container);
-    expect(mocks.draw).not.toHaveBeenCalled();
-    // The loop has stopped: the next update's flush draws, however recently the last tick ran.
-    mocks.loopRunning = false;
-    updateShaderPaintContent(container, element, {});
+    expect(mocks.draw).toHaveBeenCalledTimes(1);
     frames.shift()!();
     await waitForShaderPaintContentReady(container);
     expect(mocks.draw).toHaveBeenCalledTimes(1);
+    // After the loop's draw in the same frame, an update draws at once.
+    mocks.loopDrawn = true;
+    updateShaderPaintContent(container, element, {});
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(2);
+    // The loop stopped before it drew a waiting update: the flush does.
+    mocks.loopDrawn = false;
+    updateShaderPaintContent(container, element, {});
+    mocks.loopRunning = false;
+    frames.shift()!();
+    await waitForShaderPaintContentReady(container);
+    expect(mocks.draw).toHaveBeenCalledTimes(3);
+    mocks.loopDrawn = false;
     disposeShaderPaintContent(container);
   });
 

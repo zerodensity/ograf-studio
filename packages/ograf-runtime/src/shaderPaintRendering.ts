@@ -19,6 +19,7 @@ import {
   setShaderCoverage,
   setShaderTextTint,
   shaderLoopRunning,
+  shaderLoopWillDraw,
   shaderUpdatesCoalesce,
   updateShaderParameters,
 } from './shaderRendering';
@@ -462,16 +463,17 @@ export function updateShaderPaintContent(
 }
 
 /**
- * A realtime graphic updates its data and runs its Function many times a frame, and its shader animation already draws
- * every frame, so a data update only marks the paint dirty and one draw per frame follows. The flush draws only when
- * the content loop is not running (a static shader, or a loop that has stopped); a running loop draws the current
- * parameters itself, at most one frame later. A non-realtime graphic never coalesces, and the mode is read on each
- * update, not when the paint is mounted.
+ * A realtime graphic's data updates can arrive faster than the display refreshes, and its content loop draws every
+ * shader paint each frame. While that loop is running and has not drawn the coming frame yet, a data update only marks
+ * the paint dirty and the loop draws it. In every other case the update draws at once, as it always did: a
+ * non-realtime graphic, a stopped loop, or an update that arrives after the loop's draw in the same frame. The mode is
+ * read on each update, not when the paint is mounted.
  */
 const graphicHost = (container: HTMLElement) =>
   (container.getRootNode?.() as ShadowRoot | undefined)?.host;
 function requestUpdatedFrame(mounted: MountedPaint): void {
-  if (!shaderUpdatesCoalesce(graphicHost(mounted.container)))
+  const host = graphicHost(mounted.container);
+  if (!shaderUpdatesCoalesce(host) || !shaderLoopWillDraw(host))
     return requestFrame(mounted, mounted.time, mounted.baseTime, mounted.baseSequenceFrame);
   mounted.dirty = true;
   if (mounted.flushHandle) return;
@@ -484,8 +486,13 @@ function requestUpdatedFrame(mounted: MountedPaint): void {
     mounted.flushHandle = 0;
     if (!mounted.dirty || mounted.disposed) return;
     mounted.dirty = false;
+    // The loop was to draw this update. Draw here only if it stopped before it did.
     if (shaderLoopRunning(graphicHost(mounted.container))) return;
-    requestFrame(mounted, mounted.time, mounted.baseTime, mounted.baseSequenceFrame);
+    try {
+      requestFrame(mounted, mounted.time, mounted.baseTime, mounted.baseSequenceFrame);
+    } catch {
+      // A failed paint keeps its error and shows it; there is no caller here to hand it to.
+    }
   });
 }
 

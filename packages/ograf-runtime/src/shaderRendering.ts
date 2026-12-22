@@ -31,9 +31,15 @@ const MAX_DIRECT_CONTEXTS = 8;
  * a second graphic, an editor stage or the shared contexts, so direct contexts also share one page-wide budget and
  * leave headroom for those.
  */
-const MAX_DIRECT_PAGE_CONTEXTS = 12;
+const MAX_DIRECT_PAGE_CONTEXTS = 10;
 const directContexts = new WeakMap<object, number>();
-let directPageContexts = 0;
+/**
+ * Every exported graphic carries its own copy of this runtime, so the page budget is kept on the page and not in
+ * this module: all copies on a page count in the same place.
+ */
+const directPageBudget = ((globalThis as unknown as Record<symbol, { count: number } | undefined>)[
+  Symbol.for('ograf-studio.directShaderContexts')
+] ??= { count: 0 });
 /** Set by GraphicElement on a realtime load; read from the graphic that owns the shadow root. */
 export const DIRECT_SHADER_ATTRIBUTE = 'data-ograf-direct-shaders';
 function prefersDirectContexts(scope: object): boolean {
@@ -58,6 +64,36 @@ export function setShaderLoopProbe(host: object, probe: (() => boolean) | null):
 }
 export function shaderLoopRunning(host: object | null | undefined): boolean {
   return host ? loopProbes.get(host)?.() === true : false;
+}
+const loopDrawn = new WeakMap<object, number>();
+let loopDrawnSerial = 0;
+let frameEnd: { port: MessagePort; pending: Array<[object, number]> } | undefined;
+/**
+ * The graphic calls this when its content loop has drawn a frame. Until that frame is over, the loop will not draw
+ * again before the picture is shown, so an update that arrives in this window (a keyframed uniform sampled by the
+ * timeline, a Function that runs each frame) is drawn at once. The window ends with the first task after the frame.
+ */
+export function markShaderLoopDrawn(host: object): void {
+  const serial = ++loopDrawnSerial;
+  loopDrawn.set(host, serial);
+  // Without a task to end the window it stays open, and every update draws at once.
+  if (typeof MessageChannel !== 'function') return;
+  if (!frameEnd) {
+    const channel = new MessageChannel();
+    const pending: Array<[object, number]> = [];
+    channel.port1.onmessage = () => {
+      for (const [drawnHost, drawnSerial] of pending.splice(0))
+        if (loopDrawn.get(drawnHost) === drawnSerial) loopDrawn.delete(drawnHost);
+    };
+    (channel.port1 as { unref?: () => void }).unref?.();
+    frameEnd = { port: channel.port2, pending };
+  }
+  frameEnd.pending.push([host, serial]);
+  frameEnd.port.postMessage(0);
+}
+/** Whether an update can be left to the content loop: it is running and has not drawn the coming frame yet. */
+export function shaderLoopWillDraw(host: object | null | undefined): boolean {
+  return shaderLoopRunning(host) && !loopDrawn.has(host as object);
 }
 
 /** Counts only contexts owned by this runtime; other libraries may use additional contexts. */
@@ -261,6 +297,8 @@ export interface ShaderRenderer {
   render(elapsedMs: number): void;
   /** The animation loop's draw. */
   tick(elapsedMs: number): void;
+  /** Draws on a WebGL context of its own, which only a realtime graphic holds. */
+  readonly direct?: boolean;
   updateParameters(element: ShaderPaint): void;
   setCoverage(source: TexImageSource | null): void;
   /** Experimental: only available when explicitly requested at renderer creation. */
@@ -305,11 +343,16 @@ export function createShaderRenderer(
   const scope =
     host.closest?.('.canvas-stage-frame') ??
     (root && root.nodeType === 11 && 'host' in root ? root : null);
-  const directSlot =
+  // An effect pass is copied through Canvas2D whatever it draws on, so it leaves the direct contexts to layers.
+  let directSlot =
     !!scope &&
+    !effectConfig &&
     prefersDirectContexts(scope) &&
     (directContexts.get(scope) ?? 0) < MAX_DIRECT_CONTEXTS &&
-    directPageContexts < MAX_DIRECT_PAGE_CONTEXTS;
+    directPageBudget.count < MAX_DIRECT_PAGE_CONTEXTS;
+  // If the browser gives no further context, the layer uses the shared one like any layer beyond the budget.
+  const directGl = directSlot ? canvas.getContext('webgl2', contextOptions) : null;
+  if (!directGl) directSlot = false;
   let pool = scope && !directSlot ? sharedContexts.get(scope) : undefined;
   if (scope && !directSlot && !pool) {
     const surface = canvas.ownerDocument.createElement('canvas');
@@ -329,13 +372,13 @@ export function createShaderRenderer(
     pool = undefined;
   }
   const gpuCanvas = pool?.canvas ?? canvas;
-  const gl = pool?.gl ?? canvas.getContext('webgl2', contextOptions);
+  const gl = pool?.gl ?? directGl ?? canvas.getContext('webgl2', contextOptions);
   if (!gl)
     throw new Error('Shader backgrounds require WebGL 2, which is unavailable in this renderer.');
   if (pool) pool.users += 1;
   else if (directSlot && scope) {
     directContexts.set(scope, (directContexts.get(scope) ?? 0) + 1);
-    directPageContexts += 1;
+    directPageBudget.count += 1;
   }
 
   // Keep the extension obtained while the context is live; getExtension can return null during loss.
@@ -809,11 +852,14 @@ export function createShaderRenderer(
     else render(elapsedMs);
   };
 
-  // A realtime graphic's data and tick updates arrive faster than the display refreshes, and its shader animation
-  // already draws every frame, so a parameter change only marks the layer dirty and one draw per frame follows.
-  // A non-realtime graphic never coalesces: its update returns when the pixels are drawn. The mode is read on each
-  // update.
-  const coalesceUpdates = () => !!scope && prefersDirectContexts(scope);
+  // A realtime graphic's data updates can arrive faster than the display refreshes, and its content loop draws every
+  // shader layer each frame. While that loop is running and has not drawn the coming frame yet, a parameter change
+  // only marks the layer dirty and the loop draws it. In every other case the update draws at once, as it always
+  // did: a non-realtime graphic, a stopped loop, or an update that arrives after the loop's draw in the same frame.
+  // The mode is read on each update.
+  const loopHost = (scope as { host?: object } | null)?.host;
+  const coalesceUpdates = () =>
+    !!scope && prefersDirectContexts(scope) && shaderLoopWillDraw(loopHost);
   let dirty = false;
   let flushHandle = 0;
   const flushView = canvas.ownerDocument.defaultView ?? globalThis;
@@ -821,9 +867,8 @@ export function createShaderRenderer(
   const flush = () => {
     flushHandle = 0;
     if (!dirty || disposed) return;
-    // A running content loop draws every shader layer on its next frame with these parameters; draw here only when
-    // nothing else would (a static shader, or a loop that has stopped).
-    if (shaderLoopRunning((scope as { host?: object } | null)?.host)) return;
+    // The loop was to draw these parameters. Draw here only if it stopped before it did.
+    if (shaderLoopRunning(loopHost)) return;
     try {
       render(elapsedMs);
     } catch (cause) {
@@ -921,7 +966,7 @@ export function createShaderRenderer(
     }
     if (!pool && directSlot && scope) {
       directContexts.set(scope, Math.max(0, (directContexts.get(scope) ?? 1) - 1));
-      directPageContexts = Math.max(0, directPageContexts - 1);
+      directPageBudget.count = Math.max(0, directPageBudget.count - 1);
     }
     canvas.width = 1;
     canvas.height = 1;
@@ -988,6 +1033,7 @@ export function createShaderRenderer(
   return {
     render,
     tick,
+    direct: !pool && directSlot,
     updateParameters,
     setCoverage,
     setTextTint,
@@ -1080,6 +1126,9 @@ export function updateShaderParameters(
   const mounted = mountedShaders.get(container);
   if (
     !mounted?.renderer ||
+    // A graphic loaded as non-realtime gives its direct contexts back: the layer is mounted again on the shared one.
+    (mounted.renderer.direct === true &&
+      !shaderUpdatesCoalesce((container.getRootNode?.() as { host?: object } | undefined)?.host)) ||
     mounted.element.fragmentSource !== element.fragmentSource ||
     mounted.element.resolutionScale !== element.resolutionScale ||
     !sameInputImage(mounted.element.inputImage, element.inputImage) ||
