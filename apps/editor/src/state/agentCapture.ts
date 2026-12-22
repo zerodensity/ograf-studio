@@ -16,6 +16,7 @@ import { createLiveElementCapture } from './liveElementCapture';
 import { selfStyledCapture, selfStyledCaptureObstacle } from './selfStyledCapture';
 import { awaitExportOperation } from './exportAbort';
 import { captureViewportCanvas } from './viewportCapture';
+import { resolvePreviewDataRecord } from './previewData';
 import {
   assertStudioRendererPluginsAllowed,
   useRendererPluginSettingsStore,
@@ -84,6 +85,7 @@ export interface AgentCaptureRequest {
   project: Project;
   compositionId?: string;
   frame: number;
+  replayMs?: number;
   maxDimension: number;
   matte: string;
   dataOverrides?: Record<string, FieldValue>;
@@ -93,6 +95,7 @@ export interface AgentCaptureRequest {
 
 export interface AgentCaptureResult {
   mimeType: 'image/png';
+  replayMs?: number;
   data: string;
   width: number;
   height: number;
@@ -512,6 +515,7 @@ export async function rasterize(
   style?: Partial<CSSStyleDeclaration>,
   fontAssets: readonly Asset[] = [],
   signal?: AbortSignal,
+  fontSource?: 'computed',
 ) {
   signal?.throwIfAborted();
   const output = captureDimensions(originalWidth, originalHeight, maxDimension);
@@ -521,7 +525,7 @@ export async function rasterize(
     originalHeight,
     output,
     style,
-    await captureFontCss(root, fontAssets, signal),
+    await captureFontCss(root, fontAssets, signal, fontSource),
   )(signal);
   signal?.throwIfAborted();
   return { ...output, data: pngData(canvas) };
@@ -560,17 +564,7 @@ async function rasterizeViewport(
   return { ...output, data: pngData(canvas) };
 }
 
-function buildCompositionDom(
-  composition: Composition,
-  frame: number,
-  matte: string,
-  dataOverrides?: Record<string, FieldValue>,
-): HTMLDivElement {
-  const data = {
-    ...Object.fromEntries(composition.dataFields.map((field) => [field.key, field.defaultValue])),
-    ...dataOverrides,
-  };
-  const descriptor = expandRuntimeCollections(compileDescriptor(composition));
+function captureRoot(composition: Composition, matte: string): HTMLDivElement {
   const root = document.createElement('div');
   const output = getCompositionOutputRect(composition);
   Object.assign(root.style, {
@@ -584,7 +578,22 @@ function buildCompositionDom(
     pointerEvents: 'none',
     ...matteStyle(matte),
   });
+  return root;
+}
 
+function buildCompositionDom(
+  composition: Composition,
+  frame: number,
+  matte: string,
+  dataOverrides?: Record<string, FieldValue>,
+): HTMLDivElement {
+  const data = {
+    ...Object.fromEntries(composition.dataFields.map((field) => [field.key, field.defaultValue])),
+    ...dataOverrides,
+  };
+  const descriptor = expandRuntimeCollections(compileDescriptor(composition));
+  const output = getCompositionOutputRect(composition);
+  const root = captureRoot(composition, matte);
   const compositionRoot = document.createElement('div');
   Object.assign(compositionRoot.style, {
     position: 'absolute',
@@ -695,6 +704,41 @@ async function captureComposition(
   signal?: AbortSignal,
 ): Promise<AgentCaptureResult> {
   signal?.throwIfAborted();
+  if (request.replayMs !== undefined) {
+    if (!request.project.supportsRealTime)
+      throw new Error('Replay capture requires a template with real-time playback enabled.');
+    const { captureReplay } = await import('./agentReplayCapture');
+    const { width, height } = getCompositionOutputRect(composition);
+    const wrapper = captureRoot(composition, request.matte);
+    const raster = await captureReplay(
+      compileDescriptor(composition),
+      resolvePreviewDataRecord(composition, request.dataOverrides ?? {}),
+      request.replayMs,
+      wrapper,
+      (lifetime) =>
+        rasterize(
+          wrapper,
+          width,
+          height,
+          request.maxDimension,
+          { zIndex: 'auto' },
+          composition.assets,
+          lifetime,
+          // The running graphic's text is inside a shadow tree. Inline-only discovery
+          // cannot see those faces when flattening that tree into the PNG's SVG.
+          'computed',
+        ),
+      signal,
+    );
+    return {
+      mimeType: 'image/png',
+      ...raster,
+      replayMs: request.replayMs,
+      originalWidth: width,
+      originalHeight: height,
+      resolvedFonts: await awaitExportOperation(resolvedFonts(composition), signal),
+    };
+  }
   const totalFrames = getTotalFrames(composition);
   if (request.frame > totalFrames) {
     throw new Error(

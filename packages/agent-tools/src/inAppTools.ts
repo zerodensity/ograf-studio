@@ -58,7 +58,7 @@ const IN_APP_DESCRIPTIONS: Record<string, string> = {
   ograf_inspect_scene: 'Inspect links, motion, warnings or query layers.',
   ograf_sample_tracks: 'Pose; absolute on-air loopElapsedFrame; no browser.',
   ograf_capture:
-    'PNG at first Step, 5min URL. Composition matte/dataOverrides. Compare workspace reference. Strip: 12 frames max, tiles up to 1024px.',
+    'Static PNG skips Functions. For replay use replayMs (0–10000) instead of frame. Composition matte/dataOverrides. Compare workspace reference. Strip: 12 frames max, tiles up to 1024px.',
   ograf_apply_operations: 'Atomic apply/dry-run/preview/propose(Accept/Reject).',
   ograf_validate_project:
     'Advisory QA. check=design for findings and optional strip, check=text for fit and clipping at frame.',

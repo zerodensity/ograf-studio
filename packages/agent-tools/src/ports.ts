@@ -25,6 +25,7 @@ export interface BrowserCaptureRequest {
   project: Project;
   compositionId?: string;
   frame: number;
+  replayMs?: number;
   maxDimension: number;
   matte: string;
   dataOverrides?: Record<string, FieldValue>;

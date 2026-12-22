@@ -47,6 +47,7 @@ export interface BrowserCaptureRequest {
   project: Project;
   compositionId?: string;
   frame: number;
+  replayMs?: number;
   maxDimension: number;
   matte: string;
   dataOverrides?: Record<string, FieldValue>;
@@ -63,6 +64,7 @@ export interface ResolvedFontResult {
 
 export interface BrowserCaptureResult {
   mimeType: 'image/png';
+  replayMs?: number;
   data: string;
   width: number;
   height: number;

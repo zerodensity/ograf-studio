@@ -195,7 +195,7 @@
     {
       "name": "ograf_capture",
       "title": "Capture browser-rendered OGraf PNG",
-      "description": "PNG; first Step default. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP to compare with; returns difference scores and a difference picture. URL 5 min; base64 opt-in. Not certification. mode=strip: Browser strip: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in. mode=svg: Render a deterministic SVG without mutation.",
+      "description": "Static PNG at first Step by default, skips Functions. replayMs (0–10000) instead of frame runs isolated real-time playback from Take In, including Functions. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP for comparison. URL 5 min, base64 opt-in. mode=strip: Browser strip: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in. mode=svg: Render a deterministic SVG without mutation.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -203,6 +203,7 @@
           "sessionId": { "default": "editor", "type": "string" },
           "target": { "default": "composition", "enum": ["composition", "viewport"] },
           "frame": { "$ref": "#/$defs/0" },
+          "replayMs": { "type": "integer", "minimum": 0, "maximum": 10000 },
           "compositionId": { "type": "string" },
           "maxDimension": { "type": "integer", "minimum": 64, "maximum": 4096 },
           "matte": { "default": "checker", "type": "string" },

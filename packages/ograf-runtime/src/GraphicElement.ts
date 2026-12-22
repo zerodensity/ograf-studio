@@ -487,7 +487,7 @@ export abstract class GraphicElement extends HTMLElement implements Graphic {
   #imageContentAdoption: ReadonlyMap<string, DecodedImage> | undefined;
   #updateGeneration = 0;
 
-  private get descriptor(): CompiledGraphicDescriptor {
+  protected get descriptor(): CompiledGraphicDescriptor {
     return (this.constructor as typeof GraphicElement).descriptor;
   }
 

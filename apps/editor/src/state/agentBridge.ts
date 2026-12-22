@@ -643,6 +643,7 @@ export function useAgentBridge(): void {
     const connect = () => {
       if (stopped) return;
       const current = new WebSocket(BRIDGE_URL);
+      const captures = new AbortController();
       socket = current;
       const peer = new EditorTransport(
         (data) => current.send(data),
@@ -1088,16 +1089,25 @@ export function useAgentBridge(): void {
           return;
         }
         if (message.type === 'capture.request') {
+          const replaySignal =
+            message.request.replayMs === undefined
+              ? undefined
+              : AbortSignal.any([captures.signal, AbortSignal.timeout(29_000)]);
           browserWorkQueue = browserWorkQueue
             .catch(() => undefined)
             .then(async () => {
+              if (captures.signal.aborted || current !== socket || replaced || stopped) return;
               status({ activity: 'Agent requested PNG capture…' });
               try {
-                const result = await captureAgentPng(message.request);
+                const result = replaySignal
+                  ? await captureAgentPng(message.request, replaySignal)
+                  : await captureAgentPng(message.request);
+                if (captures.signal.aborted || current !== socket || replaced || stopped) return;
                 send({ type: 'capture.result', requestId: message.requestId, result });
                 status({ activity: 'Agent PNG capture ready' });
               } catch (error) {
                 const detail = error instanceof Error ? error.message : String(error);
+                if (captures.signal.aborted || current !== socket || replaced || stopped) return;
                 send({ type: 'capture.result', requestId: message.requestId, error: detail });
                 status({ activity: 'Agent PNG capture failed' });
               }
@@ -1168,6 +1178,7 @@ export function useAgentBridge(): void {
         }
       });
       current.addEventListener('close', (event) => {
+        captures.abort();
         peer.dispose();
         if (current !== socket) return;
         // React StrictMode intentionally mounts, cleans up, and remounts effects in development.

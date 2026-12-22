@@ -635,6 +635,21 @@ Capture over a solid `matte` in the reference's background colour, and export th
 the composition's aspect ratio, because a reference of another shape is stretched to fit. The
 comparison applies to one composition frame, not to a strip or the editor viewport.
 
+### Capture a running replay
+
+Static frames, strips and SVG samples skip Functions. A preset can change a bound logo while
+the score and clock still show their initial values. To run the template, pass `replayMs`
+instead of `frame` to `ograf_capture`.
+
+```json
+{ "replayMs": 2000, "dataOverrides": { "demoPreset": "Quarter 4" } }
+```
+
+Use a preset value from your template. Studio loads a separate real-time copy with those
+values, takes it in and captures a PNG after the requested delay (0–10000 ms). Each request
+starts fresh and leaves Preview and Program alone. Timing follows the browser clock and can
+vary between runs. Keep Studio visible. Replay capture applies to a single composition.
+
 ## Live input routing
 
 Choose the destination before the name. Set `inputType` on a live source in a media fill,
