@@ -1,5 +1,5 @@
 import {
-  resizeConstrainedLayer,
+  resizeConstrainedLayers,
   normalizeCanvasCrop,
   hasElementMediaPaint,
   isMediaPaint,
@@ -176,9 +176,7 @@ export function applyTemplateSetSettings(project: Project, settings: TemplateSet
   const composition = next.compositions.find((item) => item.id === next.mainCompositionId)!;
   const oldSize = { width: composition.width, height: composition.height };
   const newSize = { width: settings.width, height: settings.height };
-  if (oldSize.width !== newSize.width || oldSize.height !== newSize.height) {
-    for (const layer of composition.layers) resizeConstrainedLayer(layer, oldSize, newSize);
-  }
+  resizeConstrainedLayers(composition, oldSize, newSize);
   Object.assign(composition, {
     width: settings.width,
     height: settings.height,

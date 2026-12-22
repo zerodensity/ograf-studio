@@ -4,6 +4,7 @@ import {
   createDefaultTransform,
   createLayerKeyframe,
   createLayerOfKind,
+  createLayerVisualRule,
   createMediaPaint,
   createProject,
   getLayerTransformAtFrame,
@@ -125,6 +126,27 @@ describe('per-setting template set resolution', () => {
     after.compositions[1]!.width += 100;
     after.compositions[1]!.frameRate = 50;
     expect(changedTemplateSetSettingKeys(before, after)).toEqual([]);
+  });
+
+  it('applies inherited canvas settings once to rule geometry without changing the source', () => {
+    const project = createProject();
+    const layer = createLayerOfKind('rectangle');
+    layer.constraints = { horizontal: 'scale', vertical: 'center' };
+    layer.visualRules = [
+      createLayerVisualRule({
+        actions: [
+          { type: 'property', targetProperty: 'x', value: '360.5' },
+          { type: 'property', targetProperty: 'layer.y', value: 260 },
+        ],
+      }),
+    ];
+    project.compositions[0]!.layers.push(layer);
+    const settings = { ...templateSetSettingsFromProject(project), width: 3840, height: 2160 };
+    const resized = applyTemplateSetSettings(project, settings);
+    const actions = resized.compositions[0]!.layers[0]!.visualRules![0]!.actions;
+    expect(actions).toMatchObject([{ value: '721' }, { value: 800 }]);
+    expect(applyTemplateSetSettings(resized, settings)).toEqual(resized);
+    expect(layer.visualRules[0]!.actions).toMatchObject([{ value: '360.5' }, { value: 260 }]);
   });
 
   it('bakes resolved geometry while preserving keyed frame positions, IDs and easing', () => {

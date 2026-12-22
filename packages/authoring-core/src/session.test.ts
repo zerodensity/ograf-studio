@@ -4,6 +4,7 @@ import {
   createFieldDefinition,
   createLayerOfKind,
   createLayerKeyframe,
+  createLayerVisualRule,
   defaultTransformForRole,
   createProject,
   createMediaCue,
@@ -1244,6 +1245,35 @@ describe('AuthoringSession', () => {
       }),
     ).toThrow('Layer is locked');
     expect(session.revision).toBe(3);
+  });
+
+  it('resizes and undoes absolute rule properties in the same operation as the canvas', () => {
+    const project = createProject();
+    const layer = createLayerOfKind('rectangle');
+    layer.constraints = { horizontal: 'right', vertical: 'top-bottom' };
+    layer.visualRules = [
+      createLayerVisualRule({
+        trigger: 'click',
+        actions: [
+          { type: 'property', targetProperty: 'layer.x', value: 24 },
+          { type: 'property', targetProperty: 'layer.height', value: 108 },
+        ],
+      }),
+    ];
+    project.compositions[0]!.layers.push(layer);
+    const session = new AuthoringSession(project);
+    const result = session.apply({
+      expectedRevision: 0,
+      operations: [{ type: 'set_composition', width: 2020, height: 1180 }],
+    });
+    expect(result.project.compositions[0]!.layers[0]!.visualRules![0]!.actions).toMatchObject([
+      { value: 124 },
+      { value: 208 },
+    ]);
+    expect(session.undo(1).project.compositions[0]!.layers[0]!.visualRules).toEqual(
+      layer.visualRules,
+    );
+    expect(session.redo(2).project).toEqual(result.project);
   });
 
   it('restores resize precision after reload and respects keys edited on the smaller canvas', () => {

@@ -1434,6 +1434,11 @@ use `x`, `y`, `width` or `height` already use this behavior without re-authoring
 modifiers, masks and crops continue to operate on the resulting geometry. Explicit shared-element
 values controlled by **Transitions** keep priority over a rule targeting the same channel.
 
+When the canvas size changes, absolute rule values follow the **target** layer's constraints.
+For example, moving from HD to UHD doubles X, Y, Width and Height on a layer set to **Scale**
+on both axes. Additive offsets stay unchanged. If members of a group need different values,
+Studio splits that property action into individual object actions.
+
 **Playout actions.** In **Then**, choose **Take**, **Update**, **Out** or **Clear** from the
 **Playout** section, then choose a **Lane**. Configure the lane and its templates in **Transitions**
 first. These actions use the same transition planner as Preview & Export and exported packages;
