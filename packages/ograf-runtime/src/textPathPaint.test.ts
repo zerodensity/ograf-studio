@@ -28,6 +28,45 @@ describe('SVG paint for gradient path glyphs', () => {
     ]);
     expect(Math.hypot(tilted.x2 - tilted.x1, tilted.y2 - tilted.y1)).toBeCloseTo(40);
   });
+  it('keeps a usable vector and both colours when the stops share one position', () => {
+    // SVG paints only the last colour along a vector without length, so the edge sits inside a full-length one.
+    for (const position of [0, 0.5, 1, 1.5]) {
+      for (const angle of [0, 30, 90]) {
+        const hard = svgLinearGradient(40, 20, angle, [
+          { color: 'red', offset: position },
+          { color: 'blue', offset: position },
+        ]);
+        const line = svgLinearGradient(40, 20, angle, [
+          { color: 'red', offset: 0 },
+          { color: 'blue', offset: 1 },
+        ]);
+        const dx = line.x2 - line.x1,
+          dy = line.y2 - line.y1;
+        expect(hard.x2 - hard.x1).toBeCloseTo(dx);
+        expect(hard.y2 - hard.y1).toBeCloseTo(dy);
+        expect(hard.stops.map((stop) => stop.color)).toEqual(['red', 'blue']);
+        for (const stop of hard.stops) {
+          expect(hard.x1 + dx * stop.offset).toBeCloseTo(line.x1 + dx * position);
+          expect(hard.y1 + dy * stop.offset).toBeCloseTo(line.y1 + dy * position);
+        }
+      }
+    }
+    // Stops too close together for SVG to tell apart are the same hard edge.
+    const near = svgLinearGradient(40, 20, 90, [
+      { color: 'red', offset: 0.5 },
+      { color: 'blue', offset: 0.5 + 1e-7 },
+    ]);
+    expect(near.x2 - near.x1).toBeCloseTo(40);
+    // Coincident stops inside a wider gradient leave its vector alone.
+    const inner = svgLinearGradient(40, 20, 90, [
+      { color: 'red', offset: 0 },
+      { color: 'red', offset: 0.5 },
+      { color: 'blue', offset: 0.5 },
+      { color: 'blue', offset: 1 },
+    ]);
+    expect([inner.x1, inner.x2]).toEqual([0, 40]);
+    expect(inner.stops.map((stop) => stop.offset)).toEqual([0, 0.5, 0.5, 1]);
+  });
   it('puts the baseline where Chromium paints it inside a line box with leading', () => {
     // Negative leading: 56px line, 53 + 14 content area; half-leading -5.5 floors to -6.
     expect(lineBoxBaseline(53, 14, 56)).toBe(47);

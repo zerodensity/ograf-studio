@@ -99,6 +99,8 @@ const baselineContexts = new WeakMap<Document, CanvasRenderingContext2D>();
  * A CSS linear gradient (angle, stop offsets as fractions of the gradient line) as an SVG
  * `userSpaceOnUse` vector. The CSS line runs through the box centre; stop offsets may lie outside
  * 0..1, which SVG cannot express, so the vector spans the stops and offsets are rescaled.
+ * Stops at (nearly) one position are a hard edge. A vector between them would have no length, and SVG
+ * then paints only the last colour, so the vector is one gradient line long and centred on them.
  */
 export function svgLinearGradient(
   width: number,
@@ -114,13 +116,15 @@ export function svgLinearGradient(
     startY = height / 2 - (dy * length) / 2;
   const first = Math.min(...stops.map((stop) => stop.offset));
   const last = Math.max(...stops.map((stop) => stop.offset));
-  const range = last - first || 1;
+  const hardEdge = last - first < 1e-3;
+  const range = hardEdge ? 1 : last - first;
+  const from = hardEdge ? (first + last - 1) / 2 : first;
   return {
-    x1: startX + dx * length * first,
-    y1: startY + dy * length * first,
-    x2: startX + dx * length * last,
-    y2: startY + dy * length * last,
-    stops: stops.map((stop) => ({ color: stop.color, offset: (stop.offset - first) / range })),
+    x1: startX + dx * length * from,
+    y1: startY + dy * length * from,
+    x2: startX + dx * length * (from + range),
+    y2: startY + dy * length * (from + range),
+    stops: stops.map((stop) => ({ color: stop.color, offset: (stop.offset - from) / range })),
   };
 }
 
