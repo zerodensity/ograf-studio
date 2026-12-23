@@ -1,9 +1,5 @@
 # <picture><source media="(prefers-color-scheme: dark)" srcset="apps/editor/src/assets/ebu-ograf-logo-mono-white.svg"><img src="docs/images/ograf-logo-colour.svg" alt="OGraf" width="119" height="40"></picture> Studio
 
-<p align="center">
-  <img src="docs/images/tvbeurope-best-of-show-ibc-2026.png" alt="TVBEurope Best of Show at IBC 2026 Winner" width="200">
-</p>
-
 <p align="center"><strong>OGraf Studio won TVBEurope’s Best of Show Award at IBC 2026.</strong></p>
 
 Create animated, data-driven broadcast graphics visually or with AI.
@@ -19,7 +15,7 @@ lower thirds, scoreboards, tickers, full-screen graphics and reusable templates.
 [Documentation](https://ografstudio.org/docs) ·
 [LinkedIn community](https://www.linkedin.com/groups/40618425/)
 
-[![OGraf Studio editing a headline ticker over a city skyline, with multilingual greetings, football scores, market charts and the keyframe timeline][ticker]][ticker]
+[![OGraf Studio editing a headline ticker over a city skyline, with multilingual greetings, football scores, market charts and the keyframe timeline. The TVBEurope Best of Show at IBC 2026 Winner badge sits on the picture.][ticker]][ticker]
 
 **Ticker Showcase · Newsroom Edition** shows five [tickers](docs/USER_GUIDE.md#native-ticker)
 at once. Multilingual greetings scroll in opposite directions above football scores, headlines
@@ -30,7 +26,7 @@ and market charts.
 | [![Six channel cards in Grid Arrange with Smart layout controls and keyframes][editor]][editor] | [![Atlas News lower third with the width curve and a selected keyframe][animation]][animation] | [![Signal Blue with breaking news in Preview and the current headline on Program][dock]][dock] |
 |                       [Modifier Examples](examples/modifier-examples.ogs)                       |                     [Atlas News Package](templates/atlas-news-package.ogs)                     |                            [Signal Blue](examples/signal-blue.ogs)                             |
 
-[ticker]: docs/images/ograf-studio-ticker.png
+[ticker]: docs/images/ograf-studio-ticker-award.png
 [editor]: docs/images/ograf-studio-editor.png
 [animation]: docs/images/ograf-studio-animation.png
 [dock]: docs/images/ograf-studio-dock.png
