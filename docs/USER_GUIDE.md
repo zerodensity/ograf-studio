@@ -605,11 +605,16 @@ member and choose **Current template** to export that member as HTML.
 
 Open the HTML file directly in a browser. It contains the graphic, assets, manifest and saved
 authoring prompt metadata. Expand **Authoring prompts** in the playout controls to read the saved
-prompts for each template. The preview provides playback,
-data and declared custom-action controls; coordinated graphics also provide lane controls. Each lane
-immediately shows only the selected template's exposed fields. Select another template to edit its
-fields. Changes to the selected **Next** template are staged
-until Take; untouched fields retain their state presets.
+prompts for each template. The preview provides playback, data and declared custom-action controls.
+
+- **Single template** — Use **Take In**, **Next**, **Back** and **Take Out**. The right and left
+  arrow keys step forward and back when you're outside a form field.
+- **Coordinated set** — Under **Playout transitions**, choose a template and click **Take** on
+  its lane. Use **Out** on that lane to remove it or **Clear All** to take every lane out with
+  its transition. The global step buttons and arrow shortcuts are unavailable. Each lane shows
+  the selected template's exposed fields. Edits to the **Next** template are staged until its
+  **Take**. Untouched fields retain their presets.
+
 The preview starts with its controls hidden. Right-click the graphic or press **D** to open them.
 Dock the controls to the left or right and the graphic fits the remaining space. Entering fullscreen
 hides the controls for an unobstructed output.
@@ -621,7 +626,7 @@ and toggle EBU R95 action-safe and title-safe guides. Backgrounds and guides aff
 only; they do not change the exported graphic. **Fullscreen** and **Escape** enter and leave fullscreen.
 The normal OGraf manifest, graphic module and packaged assets remain available for playout.
 With automatic playback, image sequence layers hold their first image while the graphic loads.
-By default they start on **Take In** and keep playing across Steps.
+By default they start on **Take In** or a coordinated lane's **Take** and keep playing across Steps.
 
 - To start a sequence later, drag its start marker on the image sequence's layer row in the Timeline,
   or enter an exact **Auto start frame** in Properties. The first image holds until that frame.
@@ -2015,7 +2020,8 @@ coordinated set in a browser. You can also use **Export package…** or **Downlo
 Transitions tab's toolbar. Apply or discard any unapplied transition draft before exporting. Studio
 snapshots current edits and certifies the exact package before saving.
 
-The exported graphic starts Off. Its public data is a `slots` object: each slot contains a
+The standalone HTML controls take individual lanes and offer **Clear All**. In an OGraf host,
+the exported graphic starts Off. Its public data is a `slots` object. Each slot contains a
 `stateId` and that template's `data`; the empty string `""` selects Off. The manifest supplies default selections and typed data
 schemas. Standard **play** takes the selected states; **stop** takes all slots Out. Updating data
 on an active slot requests its next appearance through the same transition planner.

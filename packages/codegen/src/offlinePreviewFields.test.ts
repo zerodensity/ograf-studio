@@ -110,7 +110,7 @@ function setupAction(schema: Record<string, unknown>) {
   const say = vi.fn();
   const actionSource = runtime.slice(
     runtime.indexOf('  function showActions()'),
-    runtime.indexOf('  async function stageOfflineLaneDraftsForPlay()'),
+    runtime.indexOf('  async function cleanup()'),
   );
   const render = runInNewContext(`${source}\n${actionSource}\nshowActions`, {
     document: doc,

@@ -91,7 +91,7 @@ describe('offline coordinated lane UI', () => {
           fn(snapshot);
         },
       },
-      manifest: { customActions: [] },
+      manifest: { customActions: [{ id: 'transition.clear' }] },
       stateSchemas: {
         headline: {
           a: { default: { shared: 'A default' }, properties: { shared: { type: 'string' } } },
@@ -101,7 +101,7 @@ describe('offline coordinated lane UI', () => {
           },
         },
       },
-      laneForms: new Map(),
+      laneRefreshers: [],
       playoutMutations: 0,
       heading: (parent: ElementStub) => parent.appendChild(new ElementStub('section')),
       button: (label: string, callback: () => void) => {
@@ -147,6 +147,8 @@ describe('offline coordinated lane UI', () => {
       { slots: { headline: { stateId: 'a' } } },
     );
     const group = lanes.children[0]!;
+    // Clear All lives in the transport, even when the host also supports transition.clear.
+    expect(group.children).toHaveLength(1);
     const lane = group.children[0]!;
     const row = lane.children[1]!;
     const section = lane.children[2]!;
