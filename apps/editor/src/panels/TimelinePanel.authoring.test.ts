@@ -63,7 +63,6 @@ beforeEach(() => {
     currentFrame: 0,
     durationFrames: 250,
     autoKeyframe: false,
-    pauseAtOgrafSteps: false,
     controller: { seek: vi.fn(), play: vi.fn(), pause: vi.fn(), stop: vi.fn() },
   });
 });
@@ -105,6 +104,9 @@ describe('Timeline authoring controls', () => {
     expect(step![1]).not.toContain('disabled');
     expect(key![1]).not.toContain('disabled');
     expect(html).toContain('aria-label="Current time"');
+    expect(html).toMatch(
+      /<input[^>]*type="checkbox"[^>]*checked=""[^>]*><span>Stop at Steps<\/span>/,
+    );
     expect(html).toContain('aria-pressed="true" title="Show keyframe tracks">Keys');
     expect(html).not.toContain('aria-label="Animation graph editor"');
     expect(html).not.toContain('aria-label="Resize timeline and animation curve"');

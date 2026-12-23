@@ -349,6 +349,7 @@ describe('unified settings scopes and saved documents', () => {
     });
     useWorkspaceStore.getState().updateEditorPreferences({
       durationUnit: 'timecode',
+      pauseAtOgrafSteps: false,
       assistantContext: {
         contextWindowTokens: 131_072,
         maxHistoryTokens: 32_768,
@@ -369,6 +370,7 @@ describe('unified settings scopes and saved documents', () => {
       restoreDetached: false,
     });
     expect(restoredProfile.editorPreferences?.durationUnit).toBe('timecode');
+    expect(restoredProfile.editorPreferences?.pauseAtOgrafSteps).toBe(false);
     expect(restoredProfile.editorPreferences?.exportDefaults).toEqual({
       scope: 'template',
       format: 'html',
@@ -394,6 +396,7 @@ describe('unified settings scopes and saved documents', () => {
       expect(text).not.toContain('Settings isolation workspace');
       expect(text).not.toContain('ograf-studio-workspaces');
       expect(text).not.toContain('assistantContext');
+      expect(text).not.toContain('pauseAtOgrafSteps');
       expect(text).not.toContain('exportDefaults');
     }
     const set = await openProjectSetArchive(archiveBytes);

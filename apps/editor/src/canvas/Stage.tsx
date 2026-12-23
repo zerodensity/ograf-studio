@@ -1286,9 +1286,10 @@ export function Stage({ style }: { style?: CSSProperties }) {
         shaderPreviewClock.play(performance.now());
         setPlaying(true);
         const current = tl.frame();
-        const nextStep = useTimelineStore.getState().pauseAtOgrafSteps
-          ? nextOgrafStepFrame(composition, current)
-          : undefined;
+        const nextStep =
+          useWorkspaceStore.getState().editorPreferences.pauseAtOgrafSteps !== false
+            ? nextOgrafStepFrame(composition, current)
+            : undefined;
         if (nextStep === undefined) {
           tl.play();
           return;

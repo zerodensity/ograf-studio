@@ -2315,9 +2315,10 @@ transform**, property-track keys, double-click/context-menu inserts, loop keys a
 with Auto-keyframe off. With a property selected, the key button adds a key for that property;
 **Key transform** deliberately captures all transform properties.
 
-Timeline Play is continuous by default. Enable **Stop at Steps** for playout rehearsal, where
-playback waits at each OGraf Step for another Play. This preference does not change exported
-playout behavior. With the timeline focused, **Space** toggles play/pause and **Left/Right Arrow**
+**Stop at Steps** is on by default. Timeline playback pauses at each OGraf Step. Press **Play**
+to continue, or uncheck **Stop at Steps** for continuous playback. Studio remembers your choice
+across projects and restarts. It has no effect on exported graphics.
+With the timeline focused, **Space** toggles play/pause and **Left/Right Arrow**
 steps one frame; **Ctrl/Cmd+Left/Right** jumps to a neighboring keyframe.
 
 The **Current time** field accepts seconds, milliseconds, frames and timecode, such as **1s**,

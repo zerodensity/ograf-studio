@@ -11,7 +11,6 @@ interface TimelineState {
   /** Playhead position in frames (may be fractional mid-scrub/playback), kept live for the ruler UI. */
   currentFrame: number;
   isPlaying: boolean;
-  pauseAtOgrafSteps: boolean;
   autoKeyframe: boolean;
   /** Explicit designer intent; ordinary playhead edits never silently offset existing motion. */
   editScope: 'playhead' | 'whole-animation';
@@ -22,7 +21,6 @@ interface TimelineState {
   controller: TimelineController | null;
   setCurrentFrame: (frame: number) => void;
   setPlaying: (isPlaying: boolean) => void;
-  setPauseAtOgrafSteps: (pauseAtOgrafSteps: boolean) => void;
   setAutoKeyframe: (autoKeyframe: boolean) => void;
   setEditScope: (editScope: 'playhead' | 'whole-animation') => void;
   setDurationFrames: (frames: number) => void;
@@ -35,7 +33,6 @@ interface TimelineState {
 export const useTimelineStore = create<TimelineState>((set, get) => ({
   currentFrame: 0,
   isPlaying: false,
-  pauseAtOgrafSteps: false,
   autoKeyframe: false,
   editScope: 'playhead',
   durationFrames: 0,
@@ -43,7 +40,6 @@ export const useTimelineStore = create<TimelineState>((set, get) => ({
   controller: null,
   setCurrentFrame: (frame) => set({ currentFrame: frame }),
   setPlaying: (isPlaying) => set({ isPlaying }),
-  setPauseAtOgrafSteps: (pauseAtOgrafSteps) => set({ pauseAtOgrafSteps }),
   setAutoKeyframe: (autoKeyframe) => set({ autoKeyframe }),
   setEditScope: (editScope) => set({ editScope }),
   setDurationFrames: (frames) => set({ durationFrames: frames }),
