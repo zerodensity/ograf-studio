@@ -466,6 +466,6 @@ modifiers; Operator controls are exposed fields; component masters and uses are 
 - Read [references/visual-rules.md](./references/visual-rules.md) before authoring rules: triggers,
   keyboard shortcuts, conditions, cross-layer targets, delays, and transitions.
 - Read [references/functions.md](./references/functions.md) for reusable calculations, state logic,
-  games, explicit data/action mappings, isolated execution, and standalone realtime limits.
+  games, explicit data/action mappings, isolation, and real-time limits in templates and sets.
 - Read [references/layer-motion.md](./references/layer-motion.md) for Animate In/Out presets and
   their ordinary-keyframe MCP operation.

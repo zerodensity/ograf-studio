@@ -8,6 +8,7 @@ import {
   type UpdateMotionSample,
 } from './updateMotion';
 import { inheritTickerPlayback, tickerReadinessScope } from './tickerRendering';
+import { createLogicFunctionRuntime } from './logicFunctionRuntime';
 import { LoopPlaybackController } from './loopPlayback';
 import { RealtimeImageSequenceClock } from './imageSequencePlayback';
 import { compositionHasBackdropBlur, setCompositionBackdropRoot } from './backdropEffectRendering';
@@ -195,6 +196,9 @@ export interface TransitionLogicMount {
   /** Apply data still waiting for its layers to leave, and end their motion now. */
   finishUpdate?(frame: number): void;
   setOnAir(onAir: boolean, frame: number): void;
+  /** Out freezes interactive state even while the outgoing pixels are still fading. */
+  stopFunctions?(): void;
+  rebindFunctions?(): Promise<void>;
   handleKeyboardInput?(
     trigger: import('./runtimeKeyboard').RuntimeKeyboardTrigger,
     input: import('@ograf-editor/scene-model').VisualRuleKeyboardInput,
@@ -213,7 +217,9 @@ export interface TransitionLogicMount {
     frame: number,
     skipAnimation?: boolean,
     executeTimer?: boolean,
-  ): void;
+    payload?: unknown,
+    depth?: number,
+  ): void | Promise<void>;
   settleText(): void;
   waitReady(): Promise<void>;
   render(
@@ -296,6 +302,8 @@ export function mountTransitionLogicComposition(options: {
   scheduleRule?(work: TransitionLogicRuleWork): void;
   /** Commit rule-driven data to the owning selection without replacing its animated DOM. */
   ruleDataChanged?(patch: Record<string, unknown>, frame: number): void;
+  /** Function writes belong to this snapshot only, never to a staged or subsequent Take. */
+  functionDataChanged?(patch: Record<string, unknown>, frame: number): void;
   captureSharedPointer?(
     input: SharedGraphicPointerEdge,
     event: MouseEvent,
@@ -414,6 +422,11 @@ export function mountTransitionLogicComposition(options: {
   const unbindTimerAlarms: Array<() => void> = [];
   const canonicalClocks = new Map<string, { mount: TransitionLogicMount; sourceLayerId: string }>();
   let onAir = false;
+  let functions: ReturnType<typeof createLogicFunctionRuntime> | undefined;
+  let startingFunctions: Promise<void> | undefined;
+  let preparedOutputs: Record<string, unknown> | undefined;
+  // Preserve the worker's action-depth limit across asynchronous Function → Rule → Function calls.
+  let functionDepth = 0;
   const imageSequenceClock = new RealtimeImageSequenceClock();
   let everActivated = false;
   let dataActivated = false;
@@ -469,6 +482,7 @@ export function mountTransitionLogicComposition(options: {
   const sharedPointerEdges = new Map<string, (input: SharedGraphicPointerEdge) => boolean>();
   const updatePointer = (pointer: RuntimePointerPosition | null) => {
     if (disposed) return;
+    functions?.pointerChanged(onAir ? pointer : null);
     const fired = rules.pointerChanged(onAir ? pointer : null, data);
     if (pointer && !rules.hasMouseConditions) return;
     const timestamp = (currentFrame * 1000) / descriptor.frameRate;
@@ -490,8 +504,13 @@ export function mountTransitionLogicComposition(options: {
         })
       : () => {};
 
-  function scheduleRules(fired: FiredRuntimeVisualRule[], frame: number, pointer = false): void {
-    if (!options.scheduleRule) return;
+  function scheduleRules(
+    fired: FiredRuntimeVisualRule[],
+    frame: number,
+    pointer = false,
+    depth = functionDepth,
+  ): void {
+    if (!options.scheduleRule || !fired.length) return;
     const captured = structuredClone(data);
     for (const entry of fired) {
       const at = frame + (entry.rule.delayFrames ?? 0);
@@ -529,7 +548,9 @@ export function mountTransitionLogicComposition(options: {
           rules.update(data, (at * 1000) / descriptor.frameRate);
           rules.publish((at * 1000) / descriptor.frameRate);
           for (const layer of descriptor.layers) refreshContent(layer, layerEls.get(layer.id)!);
-          for (const actionId of actionIds) mount.customAction!(actionId, at);
+          // Asynchronous worker failures are reported by the Function runtime.
+          for (const actionId of actionIds)
+            void mount.customAction!(actionId, at, false, true, undefined, depth)?.catch(() => {});
           Object.assign(captured, data);
           return commands;
         },
@@ -746,6 +767,7 @@ export function mountTransitionLogicComposition(options: {
     rules.publish((frame * 1000) / descriptor.frameRate);
     for (const layer of descriptor.layers) refreshContent(layer, layerEls.get(layer.id)!);
     if (onAir) scheduleRules(fired, frame);
+    functions?.dataChanged(previous, data);
   }
 
   /** The layers an update moves and how. Layers that only read the data in a Rule stay at rest. */
@@ -1436,6 +1458,14 @@ export function mountTransitionLogicComposition(options: {
       if (next) imageSequenceClock.start((frame * 1000) / descriptor.frameRate);
       else imageSequenceClock.reset();
       if (next) everActivated = true;
+      if (functions) {
+        if (next) {
+          if (preparedOutputs) options.functionDataChanged?.(preparedOutputs, frame);
+          preparedOutputs = undefined;
+          startingFunctions = functions.setOnAir(true);
+          void startingFunctions.catch(() => {});
+        } else mount.stopFunctions?.();
+      }
       for (const clock of clocks.values()) {
         if (clock.onAir === next) continue;
         clock.onAir = next;
@@ -1497,7 +1527,7 @@ export function mountTransitionLogicComposition(options: {
         frame,
       );
     },
-    customAction(actionId, frame, skipAnimation = false, executeTimer = true) {
+    customAction(actionId, frame, skipAnimation = false, executeTimer = true, payload, depth = 0) {
       if (disposed || !onAir) return;
       currentFrame = frame;
       const clockAction = executeTimer ? parseClockTimerActionId(actionId) : null;
@@ -1551,7 +1581,12 @@ export function mountTransitionLogicComposition(options: {
           }
         }
       sampleTimerAlarms(frame);
-      scheduleRules(rules.eventFired('custom-action', data, { eventId: actionId }), frame);
+      scheduleRules(
+        rules.eventFired('custom-action', data, { eventId: actionId }),
+        frame,
+        false,
+        depth,
+      );
       for (const layer of descriptor.layers) {
         const resolved = content.get(layer.id);
         if (resolved?.type !== 'text' || resolved.clock) continue;
@@ -1563,6 +1598,15 @@ export function mountTransitionLogicComposition(options: {
         );
         settledTexts.delete(layer.id);
         if (textStarts.get(layer.id) !== frame) previousText.delete(layer.id);
+      }
+      if (functions) {
+        // A command immediately after a cut must follow play. Emitted actions already run
+        // inside that queue and must not wait for their own parent invocation.
+        const send = async () => {
+          if (!depth) await startingFunctions;
+          if (!disposed && onAir) await functions?.customAction(actionId, payload, depth);
+        };
+        return send();
       }
     },
     settleText() {
@@ -1921,6 +1965,7 @@ export function mountTransitionLogicComposition(options: {
       canonicalClocks.clear();
       if (disposed) return;
       disposed = true;
+      functions?.dispose();
       const update = dataUpdate;
       dataUpdate = null;
       for (const resolve of update?.waiters ?? []) resolve();
@@ -1954,7 +1999,51 @@ export function mountTransitionLogicComposition(options: {
     mountContent();
     setLottieDeterministicRendering(root, Boolean(options.deterministic));
     mount.render(options.startFrame, [], false);
+    const definitions = descriptor.functions?.filter((fn) => fn.enabled);
+    if (definitions?.length) {
+      // Prepare the sandbox and its initial values off air. Only a committed Take can
+      // start ticks, deliver actions or publish those values to the lane.
+      functions = createLogicFunctionRuntime({
+        host,
+        definitions,
+        readData: () => data,
+        commitData(patch, depth, context) {
+          if (disposed || (everActivated && !context.onAir)) return;
+          functionDepth = depth + 1;
+          try {
+            mount.setData({ ...(dataUpdate?.pending?.data ?? data), ...patch }, currentFrame);
+          } finally {
+            functionDepth = 0;
+          }
+          if (onAir) options.functionDataChanged?.(patch, currentFrame);
+          else preparedOutputs = { ...preparedOutputs, ...patch };
+        },
+        invokeAction(id, payload, depth) {
+          return mount.customAction?.(id, currentFrame, false, true, payload, depth);
+        },
+        media: () => null,
+        onError(error) {
+          if (disposed) return;
+          const EventClass = host.ownerDocument.defaultView?.CustomEvent ?? CustomEvent;
+          host.dispatchEvent(
+            new EventClass('ograf-function-error', {
+              detail: { message: error.message },
+              bubbles: true,
+              composed: true,
+            }),
+          );
+        },
+      });
+      mount.stopFunctions = () => {
+        void functions?.setOnAir(false).catch(() => {});
+      };
+      mount.rebindFunctions = () => {
+        functions!.rebindOwnerDocument();
+        return functions!.ready;
+      };
+    }
     mount.ready = (async () => {
+      if (functions) await functions.ready;
       await mount.waitReady();
     })();
   } catch (cause) {

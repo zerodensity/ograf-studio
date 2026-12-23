@@ -296,6 +296,9 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     dispose: (entry) => entry.mount.dispose(),
   });
   #mountBindings = new WeakMap<TransitionLogicMount, { selection: TransitionLogicSelection }>();
+  // Function output is live picture data. Keep the operator's inputs separate so a fresh
+  // Take retains the chosen preset without resuming the previous instance's last tick.
+  #functionInputs = new WeakMap<TransitionLogicMount, Record<string, unknown>>();
   #probeCacheEntries = new WeakMap<TransitionLogicMount, CachedPreparedInstance>();
   #probeReleases = new Set<CachedPreparedInstance>();
   #warmCancel: (() => void) | null = null;
@@ -565,13 +568,17 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     const generation = this.#generation;
     void Promise.all(
       [
-        ...this.#mounts.values(),
-        ...this.#shared.values(),
-        ...[...this.#prepared.values()].flatMap((entry) => [
-          ...(entry.mount ? [entry.mount] : []),
-          ...entry.shared,
+        ...new Set([
+          ...this.#mounts.values(),
+          ...this.#shared.values(),
+          ...[...this.#prepared.values(), ...(this.#playBatch?.resources.values() ?? [])].flatMap(
+            (entry) => [...(entry.mount ? [entry.mount] : []), ...entry.shared],
+          ),
         ]),
-      ].map((mount) => mount.waitReady()),
+      ].map(async (mount) => {
+        await mount.rebindFunctions?.();
+        return mount.waitReady();
+      }),
     ).catch((cause: unknown) => {
       if (!this.#loaded || generation !== this.#generation) return;
       this.#renderError = cause instanceof Error ? cause : new Error(String(cause));
@@ -1436,6 +1443,24 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     });
   }
 
+  #inputData(selection: TransitionLogicSelection): Record<string, unknown> {
+    const mount = this.#mounts.get(snapshotKey(selection));
+    return (mount && this.#functionInputs.get(mount)) ?? selection.data;
+  }
+
+  /** Keep resolved operator fields, including resource paths, separate from replay output. */
+  #patchedInputs(
+    selection: TransitionLogicSelection,
+    patch: Record<string, unknown>,
+    resolved: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const inputs = this.#inputData(selection);
+    if (inputs === selection.data) return resolved;
+    const result = { ...inputs };
+    for (const key of Object.keys(patch)) result[key] = resolved[key];
+    return result;
+  }
+
   #samePlaySelection(
     session: TransitionLogicSession,
     slotId: string,
@@ -1448,7 +1473,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     return (
       stateId !== null &&
       incoming?.stateId === stateId &&
-      JSON.stringify(incoming.data) === JSON.stringify(data)
+      JSON.stringify(this.#inputData(incoming)) === JSON.stringify(data)
     );
   }
 
@@ -2031,7 +2056,12 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       const local = template.descriptor.layers.some(
         (layer) => !template.sharedLayers.some((link) => link.layerId === layer.id),
       );
-      if (local && active?.stateId !== state.id) {
+      // Speculative cache warmup must never execute a template's Function source.
+      if (
+        local &&
+        active?.stateId !== state.id &&
+        !template.descriptor.functions?.some((fn) => fn.enabled)
+      ) {
         const key = this.#instanceKey(selection);
         candidates.set(key, {
           key,
@@ -2226,6 +2256,11 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
         scheduleRule: (work) => this.#queueRule(`template:${template.id}`, mount, work),
         ruleDataChanged: (patch, frame) =>
           this.#patchSelectionData(slotId, snapshotKey(binding.selection), patch, frame),
+        functionDataChanged: (patch, frame) => {
+          const key = snapshotKey(binding.selection);
+          if (this.#mounts.get(key) === mount)
+            this.#patchSelectionData(slotId, key, patch, frame, false, 'function');
+        },
         captureSharedPointer: (input, event, position) =>
           this.#sharedInput.pointer(
             { ...input, target: { ...input.target, slotId, stateId: binding.selection.stateId } },
@@ -2267,29 +2302,38 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     return mount;
   }
 
-  /** Local Rules update the selected data in place; they do not create an Update transition. */
+  /** Local Rules and Functions patch a snapshot without requesting another transition. */
   #patchSelectionData(
     slotId: string,
     key: string,
     patch: Record<string, unknown>,
     frame = this.#frame,
     skipAnimation = false,
-    inPlace?: { motion: TransitionLogicUpdateMotion | undefined },
+    change?:
+      | { motion: TransitionLogicUpdateMotion | undefined; inputs: Record<string, unknown> }
+      | 'function',
   ): void {
+    const inPlace = change === 'function' ? undefined : change;
+    const mount = this.#mounts.get(key);
     const slot = this.#session!.slots[slotId]!;
     const current = slot.pending?.selection ?? slot.transition?.to ?? slot.settled;
-    let updated: TransitionLogicSelection | null = null;
-    const replace = (
-      selection: TransitionLogicSelection | null,
-    ): TransitionLogicSelection | null => {
-      if (!selection || snapshotKey(selection) !== key) return selection;
-      // A Take names the whole data set, so an in-place one replaces rather than merges.
-      updated = {
-        ...selection,
-        data: inPlace ? jsonCopy(patch) : { ...selection.data, ...jsonCopy(patch) },
-      };
-      return updated;
+    const matches = (selection?: TransitionLogicSelection | null) =>
+      !!selection && snapshotKey(selection) === key;
+    const original = [
+      slot.settled,
+      slot.transition?.to,
+      slot.transition?.from,
+      slot.pending?.selection,
+    ].find(matches);
+    if (!original) return;
+    if (change === 'function' && mount && !this.#functionInputs.has(mount))
+      this.#functionInputs.set(mount, original.data);
+    const updated = {
+      ...original,
+      data: inPlace ? jsonCopy(patch) : { ...original.data, ...jsonCopy(patch) },
     };
+    const replace = (selection: TransitionLogicSelection | null) =>
+      matches(selection) ? updated : selection;
     const next = {
       ...slot,
       desired: replace(slot.desired),
@@ -2305,24 +2349,22 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
         ? { ...slot.pending, selection: replace(slot.pending.selection) }
         : null,
     };
-    if (!updated) return;
     this.#session = { ...this.#session!, slots: { ...this.#session!.slots, [slotId]: next } };
     for (const cache of this.#sharedDataCache.values()) cache.delete(key);
-    const synchronized = [
-      next.settled,
-      next.transition?.to,
-      next.transition?.from,
-      next.pending?.selection,
-    ].find((selection) => selection && snapshotKey(selection) === key);
-    if (synchronized) {
-      const mount = this.#mounts.get(key);
-      if (inPlace?.motion) mount?.setData(synchronized.data, frame, skipAnimation, inPlace.motion);
-      else mount?.setData(synchronized.data, frame, skipAnimation);
+    // The renderer already applied this output. It must not feed back into operator
+    // controls or the preset cache, or force a synchronous publication on every tick.
+    if (change === 'function') return;
+    if (mount) {
+      const inputs = this.#functionInputs.get(mount);
+      if (inputs) this.#functionInputs.set(mount, inPlace?.inputs ?? { ...inputs, ...patch });
+      const { data } = updated;
+      if (inPlace?.motion) mount.setData(data, frame, skipAnimation, inPlace.motion);
+      else mount.setData(data, frame, skipAnimation);
     }
     if (current && snapshotKey(current) === key) {
-      const selected = replace(current)!;
-      this.#controls.slots[slotId] = { stateId: selected.stateId, data: jsonCopy(selected.data) };
-      this.#retainedData.set(selected.stateId, jsonCopy(selected.data));
+      const inputs = this.#inputData(updated);
+      this.#controls.slots[slotId] = { stateId: current.stateId, data: jsonCopy(inputs) };
+      this.#retainedData.set(current.stateId, jsonCopy(inputs));
     }
     this.#publish(true);
   }
@@ -2808,6 +2850,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           );
         plans.set(effect.slotId, effect.plan);
         this.#armFrameCues(effect.plan);
+        if (effect.plan.from) this.#mounts.get(snapshotKey(effect.plan.from))?.stopFunctions?.();
         if (effect.plan.to) {
           const key = snapshotKey(effect.plan.to);
           this.#starts.set(key, effect.plan.startFrame);
@@ -3240,7 +3283,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       (stateId === null
         ? currentSlot.settled === null
         : currentSlot.settled?.stateId === stateId &&
-          JSON.stringify(currentSlot.settled.data) === JSON.stringify(resolved))
+          JSON.stringify(this.#inputData(currentSlot.settled)) === JSON.stringify(resolved))
     ) {
       return;
     }
@@ -3481,8 +3524,19 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
     if (!selection) return false;
     const generation = this.#generation;
     const state = this.#definition!.states.find((entry) => entry.id === stateId)!;
-    const data = jsonCopy({ ...state.dataDefaults, ...resolved });
-    if (JSON.stringify(selection.data) === JSON.stringify(data)) return true;
+    const inputs = jsonCopy({ ...state.dataDefaults, ...resolved });
+    const before = this.#inputData(selection);
+    if (JSON.stringify(before) === JSON.stringify(inputs)) return true;
+    // Do not reset a running score or replay when the operator changes another field.
+    const liveData = (active: TransitionLogicSelection) => {
+      if (before === active.data) return inputs;
+      const data = { ...active.data };
+      for (const key of Object.keys(before)) if (!Object.hasOwn(inputs, key)) delete data[key];
+      for (const [key, value] of Object.entries(inputs))
+        if (JSON.stringify(before[key]) !== JSON.stringify(value)) data[key] = value;
+      return data;
+    };
+    let data = liveData(selection);
     // Causes are read now, because awaiting resources leaves the Rule's causal scope.
     const causes = [...this.#activeRuleCause];
     const pointer = this.#activePointerRule;
@@ -3502,8 +3556,9 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           // value that is not on air.
           const onAir = this.#inPlaceSelection(slotId, stateId, false);
           if (onAir) {
-            this.#controls.slots[slotId] = { stateId: onAir.stateId, data: jsonCopy(onAir.data) };
-            this.#retainedData.set(onAir.stateId, jsonCopy(onAir.data));
+            const previous = this.#inputData(onAir);
+            this.#controls.slots[slotId] = { stateId: onAir.stateId, data: jsonCopy(previous) };
+            this.#retainedData.set(onAir.stateId, jsonCopy(previous));
             this.#publish(true);
           }
           throw cause;
@@ -3516,6 +3571,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           this.#validateActivation(slotId, stateId);
           return false;
         }
+        data = liveData(selection);
       }
       const key = snapshotKey(selection);
       const slot = this.#session!.slots[slotId]!;
@@ -3531,10 +3587,10 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
           : { fallbackFrames: recipe.durationFrames > 1 ? recipe.durationFrames : 0 };
       this.#rulePreparationCount++;
       try {
-        this.#patchSelectionData(slotId, key, data, this.#frame, skipAnimation, { motion });
+        this.#patchSelectionData(slotId, key, data, this.#frame, skipAnimation, { motion, inputs });
         release?.();
         release = undefined;
-        this.#retainedData.set(selection.stateId, jsonCopy(data));
+        this.#retainedData.set(selection.stateId, jsonCopy(inputs));
         if (!causes.length || pointer)
           this.#record(
             {
@@ -3632,6 +3688,13 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       )
         throw new Error('Replay clock epoch must be a finite JavaScript date timestamp.');
       this.#descriptor = jsonCopy(this.transitionDescriptor);
+      if (
+        params.renderType !== 'realtime' &&
+        this.#descriptor.templates.some(({ descriptor }) =>
+          descriptor.functions?.some((fn) => fn.enabled),
+        )
+      )
+        throw new Error('Template Functions require real-time interactive playback.');
       this.#hasFrameCues = this.#descriptor.templates.some(
         (template) => !!template.descriptor.frameCues?.length,
       );
@@ -3904,6 +3967,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       };
       const generation = this.#generation;
       let selection: TransitionLogicSelection;
+      let patch: Record<string, unknown>;
       let data: Record<string, unknown>;
       let release: (() => void) | undefined;
       try {
@@ -3924,7 +3988,7 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
             throw new Error(
               'The on-air state changed. Patch the current state or omit the state guard.',
             );
-          const patch = external
+          patch = external
             ? this.#externalStateData(onAir.stateId, payload.data, onAir.data)
             : boundedPatchData(payload.data);
           selection = onAir;
@@ -3947,15 +4011,17 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
       }
       this.#rulePreparationCount++;
       try {
+        const controlData = this.#patchedInputs(selection, patch, data);
         this.#patchSelectionData(
           payload.slotId,
           snapshotKey(selection),
           data,
           this.#frame,
           Boolean(params.skipAnimation),
+          { motion: undefined, inputs: controlData },
         );
         release?.();
-        this.#retainedData.set(selection.stateId, jsonCopy(data));
+        this.#retainedData.set(selection.stateId, jsonCopy(controlData));
         this.#record({ type: 'customAction', params }, this.#frame);
         // Render selects the actual owner of global shared sources. Never transiently write
         // a losing lane's data and fire Rules before replacing it with the winning lane again.
@@ -3992,40 +4058,59 @@ export abstract class CoordinatedGraphicElement extends HTMLElement implements G
         throw new Error(
           `Unknown template custom action ${payload.actionId} in lane ${payload.slotId}.`,
         );
+      const generation = this.#generation;
+      const key = snapshotKey(selection);
+      const owner = this.#mounts.get(key);
+      const stillCurrent = () => {
+        this.#assertLive(generation);
+        const lane = this.#session!.slots[payload.slotId]!;
+        const active = lane.transition ? lane.transition.to : lane.settled;
+        return active && snapshotKey(active) === key && this.#mounts.get(key) === owner;
+      };
+      let input: Record<string, unknown> | undefined;
       if (payload.data) {
-        const data = this.resolveTemplateData(template.id, {
-          ...selection.data,
-          ...(external
-            ? this.#externalStateData(selection.stateId, payload.data, selection.data)
-            : dataRecord(payload.data)),
-        });
-        this.#patchSelectionData(payload.slotId, snapshotKey(selection), data);
-        this.#mounts
-          .get(snapshotKey(selection))
-          ?.setData(data, this.#frame, Boolean(params.skipAnimation));
+        input = external
+          ? this.#externalStateData(selection.stateId, payload.data, selection.data)
+          : dataRecord(payload.data);
+        const data = this.resolveTemplateData(template.id, { ...selection.data, ...input });
+        this.#patchSelectionData(
+          payload.slotId,
+          key,
+          data,
+          this.#frame,
+          Boolean(params.skipAnimation),
+          { motion: undefined, inputs: this.#patchedInputs(selection, input, data) },
+        );
         this.#render(this.#frame);
         await this.#readyVisible();
+        if (!stillCurrent()) return { statusCode: 200 };
       }
       const mounts = new Set<TransitionLogicMount>([
         ...(timerRoutes?.keys() ?? []),
-        ...[this.#mounts.get(snapshotKey(selection))].filter(
-          (mount): mount is TransitionLogicMount => !!mount,
-        ),
+        ...(owner ? [owner] : []),
         ...template.sharedLayers.flatMap((link) => {
           const mount = this.#shared.get(link.instanceId);
           return mount && this.#activeShared.has(mount) ? [mount] : [];
         }),
       ]);
+      const pending: Promise<void>[] = [];
       for (const mount of mounts) {
         const target = timerRoutes?.get(mount);
-        if (timerRoutes && !target)
-          mount.customAction?.(payload.actionId, this.#frame, Boolean(params.skipAnimation), false);
-        else
-          mount.customAction?.(
-            target ?? payload.actionId,
-            this.#frame,
-            Boolean(params.skipAnimation),
-          );
+        const args = [
+          target ?? payload.actionId,
+          this.#frame,
+          Boolean(params.skipAnimation),
+        ] as const;
+        let result: void | Promise<void>;
+        if (input && mount === owner && template.descriptor.functions?.length)
+          result = mount.customAction?.(...args, !timerRoutes || !!target, input);
+        else if (timerRoutes && !target) result = mount.customAction?.(...args, false);
+        else result = mount.customAction?.(...args);
+        if (result) pending.push(result);
+      }
+      if (pending.length) {
+        await Promise.all(pending);
+        if (!stillCurrent()) return { statusCode: 200 };
       }
       this.#record({ type: 'customAction', params }, this.#frame);
       this.#render(this.#frame);
