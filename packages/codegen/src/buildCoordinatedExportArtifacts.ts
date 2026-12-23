@@ -283,8 +283,6 @@ export function coordinatedVisualRuleIssues(rule: LayerVisualRule): string[] {
 /** Coordinated lifecycle playback uses the first on-air Step; reject unsupported later-step actions. */
 function coordinatedCompositionErrors(composition: Composition): string[] {
   const errors: string[] = [];
-  if (composition.functions?.length)
-    errors.push('Functions require standalone real-time export and cannot be coordinated yet.');
   const hold = composition.keyframes.find((key) => key.role === 'step')?.id;
   if (composition.mediaCues.length)
     errors.push('Media cues require standalone template playout and cannot be coordinated yet.');
@@ -900,7 +898,9 @@ function operatorReadme(
     '',
     'Automatic count-up/count-down timers expose their existing clock:<encoded layer ID>:start, :pause, :reset and :restart actions through template.action. Start continues from the current value; Pause holds it; Reset returns to the initial value and stops; Restart returns to the initial value and runs. Manual count-up/count-down timers expose Reset and Restart to rearm alarms without changing the bound value; Start and Pause are omitted because only external updates advance the feed. Commands reach retained shared timers and every live runtime-collection row without restarting unrelated timers. System clocks keep reading their time source and are omitted from timer controls.',
     '',
-    'For non-real-time output, setActionsSchedule records OGraf actions with millisecond timestamps and goToTime evaluates the complete schedule deterministically. Send image/media URLs as absolute URLs or package-relative resource paths from this archive; paths are resolved against main.js, including nested data fields and scheduled actions.',
+    descriptor.templates.some((template) => template.descriptor.functions?.length)
+      ? 'This package uses Functions and requires real-time playback. Send template.action with the on-air slotId and the actionId listed for that state. Each template runs its own Functions. Send image and media URLs as absolute URLs or paths relative to main.js.'
+      : 'For non-real-time output, setActionsSchedule records OGraf actions with millisecond timestamps and goToTime evaluates the complete schedule deterministically. Send image/media URLs as absolute URLs or package-relative resource paths from this archive; paths are resolved against main.js, including nested data fields and scheduled actions.',
     '',
     '## Default selections',
     '',

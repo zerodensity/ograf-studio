@@ -2662,7 +2662,7 @@ export function validateProject(project: Project): ProjectValidationResult {
     for (const composition of project.compositions) {
       if (composition.functions?.length)
         errors.push(
-          `Composition "${composition.name}" uses Functions, which require standalone real-time playback and cannot declare non-real-time support.`,
+          `Composition "${composition.name}" uses Functions, which require real-time playback. Select the Real-time playout profile or disable non-real-time support.`,
         );
       if (isMediaPaint(composition.backgroundPaint))
         errors.push(

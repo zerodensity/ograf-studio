@@ -2104,6 +2104,12 @@ non-real-time event times replay deterministically during seeks.
 Choose **Authored animation** as the transition style to use those layer tracks without an
 additional whole-graphic fade. Existing Dissolve, Slide and Wipe styles keep their chosen overlay motion.
 
+For a coordinated set that uses **Functions**, select **Real-time** when exporting ZIP or HTML.
+Take the template on air, then use its action controls to pause, resume or restart an authored
+replay. If two templates use the same action name, only the active template in the selected lane
+receives it. Change a preset with a lane data patch (`transition.patch`) to keep the running
+instance. Out or Clear ends that instance. A fresh Take starts its Functions again.
+
 Non-real-time packages accept scheduled actions and deterministic `goToTime` seeking, including
 backward seeking. Coordinated Rules support data conditions and change events, pointer input
 (including once-per-entry hover commands), Played in, the first Step reached, and Taken out.

@@ -10,7 +10,10 @@ import {
 } from '@ograf-editor/scene-model';
 import { compileDescriptor } from './compileDescriptor';
 import { buildExportArtifactsWithRuntime } from './buildExportArtifacts';
-import { buildCoordinatedExportArtifactsWithRuntime } from './buildCoordinatedExportArtifacts';
+import {
+  buildCoordinatedExportArtifactsWithRuntime,
+  type CoordinatedExportInput,
+} from './buildCoordinatedExportArtifacts';
 import { getExportProfile } from './exportProfiles';
 
 function fixture() {
@@ -106,8 +109,14 @@ describe('portable function compilation', () => {
     expect(result.valid).toBe(false);
     expect(result.errors.join('\n')).toContain('uses Functions');
   });
-  it('rejects coordinated export instead of silently losing function behavior', () => {
-    const { project } = fixture();
+});
+
+describe('coordinated function compilation', () => {
+  function coordinatedFixture(): CoordinatedExportInput {
+    const { project, composition, definition: counter } = fixture();
+    delete counter.media;
+    composition.mediaCues = [];
+    composition.assets = [];
     const definition: TransitionLogicDefinition = {
       version: 4,
       id: 'logic',
@@ -131,18 +140,95 @@ describe('portable function compilation', () => {
       sharedInstances: [],
       initialSharedValues: [],
     };
+    return {
+      id: 'game-set',
+      name: 'Game set',
+      definition,
+      templates: [{ id: 'game', name: 'Game', project }],
+      componentAssets: [],
+    };
+  }
+  const runtime = 'class CoordinatedGraphicElement {}';
+
+  it.each([undefined, getExportProfile('realtime')])(
+    'retains per-template Functions, private fields and on-air actions with profile %j',
+    (profile) => {
+      const input = coordinatedFixture();
+      const second = structuredClone(input.templates[0]!);
+      second.id = 'replay';
+      second.name = 'Replay';
+      second.project.compositions[0]!.dataFields[0]!.key = 'replayScore';
+      input.templates.push(second);
+      input.definition.states.push({
+        id: 'replay-on',
+        name: 'Replay',
+        slotId: 'game',
+        templateId: 'replay',
+      });
+      const before = structuredClone(input);
+      const result = buildCoordinatedExportArtifactsWithRuntime(input, runtime, profile);
+      expect(result.valid, result.errors.join('\n')).toBe(true);
+      expect(result.manifest).toMatchObject({ supportsRealTime: true, supportsNonRealTime: false });
+      const guide = result.resources.find((resource) => resource.path === 'README.md')!.data;
+      expect(guide).toContain('requires real-time playback');
+      expect(guide).not.toContain('setActionsSchedule');
+      const discovery = result.manifest.v_ografDiscovery;
+      if (discovery?.kind !== 'package') throw new Error('Expected package discovery');
+      expect(discovery.catalog.states).toHaveLength(2);
+      for (const state of discovery.catalog.states) {
+        const key = state.templateId === 'game' ? 'gameScore' : 'replayScore';
+        const owner = result.transitionDescriptor!.templates.find(
+          (t) => t.id === state.templateId,
+        )!;
+        expect(owner.descriptor.functions).toMatchObject([
+          {
+            id: 'counter',
+            inputs: { score: key },
+            outputs: { score: key },
+            actions: ['increment'],
+            emits: { finished: 'done' },
+            initialState: { count: 0 },
+          },
+        ]);
+        expect(result.mainJs).toContain(JSON.stringify(owner.descriptor.functions));
+        expect(owner.dataDefaults).toHaveProperty(key);
+        expect(state.defaults).not.toHaveProperty(key);
+        expect(state.actions.map((action) => action.id)).toEqual(['increment', 'done']);
+      }
+      expect(
+        result.manifest.customActions?.find((action) => action.id === 'template.action'),
+      ).toMatchObject({
+        schema: { properties: { actionId: { enum: ['increment', 'done'] } } },
+      });
+      expect(input).toEqual(before);
+    },
+  );
+
+  it.each(['non-realtime', 'dual'] as const)(
+    'rejects coordinated %s with the template name',
+    (mode) => {
+      const result = buildCoordinatedExportArtifactsWithRuntime(
+        coordinatedFixture(),
+        runtime,
+        getExportProfile(mode),
+      );
+      expect(result.valid).toBe(false);
+      expect(result.errors.join('\n')).toMatch(/Template "Game": .*uses Functions.*real-time/);
+    },
+  );
+
+  it('still checks action references and blocks media cues in coordinated playback', () => {
+    const input = coordinatedFixture();
+    const { project, definition } = fixture();
+    definition.actions.push('missing');
+    input.templates[0]!.project = project;
     const result = buildCoordinatedExportArtifactsWithRuntime(
-      {
-        id: 'game-set',
-        name: 'Game set',
-        definition,
-        templates: [{ id: 'game', name: 'Game', project }],
-        componentAssets: [],
-      },
-      'class CoordinatedGraphicElement {}',
+      input,
+      runtime,
       getExportProfile('realtime'),
     );
     expect(result.valid).toBe(false);
-    expect(result.errors.join('\n')).toContain('Functions require standalone real-time export');
+    expect(result.errors.join('\n')).toContain('references missing custom action missing');
+    expect(result.errors.join('\n')).toContain('Media cues require standalone template playout');
   });
 });

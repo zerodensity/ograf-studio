@@ -196,10 +196,17 @@ using the template's actual field and value. Omit `frame`. Studio starts an isol
 copy with the overrides and samples it 0–10000 ms after Take In. Keep the editor visible.
 This uses elapsed browser time, so timings can vary. Preview and Program stay unchanged.
 
-Version 1 supports **standalone realtime playback only**. Installing functions selects the realtime
-project profile. Non-realtime and coordinated exports reject Functions explicitly; do not strip
-them from exported packages to obtain a misleading pass. Standard custom actions remain the
-external OGraf control interface. Test startup, input, state/data changes, pause/restart, blur, Out,
+Functions require **real-time playback** in standalone and coordinated graphics. Choose
+`profile: "realtime"` for a coordinated ZIP or HTML. Dual and non-real-time profiles reject
+Functions. Coordinated graphics also reject Media Cues.
+
+In a set with Transition Logic, take the member on air before sending `template.action` with
+`{slotId, actionId, data?}`. The slot selects the active recipient even if several members use
+the same action ID. Change a preset with `transition.patch` and `{slotId, stateId, data}` to keep
+the clock and state alive. Test switching to another member, Out, Clear and a fresh Take.
+Check that only the selected member responds and the previous one stops updating.
+
+Test startup, input, state/data changes, pause/restart, blur, Out,
 fault cleanup and audio in Studio and the actual realtime exported runtime before delivery.
 Include embedded, fullscreen and detached Preview & Export: load a template while already detached,
 then detach/dock back and reopen, checking actions and retained state in the current output window.
