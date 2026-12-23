@@ -1,28 +1,3 @@
-// Stage only explicitly edited data on fully off-air lanes before global Play.
-// eslint-disable-next-line no-unused-vars
-function offlineStagedLaneData(laneForms, snapshot, hasPendingPlayout) {
-  const slots = Object.create(null);
-  if (hasPendingPlayout || !snapshot?.slots) return slots;
-  for (const [slotId, form] of laneForms) {
-    const lane = snapshot.slots[slotId];
-    const stateId = form.select.value;
-    const data = form.drafts.get(stateId);
-    if (
-      !data ||
-      !lane ||
-      lane.current ||
-      lane.desired ||
-      lane.incoming ||
-      lane.outgoing ||
-      lane.pending ||
-      lane.transition
-    )
-      continue;
-    slots[slotId] = { stateId, data };
-  }
-  return slots;
-}
-
 // Shared by the generated preview and its tests. Never infer success from an
 // arbitrary graphic error: only the Studio coordinator's exact off-air result
 // may be treated as an opportunity to stage an edit.

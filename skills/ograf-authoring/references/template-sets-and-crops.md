@@ -568,7 +568,9 @@ request each file when both are needed. Use `confirm:true` and the overwrite rul
 
 Open the trusted, template- or set-named HTML directly in a browser. It embeds the manifest,
 module, assets, prompts and runtime license. Right-click or press **D** to show hidden compact
-controls. Dock left or right beside the fitted graphic. Only the selected lane template's
+controls. Dock left or right beside the fitted graphic. For coordinated HTML, use each lane's
+**Take** and **Out**, or **Clear All** to animate all lanes out. Global step buttons and arrow
+shortcuts are for single templates. Host Play/Stop behavior is unchanged. Only the selected lane template's
 exposed fields appear, even before Take. Edit an on-air state or stage **Next** values without
 overwriting untouched presets. Selection alone never changes on-air action targets. The lane
 owns the form, so avoid a duplicate current-template panel. Standalone and editor-synchronized

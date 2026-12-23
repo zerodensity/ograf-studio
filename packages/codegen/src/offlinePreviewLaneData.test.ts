@@ -14,37 +14,10 @@ const update = runInNewContext(`${source}\nupdateOfflineLaneData`, { Error }) as
   data: Record<string, unknown>,
   stateId?: string,
 ) => Promise<Result>;
-const stagedForPlay = runInNewContext(`${source}\nofflineStagedLaneData`, { Error }) as (
-  forms: Map<string, { select: { value: string }; drafts: Map<string, Record<string, unknown>> }>,
-  snapshot: Snapshot,
-  pending: boolean,
-) => Record<string, { stateId: string; data: Record<string, unknown> }>;
 const offMessage =
   'Cannot patch lane headline while it is Off, preparing without visible output, or leaving.';
 
 describe('offline coordinated lane data', () => {
-  it('stages only changed, fully off-air lanes for global Play', () => {
-    const forms = new Map([
-      ['headline', { select: { value: 'one' }, drafts: new Map([['one', { text: 'Staged' }]]) }],
-      ['header', { select: { value: 'two' }, drafts: new Map([['two', { text: 'Next' }]]) }],
-      [
-        'ticker',
-        { select: { value: 'three' }, drafts: new Map<string, Record<string, unknown>>() },
-      ],
-    ]);
-    const snapshot = {
-      slots: { headline: {}, header: { current: { stateId: 'old' } }, ticker: {} },
-    };
-    const result = stagedForPlay(forms, snapshot, false);
-    expect(Object.keys(result)).toEqual(['headline']);
-    expect(result.headline).toEqual({ stateId: 'one', data: { text: 'Staged' } });
-    expect(Object.keys(stagedForPlay(forms, snapshot, true))).toHaveLength(0);
-    expect(
-      Object.keys(
-        stagedForPlay(forms, { slots: { headline: { desired: { stateId: 'one' } } } }, false),
-      ),
-    ).toHaveLength(0);
-  });
   it('targets the selected on-air state and stages changes for a different next state', async () => {
     const call = vi.fn<Call>().mockResolvedValue({ statusCode: 200 });
     const snapshot = () => ({ slots: { headline: { current: { stateId: 'first' } } } });
