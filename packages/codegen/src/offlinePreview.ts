@@ -71,7 +71,7 @@ export function buildOfflinePreviewHtml(artifacts: ExportArtifacts): string {
 <header class="preview-fullscreen-data-heading"><strong>Preview controls</strong><button id="fullscreen" type="button">Fullscreen</button><button id="hide" type="button" aria-label="Hide controls" title="Hide controls (D)">×</button></header>
 <div id="panel" class="preview-popup-body playout-controls-panel">
 <div class="preview-template-navigation" aria-label="Controlled graphic"><span title="${title}">${title}</span><small id="preview-step">Off air</small></div>
-<div id="transport" class="preview-controls-row"><button id="back" type="button" title="Go back one step" disabled>⏮ Back</button><button id="play" type="button" disabled>Take In ▶</button><button id="out" type="button" disabled>Take Out</button></div>
+<div id="transport" class="preview-controls-row"></div>
 <div id="status" class="playout-controls-note" role="status">Loading graphic…</div>
 <details id="view-settings" class="preview-background-controls"><summary>View settings</summary><label class="preview-background-controls-row"><span>Dock controls</span><select id="dock-side" aria-label="Dock controls"><option value="right">Right</option><option value="left">Left</option></select></label><label class="preview-background-controls-row"><span>FPS overlay</span><input id="fps-enabled" type="checkbox" aria-label="Show FPS overlay" checked></label></details>
 <div id="lanes"></div>

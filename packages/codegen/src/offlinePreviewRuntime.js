@@ -258,9 +258,7 @@ function installFrameCueLog(graphic) {
   const lanes = document.getElementById('lanes');
   const dataPanel = document.getElementById('data');
   const actionsPanel = document.getElementById('actions');
-  const playButton = document.getElementById('play');
-  const backButton = document.getElementById('back');
-  const outButton = document.getElementById('out');
+  const transport = document.getElementById('transport');
   const fullscreen = document.getElementById('fullscreen');
   const stepStatus = document.getElementById('preview-step');
   const fpsBadge = document.getElementById('fps-overlay');
@@ -277,7 +275,7 @@ function installFrameCueLog(graphic) {
   let fpsMonitor;
   let releaseFrameCueLog;
   let playoutMutations = 0;
-  const laneForms = new Map();
+  const laneRefreshers = [];
 
   function say(text, error) {
     status.textContent = text;
@@ -429,14 +427,53 @@ function installFrameCueLog(graphic) {
     Promise.resolve(operation).catch((error) => say(error.message || String(error), true));
   });
 
+  // Global Play takes every compatible startup selection. Only individual lanes
+  // should put a coordinated graphic on air from the standalone operator panel.
+  function setupTransport() {
+    const outLabel = coordinatedSet ? 'Clear All' : 'Take Out';
+    const out = button(outLabel, () => run(outLabel, () => call('stopAction', {}), 'out'));
+    out.id = 'out';
+    if (coordinatedSet) {
+      out.title = 'Take all lanes out of the preview using their transitions.';
+      transport.appendChild(out);
+      stepStatus.textContent = 'Coordinated set';
+      return;
+    }
+
+    const back = button('⏮ Back', () =>
+      run('Back', () => call('playAction', { delta: -1 }), 'play'),
+    );
+    back.id = 'back';
+    back.title = 'Go back one step';
+    const play = button('Take In ▶', () =>
+      run('Play', () => call('playAction', { delta: 1 }), 'play'),
+    );
+    play.id = 'play';
+    transport.append(back, play, out);
+    document.addEventListener('keydown', handleStepShortcut);
+    refreshStepStatus();
+  }
+  function handleStepShortcut(event) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (event.target.closest('input,select,textarea,[contenteditable="true"]')) return;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
+      event.preventDefault();
+      document.getElementById(event.key === 'ArrowRight' ? 'play' : 'back').click();
+    }
+  }
   function refreshStepStatus() {
-    stepStatus.textContent = coordinatedSet
-      ? 'Coordinated set'
-      : scheduler
-        ? 'Rendered preview'
-        : currentStep === undefined
-          ? 'Off air'
-          : `Step ${currentStep + 1} of ${manifest.stepCount ?? currentStep + 1}`;
+    if (coordinatedSet) return;
+    stepStatus.textContent = scheduler
+      ? 'Rendered preview'
+      : currentStep === undefined
+        ? 'Off air'
+        : `Step ${currentStep + 1} of ${manifest.stepCount ?? currentStep + 1}`;
+    document.getElementById('play').textContent = scheduler
+      ? 'Play / Next ▶'
+      : currentStep === undefined
+        ? 'Take In ▶'
+        : 'Next ⏭';
+    document.getElementById('back').disabled = !scheduler && currentStep === undefined;
   }
   function run(label, callback, lifecycle) {
     Promise.resolve()
@@ -449,13 +486,7 @@ function installFrameCueLog(graphic) {
         else if (result?.v_offlineDataStaged === 'local')
           say(`${label} staged locally. Take this lane to apply it.`);
         else say(`${label} ${scheduler ? 'scheduled' : 'complete'}.`);
-        playButton.textContent = scheduler
-          ? 'Play / Next ▶'
-          : currentStep === undefined
-            ? 'Take In ▶'
-            : 'Next ⏭';
         refreshStepStatus();
-        backButton.disabled = !scheduler && currentStep === undefined;
       })
       .catch((error) => say(error.message || String(error), true));
   }
@@ -474,7 +505,7 @@ function installFrameCueLog(graphic) {
             playoutMutations--;
             // A late edit staged while Take/Out was preparing may now target an
             // on-air state. Reconcile without requiring another playout action.
-            if (!playoutMutations) for (const form of laneForms.values()) form.refresh?.();
+            if (!playoutMutations) for (const refresh of laneRefreshers) refresh();
           })
         : result;
     } catch (error) {
@@ -973,7 +1004,7 @@ function installFrameCueLog(graphic) {
         };
         if (selectedId) makeForm(selectedId, selectedId === active?.stateId);
       };
-      laneForms.set(slotId, { select, drafts, refresh });
+      laneRefreshers.push(refresh);
       section.addEventListener('focusout', () => setTimeout(() => refresh(), 0));
       select.addEventListener('change', () => refresh(undefined, true));
       row.appendChild(select);
@@ -1007,12 +1038,6 @@ function installFrameCueLog(graphic) {
       graphic.subscribePlayout?.(refresh);
       refresh();
     }
-    if ((manifest.customActions || []).some((action) => action.id === 'transition.clear'))
-      group.appendChild(
-        button('Clear all', () =>
-          run('Clear all', () => call('customAction', { id: 'transition.clear', payload: {} })),
-        ),
-      );
   }
   function showActions() {
     const supported = (manifest.customActions || []).filter(
@@ -1092,18 +1117,10 @@ function installFrameCueLog(graphic) {
       group.appendChild(detail);
     }
   }
-  async function stageOfflineLaneDraftsForPlay() {
-    const slots = offlineStagedLaneData(
-      laneForms,
-      graphic.getPlayoutSnapshot?.(),
-      playoutMutations > 0,
-    );
-    if (Object.keys(slots).length)
-      check(await call('updateAction', { data: { slots: clone(slots) } }));
-  }
   async function cleanup() {
     if (disposed) return;
     disposed = true;
+    document.removeEventListener('keydown', handleStepShortcut);
     abortOfflineImageReads();
     fpsMonitor?.dispose();
     fpsMonitor = undefined;
@@ -1188,37 +1205,9 @@ function installFrameCueLog(graphic) {
         (error) => say(error.message || String(error), true),
         () => fpsMonitor?.recordRender(),
       );
-      playButton.textContent = 'Play / Next ▶';
     }
-    playButton.disabled = outButton.disabled = false;
-    backButton.disabled = !scheduler;
-    refreshStepStatus();
+    setupTransport();
     refreshFpsVisibility();
-    playButton.addEventListener('click', () =>
-      run(
-        'Play',
-        async () => {
-          await stageOfflineLaneDraftsForPlay();
-          return call('playAction', { delta: 1 });
-        },
-        'play',
-      ),
-    );
-    backButton.addEventListener('click', () =>
-      run('Back', () => call('playAction', { delta: -1 }), 'play'),
-    );
-    outButton.addEventListener('click', () => run('Take Out', () => call('stopAction', {}), 'out'));
-    document.addEventListener('keydown', (event) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target.closest('input,select,textarea,[contenteditable="true"]')) return;
-      if (event.key === 'ArrowRight') {
-        event.preventDefault();
-        playButton.click();
-      } else if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        backButton.click();
-      }
-    });
     if (coordinatedSet) showLanes(manifest.schema.properties.slots, initialData);
     else showData(manifest.schema, initialData);
     showActions();
