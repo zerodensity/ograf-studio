@@ -843,6 +843,8 @@ function validateComposition(composition: Composition, errors: string[], warning
     if (!componentIdValid(component.id)) errors.push(`${componentOwner} ID is invalid.`);
     if (component.scope !== undefined && !['local', 'set'].includes(component.scope))
       errors.push(`${componentOwner} scope must be local or set.`);
+    if (component.designFormat !== undefined && !['psd', 'svg'].includes(component.designFormat))
+      errors.push(`${componentOwner} has an invalid design format.`);
     if (component.resources !== undefined) {
       if (!Array.isArray(component.resources) || component.resources.length > 10000)
         errors.push(`${componentOwner} resources must be an array of at most 10000 assets.`);

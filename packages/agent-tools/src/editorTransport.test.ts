@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { EditorTransport } from './editorTransport';
+import { assertEditorTransferFits, EditorTransport } from './editorTransport';
 
 function pair() {
   const left: string[] = [],
@@ -144,7 +144,9 @@ describe('Studio WebSocket transfers', () => {
   it('refuses an over-budget expanded message before sending the first part', () => {
     const { from, left, errors } = pair();
     const data = 'data:image/png;base64,' + 'a'.repeat(1024 * 1024);
-    expect(from.send({ assets: Array(129).fill(data) })).toBe(false);
+    const message = { assets: Array(129).fill(data) };
+    expect(() => assertEditorTransferFits(message)).toThrow(/128 MiB/);
+    expect(from.send(message)).toBe(false);
     expect(left).toHaveLength(0);
     expect(errors[0]).toMatch(/128 MiB/);
   });

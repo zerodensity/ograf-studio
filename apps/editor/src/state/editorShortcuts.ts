@@ -4,7 +4,14 @@ import { useProjectStore } from './projectStore';
 import { useSelectionStore } from './selectionStore';
 import { selectableLayerIds } from './selectAllLayers';
 import { isInteractiveShortcutTarget } from './keyboardShortcuts';
-import { copyLayers, cutLayers, groupLayers, pasteLayers, ungroupLayers } from './layerCommands';
+import {
+  copyLayers,
+  cutLayers,
+  deleteLayers,
+  groupLayers,
+  pasteLayers,
+  ungroupLayers,
+} from './layerCommands';
 import { useCropToolStore } from './cropToolStore';
 
 export function duplicateLayerSelection(layerIds: string[]): string[] {
@@ -137,6 +144,18 @@ export function installEditorShortcuts(owner: Window) {
       e.preventDefault();
       if (key === 'y' || e.shiftKey) redo();
       else undo();
+      return;
+    }
+    // A layer group or placement button may still have focus after selecting the artwork.
+    if (
+      toolbarButtonAllowsShortcut &&
+      !insideModal &&
+      !modifier &&
+      !e.altKey &&
+      !e.repeat &&
+      (key === 'delete' || key === 'backspace')
+    ) {
+      if (deleteLayers()) e.preventDefault();
       return;
     }
     // Group headers opt in. Text fields still keep their native clipboard and keyboard behavior.

@@ -53,6 +53,11 @@ function encode(value: unknown) {
   return { raw, bytes, framed: true };
 }
 
+/** Check the actual encoded and expanded sizes before publishing a large editor edit. */
+export function assertEditorTransferFits(value: unknown): void {
+  encode(value);
+}
+
 function unpack(raw: string) {
   const separator = raw.indexOf('\n');
   if (separator < 2) throw new Error('Invalid editor transfer dictionary.');

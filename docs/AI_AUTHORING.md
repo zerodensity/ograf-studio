@@ -83,6 +83,14 @@ appearance updates, transparent edge fades, RTL text, images, animations and sha
 starters and linked asset behavior, and [ticker controls](../skills/ograf-authoring/references/loop-controls.md#continuous-tickers)
 for legacy limits and migration from an authored single-copy x-loop.
 
+## Layered design imports
+
+To edit individual PSD or SVG layers, use the [design import workflow](USER_GUIDE.md#reusable-psd-and-editable-svg-designs)
+in Studio. A design in **Resources → Template → Images** can have zero placements. After
+**Add to canvas**, call `ograf_get_project` to get the current revision and the new layer IDs.
+Target the IDs for the intended copy. The MCP operation `ograf_import_asset` with `paths`
+imports an SVG bundle as one image.
+
 ## Component source updates
 
 `save_component` with a `componentId` takes that component's `layerIds`. Select members of one linked

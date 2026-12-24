@@ -50,9 +50,7 @@ export function deleteLayers(layerIds: string[] = selected()): number {
     .map((layer) => layer.id);
   if (ids.length === 0) return 0;
   runDiscreteHistoryStep(
-    () => {
-      for (const layerId of ids) useProjectStore.getState().removeLayer(layerId);
-    },
+    () => useProjectStore.getState().removeLayers(ids),
     ids.length === 1 ? 'Delete layer' : `Delete ${ids.length} layers`,
   );
   useSelectionStore.getState().select(null);

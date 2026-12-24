@@ -25,6 +25,8 @@ import { openComponentEditor } from './ComponentEditorDialog';
 import { partitionResourceAssets } from './resourceTree';
 import './ResourcesPanel.css';
 import { useImagePlacement } from '../state/useImagePlacement';
+import type { DesignFormat, PreparedDesign } from '../state/designResource';
+import { DesignResourceThumbnail } from './DesignResourceThumbnail';
 import { prepareEditableSvg } from '../state/svgRasterFallback';
 import { buildFigmaPluginPackage } from '../state/figmaPluginPackage';
 import { runDiscreteHistoryStep } from '../state/historyStore';
@@ -75,6 +77,7 @@ export function ResourcesPanel() {
   const selectMany = useSelectionStore((s) => s.selectMany);
   const selectSoundEvent = useSoundEventSelectionStore((s) => s.selectSoundEvent);
   const [svgImportStatus, setSvgImportStatus] = useState<string | null>(null);
+  const [importingDesign, setImportingDesign] = useState(false);
   const [componentError, setComponentError] = useState('');
   const [mediaImportStatus, setMediaImportStatus] = useState<MediaImportStatus | null>(null);
   const [audioImportStatus, setAudioImportStatus] = useState<MediaImportStatus | null>(null);
@@ -95,6 +98,9 @@ export function ResourcesPanel() {
     [composition.assets],
   );
   const imageAssets = assetsByKind.images;
+  const designs = composition.components.filter((component) => component.designFormat);
+  const components = composition.components.filter((component) => !component.designFormat);
+  const imageCount = imageAssets.length + designs.length;
   const mediaAssets = assetsByKind.media;
   const audioAssets = assetsByKind.audio;
   const fontAssets = assetsByKind.fonts;
@@ -184,78 +190,60 @@ export function ResourcesPanel() {
     }
   };
 
-  const handleEditableSvg = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
+  const handleDesignImport = async (event: ChangeEvent<HTMLInputElement>, format: DesignFormat) => {
+    const files = Array.from(event.target.files ?? []);
     event.target.value = '';
-    if (!file) return;
+    if (!files.length) return;
     const start = useProjectStore.getState();
+    const host = getActiveComposition(start.project, start.activeCompositionId);
+    const prepared: PreparedDesign[] = [];
+    const warnings: string[] = [];
+    let name = '';
+    setImportingDesign(true);
+    setSvgImportStatus('Preparing artwork…');
     try {
-      const source = await file.text();
-      const current = useProjectStore.getState();
-      if (
-        current.project !== start.project ||
-        current.activeCompositionId !== start.activeCompositionId
-      )
-        throw new Error('The active template changed during import. Please try again.');
-      const { layers, warnings } = await prepareEditableSvg(
-        source,
-        getActiveComposition(current.project, current.activeCompositionId),
-      );
-      const afterPreparation = useProjectStore.getState();
-      if (
-        afterPreparation.project !== start.project ||
-        afterPreparation.activeCompositionId !== start.activeCompositionId
-      )
-        throw new Error('The active template changed during import. Please try again.');
-      const ids = runDiscreteHistoryStep(() => {
-        const pasted = useProjectStore.getState().pasteLayers(layers, 0);
-        pasted.forEach((id, index) =>
-          useProjectStore.getState().renameLayer(id, layers[index]!.name),
-        );
-        return pasted;
-      }, 'Import editable SVG');
-      useSelectionStore.getState().selectMany(ids);
+      const psd = format === 'psd' ? await import('../state/psdImport') : null;
+      // Decode one file at a time, then publish the complete batch as a single edit.
+      for (const file of files) {
+        name = file.name;
+        const result = psd
+          ? await psd.preparePsd(file, host)
+          : await prepareEditableSvg(await file.text(), host);
+        const current = useProjectStore.getState();
+        if (
+          current.project !== start.project ||
+          current.activeCompositionId !== start.activeCompositionId ||
+          current.documentLoadRevision !== start.documentLoadRevision
+        )
+          throw new Error('The active template changed during import. Please try again.');
+        prepared.push({ name, format, layers: result.layers });
+        for (const warning of result.warnings) warnings.push(`${name} — ${warning}`);
+      }
+      name = '';
+      runDiscreteHistoryStep(() => start.addDesignResources(prepared), 'Import layered artwork');
+      const count = prepared.length;
       setSvgImportStatus(
-        warnings.length
-          ? `Imported ${ids.length} layers. ${warnings.join(' ')}`
-          : `Imported ${ids.length} editable SVG layers.`,
+        `Added ${count} ${format.toUpperCase()} ${count === 1 ? 'design' : 'designs'} to Images. Choose Add to canvas to place the layers. ${warnings.join(' ')}`,
       );
     } catch (error) {
-      setSvgImportStatus(
-        `${error instanceof Error ? error.message : String(error)} You can use Import as image instead.`,
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      setSvgImportStatus(`Import failed. ${name ? name + ' — ' : ''}${reason}`);
+    } finally {
+      setImportingDesign(false);
     }
   };
 
-  const handlePsd = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    const start = useProjectStore.getState();
+  const placeDesign = (id: string) => {
     try {
-      const { preparePsd } = await import('../state/psdImport');
-      const result = await preparePsd(
-        file,
-        getActiveComposition(start.project, start.activeCompositionId),
+      const ids = runDiscreteHistoryStep(
+        () => instantiateComponent(id, { x: 0, y: 0 }, true),
+        'Place layered artwork',
       );
-      const current = useProjectStore.getState();
-      if (
-        current.project !== start.project ||
-        current.activeCompositionId !== start.activeCompositionId
-      )
-        throw new Error('The active template changed during import. Please try again.');
-      const ids = runDiscreteHistoryStep(() => {
-        const pasted = useProjectStore.getState().pasteLayers(result.layers, 0);
-        pasted.forEach((id, index) =>
-          useProjectStore.getState().renameLayer(id, result.layers[index]!.name),
-        );
-        return pasted;
-      }, 'Import PSD');
-      useSelectionStore.getState().selectMany(ids);
+      if (!ids.length)
+        throw new Error('This design is no longer available in the active template.');
+      selectMany(ids);
       setSvgImportStatus(
-        result.warnings.length
-          ? `Imported ${ids.length} PSD layers. ${result.warnings.join(' ')}`
-          : `Imported ${ids.length} PSD layers.`,
+        `Placed ${ids.length} ${ids.length === 1 ? 'layer' : 'layers'} on the canvas.`,
       );
     } catch (error) {
       setSvgImportStatus(error instanceof Error ? error.message : String(error));
@@ -432,7 +420,7 @@ export function ResourcesPanel() {
           <ShaderResources />
           <PatternResources />
 
-          <ResourceTreeBranch label="Components" count={composition.components.length}>
+          <ResourceTreeBranch label="Components" count={components.length}>
             <div className="resources-tree-toolbar">
               <span>Reusable components · instances inherit source edits</span>
               <button
@@ -455,11 +443,11 @@ export function ResourcesPanel() {
                 + Create Component
               </button>
             </div>
-            {composition.components.length === 0 ? (
+            {components.length === 0 ? (
               <p className="panel-placeholder">No saved components.</p>
             ) : (
               <div className="resources-tree-items" role="group">
-                {composition.components.map((component) => {
+                {components.map((component) => {
                   const linked = linkedInstanceCount(component.id);
                   return (
                     <ResourceTreeItem
@@ -564,16 +552,24 @@ export function ResourcesPanel() {
             </p>
           )}
 
-          <ResourceTreeBranch label="Images" count={imageAssets.length}>
+          <ResourceTreeBranch label="Images" count={imageCount}>
             <div className="resources-tree-toolbar">
-              <span>Images and SVG bundles</span>
+              <span>Images and layered designs</span>
               <button type="button" onClick={() => fileInputRef.current?.click()}>
                 Import as image
               </button>
-              <button type="button" onClick={() => editableSvgInputRef.current?.click()}>
+              <button
+                type="button"
+                disabled={importingDesign}
+                onClick={() => editableSvgInputRef.current?.click()}
+              >
                 Import editable SVG
               </button>
-              <button type="button" onClick={() => psdInputRef.current?.click()}>
+              <button
+                type="button"
+                disabled={importingDesign}
+                onClick={() => psdInputRef.current?.click()}
+              >
                 Import PSD
               </button>
               <button type="button" onClick={() => figmaInputRef.current?.click()}>
@@ -591,14 +587,16 @@ export function ResourcesPanel() {
                 type="file"
                 accept=".psd,image/vnd.adobe.photoshop"
                 className="resources-file-input"
-                onChange={(event) => void handlePsd(event)}
+                multiple
+                onChange={(event) => void handleDesignImport(event, 'psd')}
               />
               <input
                 ref={editableSvgInputRef}
                 type="file"
                 accept=".svg,image/svg+xml"
                 className="resources-file-input"
-                onChange={(event) => void handleEditableSvg(event)}
+                multiple
+                onChange={(event) => void handleDesignImport(event, 'svg')}
               />
               <input
                 ref={fileInputRef}
@@ -609,10 +607,59 @@ export function ResourcesPanel() {
                 onChange={handleFileChange}
               />
             </div>
-            {imageAssets.length === 0 ? (
+            {imageCount === 0 ? (
               <p className="panel-placeholder">No images imported.</p>
             ) : (
               <div className="resources-tree-items" role="group">
+                {designs.map((design) => {
+                  const uses = linkedInstanceCount(design.id);
+                  return (
+                    <ResourceTreeItem
+                      key={design.id}
+                      label={design.name}
+                      meta={`${design.layers.length} ${design.layers.length === 1 ? 'layer' : 'layers'} · ${uses} ${uses === 1 ? 'use' : 'uses'}`}
+                      badge={design.designFormat!.toUpperCase()}
+                      preview={
+                        <DesignResourceThumbnail composition={composition} component={design} />
+                      }
+                    >
+                      <div className="resources-asset-fields">
+                        <input
+                          aria-label="Design name"
+                          value={design.name}
+                          onChange={(event) => renameComponent(design.id, event.target.value)}
+                        />
+                        <div className="resources-tree-actions">
+                          <button
+                            type="button"
+                            data-editor-shortcuts="allow"
+                            onClick={() => placeDesign(design.id)}
+                          >
+                            Add to canvas
+                          </button>
+                          <button
+                            type="button"
+                            className="data-table-delete"
+                            disabled={uses > 0}
+                            title={
+                              uses
+                                ? 'Remove the placed copies before deleting this design.'
+                                : 'Delete unused design'
+                            }
+                            onClick={() =>
+                              runDiscreteHistoryStep(
+                                () => removeComponent(design.id),
+                                'Remove layered artwork',
+                              )
+                            }
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    </ResourceTreeItem>
+                  );
+                })}
                 {imageAssets.map((asset) => {
                   const uses = usageCount(asset);
                   return (
