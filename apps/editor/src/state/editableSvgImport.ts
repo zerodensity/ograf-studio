@@ -4,6 +4,7 @@ import {
   createDefaultTransform,
   createLayerKeyframe,
   createLayerOfKind,
+  createTextElement,
   createId,
   parseEditablePath,
   type Composition,
@@ -345,6 +346,17 @@ export function editableSvgLayers(
       const layer = createLayerOfKind(kind);
       layer.name = importedSvgName(node) || `${tag} ${layers.length + 1}`;
       layer.groupId = groupId;
+      // The scene model can represent rotation and scale, but not skew or reflection.
+      const [a, b, c, d, e, f] = transform;
+      const sx = Math.hypot(a, b),
+        sy = Math.hypot(c, d);
+      if (sx < 1e-9 || sy < 1e-9 || Math.abs(a * c + b * d) > 1e-7 * sx * sy || a * d - b * c <= 0)
+        throw new Error('This SVG transform requires image fallback.');
+      if (
+        Math.abs(sx - sy) > 1e-7 &&
+        ((style.strokeWidth > 0 && stroke !== 'none') || layer.element.type === 'text')
+      )
+        throw new Error('This non-uniform SVG transform requires image fallback.');
       let x = 0,
         y = 0,
         w = width,
@@ -393,56 +405,53 @@ export function editableSvgLayers(
       } else if (layer.element.type === 'text') {
         if (node.getAttribute('text-anchor') && node.getAttribute('text-anchor') !== 'start')
           throw new Error('Only start-aligned SVG text is currently supported.');
-        x = num(node, 'x');
-        const metricKey = JSON.stringify([style.fontFamily, style.fontSize, style.fontWeight]);
+        // Derive the fitting floor and measure the baseline at the actual rendered size.
+        const fontSize = style.fontSize * sx;
+        if (!Number.isFinite(fontSize) || fontSize < 1)
+          throw new Error(
+            `Text "${layer.name}" needs a finite font size of at least 1 px after scaling.`,
+          );
+        const metricKey = JSON.stringify([style.fontFamily, fontSize, style.fontWeight]);
         if (!textBaselines.has(metricKey))
           textBaselines.set(
             metricKey,
-            measureBaseline(style.fontFamily, style.fontSize, style.fontWeight),
+            measureBaseline(style.fontFamily, fontSize, style.fontWeight),
           );
         const baseline = textBaselines.get(metricKey);
         if (baseline == null)
           throw new Error(
             'The SVG text font or its baseline cannot be measured reliably; import this text as an image instead.',
           );
-        y = num(node, 'y') - baseline;
-        w = Math.max(1, width - x);
-        h = style.fontSize * 1.2;
-        Object.assign(layer.element, {
+        // SVG defaults stroke-width to 1 even without a stroke. Studio reserves the
+        // stroke width on each side, so only pad painted text and keep its anchor.
+        const strokeWidth = stroke === 'none' ? 0 : style.strokeWidth;
+        if (strokeWidth < 0) throw new Error(`Invalid text stroke width for "${layer.name}".`);
+        layer.element = createTextElement({
           content: node.textContent ?? '',
           color: typeof fillPaint === 'string' ? fillPaint : '#ffffff',
           fill: fillPaint,
-          fontSize: style.fontSize,
+          fontSize,
           fontFamily: style.fontFamily,
           fontWeight: style.fontWeight,
-          letterSpacing: style.letterSpacing,
+          letterSpacing: style.letterSpacing * sx,
           strokeColor: color(stroke),
-          strokeWidth: style.strokeWidth,
+          strokeWidth,
+          autoFit: 'horizontal-fit',
         });
+        x = num(node, 'x');
+        w = Math.max(1, width - x) + 2 * strokeWidth;
+        x -= strokeWidth;
+        y = num(node, 'y') - baseline / sy - strokeWidth;
+        h = style.fontSize * layer.element.lineHeight + 2 * strokeWidth;
       }
       if (w <= 0 || h <= 0) throw new Error(`Invalid dimensions for ${layer.name}.`);
-      // OGraf layers represent a rotation and dimensions, but not skew or reflections.
-      // Keep unrepresentable transforms in the image fallback instead of distorting them.
-      const [a, b, c, d, e, f] = transform;
-      const sx = Math.hypot(a, b),
-        sy = Math.hypot(c, d);
-      if (sx < 1e-9 || sy < 1e-9 || Math.abs(a * c + b * d) > 1e-7 * sx * sy || a * d - b * c <= 0)
-        throw new Error('This SVG transform requires image fallback.');
-      if (
-        Math.abs(sx - sy) > 1e-7 &&
-        ((style.strokeWidth > 0 && stroke !== 'none') || layer.element.type === 'text')
-      )
-        throw new Error('This non-uniform SVG transform requires image fallback.');
       const tx = a * x + c * y + e,
         ty = b * x + d * y + f;
       x = tx;
       y = ty;
       w *= sx;
-      h *= sy;
-      if (layer.element.type === 'text') {
-        layer.element.fontSize *= sx;
-        layer.element.letterSpacing *= sx;
-      }
+      // Authored boxes use whole pixels. Rounding a fractional line down would flag overflow.
+      h = layer.element.type === 'text' ? Math.ceil(h * sy) : h * sy;
       if ('strokeWidth' in layer.element) layer.element.strokeWidth *= sx;
       layer.keyframes = composition.keyframes.map((_, i) =>
         createLayerKeyframe(
