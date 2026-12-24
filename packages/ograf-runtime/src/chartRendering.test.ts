@@ -838,6 +838,42 @@ describe('external renderer provider lifecycle', () => {
     disposeChart(host);
   });
 
+  it('hashes a plugin once per page and still rejects every altered copy', async () => {
+    const { snapshot, element } = providerFixture('test.hash-once');
+    const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+    const hashes = () =>
+      encode.mock.calls.filter(([text]) => text?.startsWith('{"licenseText"')).length;
+    try {
+      const first = chartHost();
+      mountChart(first.host, element, { rendererPlugins: [snapshot] });
+      await waitForChartsReady(first.host);
+      expect(hashes()).toBe(1);
+      updateMountedChart(first.host, element, { rendererPlugins: [structuredClone(snapshot)] });
+      disposeChart(first.host);
+      const second = chartHost();
+      mountChart(second.host, element, { rendererPlugins: [structuredClone(snapshot)] });
+      await waitForChartsReady(second.host);
+      disposeChart(second.host);
+      expect(hashes()).toBe(1);
+      for (const altered of [
+        { ...snapshot, source: snapshot.source + ' ' },
+        { ...snapshot, licenseText: snapshot.licenseText + ' ' },
+        { ...snapshot, manifest: { ...snapshot.manifest, name: 'Renamed' } },
+      ])
+        for (let attempt = 0; attempt < 2; attempt++)
+          expect(() =>
+            mountChart(chartHost().host, element, { rendererPlugins: [altered] }),
+          ).toThrow(/integrity/);
+      const third = chartHost();
+      mountChart(third.host, element, { rendererPlugins: [snapshot] });
+      await waitForChartsReady(third.host);
+      disposeChart(third.host);
+      expect(hashes()).toBe(7);
+    } finally {
+      encode.mockRestore();
+    }
+  });
+
   it('does not use a mounted snapshot when the current project catalog is missing or altered', async () => {
     const { snapshot, element } = providerFixture('test.current-catalog');
     const { host } = chartHost();

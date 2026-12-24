@@ -114,10 +114,32 @@ export function assertRendererPluginPolicy(snapshots: readonly RendererPluginSna
   }
 }
 
-function checkSnapshot(snapshot: RuntimeRendererPluginSnapshot): void {
+/** Exact contents that passed validation on this page, by digest. */
+const validatedSnapshots = new Map<
+  string,
+  { manifest: string; source: string; licenseText: string }
+>();
+
+/** Hashing a large plugin takes longer than a frame, and each mount and update checks it.
+ * Compare with the contents that already passed: only an exact match skips the hash. */
+function assertSnapshotIntegrity(snapshot: RuntimeRendererPluginSnapshot): void {
+  const manifest = JSON.stringify(snapshot.manifest);
+  const { source, licenseText, sha256 } = snapshot;
+  const validated = validatedSnapshots.get(sha256);
+  if (
+    validated?.manifest === manifest &&
+    validated.source === source &&
+    validated.licenseText === licenseText
+  )
+    return;
   const errors = validateRendererPluginSnapshot(snapshot);
   if (errors.length)
     throw new Error('Renderer plugin failed integrity validation: ' + errors.join(' '));
+  validatedSnapshots.set(sha256, { manifest, source, licenseText });
+}
+
+function checkSnapshot(snapshot: RuntimeRendererPluginSnapshot): void {
+  assertSnapshotIntegrity(snapshot);
   assertRendererPluginPolicy([snapshot]);
 }
 
