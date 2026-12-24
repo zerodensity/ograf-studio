@@ -4,6 +4,7 @@ import {
   createFieldDefinition,
   createProject,
   createRendererPluginSnapshot,
+  MAX_RENDERER_PLUGIN_CATALOG_ENTRIES,
   studioPluginReference,
   type RendererPluginSnapshot,
 } from '@ograf-editor/scene-model';
@@ -77,6 +78,88 @@ afterAll(() => {
   useRendererPluginSettingsStore.setState(oldSettings);
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe('missing chart renderer bundle', () => {
+  const restore = () =>
+    useProjectStore.getState().restoreMissingChartRenderer(studioPluginReference(old));
+
+  it('restores only the required catalogs in one undo step without changing charts', () => {
+    const { project, chart } = projectWithChart();
+    const composition = project.compositions[0]!;
+    composition.rendererPlugins = [next];
+    const unrelated = structuredClone(composition);
+    unrelated.id = 'unrelated';
+    unrelated.layers = [];
+    project.compositions.push(unrelated);
+    composition.components.push({
+      id: 'chart-source',
+      name: 'Reusable chart',
+      layers: [{ ...structuredClone(chart), id: 'source-chart' }],
+      dataFields: [],
+      context: {
+        frameRate: composition.frameRate,
+        keyframes: structuredClone(composition.keyframes),
+        transitions: structuredClone(composition.transitions),
+        customActions: [],
+        rendererPlugins: [],
+      },
+    });
+    useProjectStore.getState().loadProject(project);
+    useRendererPluginSettingsStore.setState({ installed: [entry(old)] });
+    history.resetHistory();
+    const before = useProjectStore.getState().project;
+    history.runDiscreteHistoryStep(restore, 'Restore chart renderer');
+    const restored = useProjectStore.getState().project;
+    expect(restored.compositions[0]!.rendererPlugins).toEqual([next, old]);
+    expect(restored.compositions[0]!.components[0]!.context?.rendererPlugins).toEqual([old]);
+    expect(restored.compositions[0]!.layers).toEqual(before.compositions[0]!.layers);
+    expect(restored.compositions[1]).toEqual(before.compositions[1]);
+    expect(restore).toThrow(/No charts still need/);
+    expect(useProjectStore.getState().project).toBe(restored);
+    history.undo();
+    expect(useProjectStore.getState().project).toEqual(before);
+    history.redo();
+    expect(useProjectStore.getState().project).toEqual(restored);
+  });
+
+  it('requires an exact, enabled, trusted renderer compatible with the original preset', () => {
+    const { project, chart } = projectWithChart();
+    project.compositions[0]!.rendererPlugins = [];
+    if (chart.element.type !== 'chart') throw new Error('Expected chart');
+    chart.element.preset = 'pie';
+    useProjectStore.getState().loadProject(project);
+    const before = useProjectStore.getState().project;
+    expect(() =>
+      useProjectStore
+        .getState()
+        .restoreMissingChartRenderer({ ...studioPluginReference(old), sha256: 'invalid' }),
+    ).toThrow(/sha256/);
+    for (const installed of [entry(next), entry(old, false), entry(old, true, false)]) {
+      useRendererPluginSettingsStore.setState({ installed: [installed] });
+      expect(restore).toThrow(/Install, trust and enable/);
+    }
+    useRendererPluginSettingsStore.setState({ installed: [entry(old)] });
+    expect(restore).toThrow(/chart type/);
+    expect(useProjectStore.getState().project).toBe(before);
+  });
+
+  it('does not change any catalog when a later composition has no space', () => {
+    const { project } = projectWithChart();
+    const composition = project.compositions[0]!;
+    composition.rendererPlugins = [];
+    const full = structuredClone(composition);
+    full.id = 'full';
+    full.rendererPlugins = Array.from({ length: MAX_RENDERER_PLUGIN_CATALOG_ENTRIES }, (_, i) =>
+      plugin(`2.0.${i}`),
+    );
+    project.compositions.push(full);
+    useProjectStore.getState().loadProject(project);
+    useRendererPluginSettingsStore.setState({ installed: [entry(old)] });
+    const before = useProjectStore.getState().project;
+    expect(restore).toThrow(/too many pinned/);
+    expect(useProjectStore.getState().project).toBe(before);
+  });
 });
 
 describe('chart renderer upgrade', () => {

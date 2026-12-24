@@ -1,4 +1,5 @@
 import {
+  chartRendererFeatureErrors,
   rendererPluginKey,
   studioPluginReference,
   validateRendererPluginReference,
@@ -89,16 +90,23 @@ function blockingReason(
   return 'disabled';
 }
 
-/** Blocking chart requirements only: an optional upgrade never interrupts a usable document. */
-export function collectPluginLoadWarnings({
+export function collectPluginLoadWarnings(input: WarningInput): PluginLoadWarning[] {
+  return inspectPluginLoad(input).warnings;
+}
+
+/** Keep executable bytes out of warning records. Only the exact, validated snapshots used
+ * by blocked charts can be offered for installation, once per build across the set. */
+export function inspectPluginLoad({
   project,
   projectSet,
   activeTemplateId,
   installed,
   initialized,
   loading,
-}: WarningInput): PluginLoadWarning[] {
-  if (!initialized || loading) return [];
+}: WarningInput) {
+  const warnings: PluginLoadWarning[] = [];
+  const installable = new Map<string, RendererPluginSnapshot>();
+  if (!initialized || loading) return { warnings, installable };
   const resolveChart = createChartRendererResolver(installed);
   // One saved snapshot can serve many chart instances and prototypes. Reuse its policy result
   // only within this scan; a new scan always observes the current installed/trust preferences.
@@ -126,7 +134,6 @@ export function collectPluginLoadWarnings({
             : template.project,
       }))
     : [{ id: null, name: project.name, project }];
-  const warnings: PluginLoadWarning[] = [];
   for (const template of templates) {
     // A usable document needs no migration preflight. Defer snapshot hashing until a blocked
     // reference needs an offer; healthy live-data edits stay on the cheap execution-policy path.
@@ -148,11 +155,21 @@ export function collectPluginLoadWarnings({
                 snapshot.sha256 === reference.sha256,
             )
           : undefined;
-        const reason = !provider
+        let reason: PluginLoadWarningReason = !provider
           ? 'unconfigured'
           : !reference
             ? 'invalid-reference'
             : reasonFor(reference, saved);
+        if (saved && (reason === 'not-installed' || reason === 'untrusted')) {
+          if (
+            !saved.manifest.presets.includes(element.preset) ||
+            chartRendererFeatureErrors(element, saved.manifest).length
+          ) {
+            reason = 'incompatible';
+          } else {
+            installable.set(sourceKey, saved);
+          }
+        }
         const key = JSON.stringify([template.id ?? template.project.id, sourceKey, reason]);
         let warning = collected.get(key);
         if (!warning) {
@@ -195,7 +212,58 @@ export function collectPluginLoadWarnings({
     }
     warnings.push(...collected.values());
   }
-  return warnings;
+  return { warnings, installable };
+}
+
+/** Group identical installations across templates. Keep document repairs template-specific. */
+export function groupPluginRequirements(
+  warnings: PluginLoadWarning[],
+  installable: ReadonlyMap<string, RendererPluginSnapshot>,
+  isActive: (warning: PluginLoadWarning) => boolean,
+) {
+  const groups = new Map<string, PluginLoadWarning[]>();
+  for (const warning of warnings) {
+    const key = warning.reference && rendererPluginKey(warning.reference);
+    const groupKey =
+      key &&
+      ((installable.has(key) &&
+        (warning.reason === 'not-installed' || warning.reason === 'untrusted')) ||
+        warning.reason === 'disabled')
+        ? key
+        : warning.key;
+    const group = groups.get(groupKey) ?? [];
+    group.push(warning);
+    groups.set(groupKey, group);
+  }
+  return [...groups].map(([key, group]) => ({
+    key,
+    warning: group.find(isActive) ?? group[0]!,
+    templates: group.map((w) => w.templateName),
+    charts: group.reduce((sum, w) => sum + w.objects + w.componentObjects, 0),
+    embedded: installable.get(key),
+  }));
+}
+
+/** A click approves only the listed builds. Resolve each key again before installation:
+ * an earlier install may have satisfied another chart, or the document may have changed. */
+export async function installReviewedRenderers(
+  keys: readonly string[],
+  current: () => ReadonlyMap<string, RendererPluginSnapshot>,
+  install: (snapshot: RendererPluginSnapshot) => Promise<void>,
+) {
+  const failures: string[] = [];
+  for (const key of new Set(keys)) {
+    const snapshot = current().get(key);
+    if (!snapshot) continue;
+    try {
+      await install(snapshot);
+    } catch (cause) {
+      failures.push(
+        `${snapshot.manifest.name} ${snapshot.manifest.version} — ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  }
+  if (failures.length) throw new Error(failures.join('\n'));
 }
 
 /** Stable across frame, selection and ordinary data edits; no plugin source is serialized. */

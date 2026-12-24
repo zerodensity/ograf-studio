@@ -42,6 +42,7 @@ import {
   applyAnimationPreset,
   applyChartMarkAnimationPreset,
   chartRendererFeatureErrors,
+  walkElementContents,
   isAnimationPresetPluginSnapshot,
   isShaderPackPluginSnapshot,
   resolveShaderPackPresetPaint,
@@ -579,6 +580,7 @@ interface ProjectActions {
   removeLayerLoop: (layerId: string) => void;
   updateLayerElement: (layerId: string, patch: Partial<ElementFields>) => void;
   selectChartProvider: (layerId: string, provider: RendererPluginReference) => void;
+  restoreMissingChartRenderer: (reference: RendererPluginReference) => void;
   upgradeChartRenderer: (from: RendererPluginReference, to: RendererPluginReference) => void;
   editLayerPath: (layerId: string, edit: PathEdit, frame?: number) => void;
   updateLayerTextStroke: (
@@ -3315,6 +3317,49 @@ export const useProjectStore = create<ProjectStore>()(
               );
           }
           pinChartRendererSnapshot(composition, snapshot);
+        });
+      },
+
+      restoreMissingChartRenderer: (reference) => {
+        const snapshot = selectedChartRendererSnapshot(reference);
+        const key = rendererPluginKey(reference);
+        set((state) => {
+          // Only fill missing catalogs. Preserve existing pins, presets and component overrides.
+          type CatalogOwner = Pick<Composition, 'rendererPlugins'>;
+          const missing = new Set<CatalogOwner>();
+          const inspect = (owner: CatalogOwner, layers: Layer[]) => {
+            if (
+              owner.rendererPlugins?.some(
+                (item) => rendererPluginKey(rendererPluginReference(item)) === key,
+              )
+            )
+              return;
+            for (const layer of layers) {
+              for (const chart of walkElementContents(layer.element)) {
+                if (
+                  chart.type !== 'chart' ||
+                  !chart.provider ||
+                  rendererPluginKey(chart.provider) !== key
+                )
+                  continue;
+                if (!snapshot.manifest.presets.includes(chart.preset))
+                  throw new Error(
+                    `"${layer.name}" uses a chart type not supported by this renderer.`,
+                  );
+                const errors = chartRendererFeatureErrors(chart, snapshot.manifest);
+                if (errors.length) throw new Error(errors.join('\n'));
+                missing.add(owner);
+              }
+            }
+          };
+          for (const composition of state.project.compositions) {
+            inspect(composition, composition.layers);
+            for (const { layers, context } of composition.components)
+              inspect(context?.rendererPlugins ? context : composition, layers);
+          }
+          if (!missing.size)
+            throw new Error('No charts still need this bundle. Review the current plugin warning.');
+          for (const owner of missing) pinChartRendererSnapshot(owner, snapshot);
         });
       },
 
