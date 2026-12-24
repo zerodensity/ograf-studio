@@ -18,9 +18,9 @@ Studio build grant bundled trust. Included entries stay installed but can be dis
 defaults for new charts unless the user selected another provider or none. Explicit preferences
 survive reload. **Retry loading plugins** retries missing bundles while verified packs stay available.
 
-Treat renderer code as trusted page-level JavaScript. A digest identifies bytes without proving
-authorship or safety. Never install unreviewed code. For a saved bundle, the operator can review
-it and choose **Review saved bundle → Trust & Install**. MCP cannot grant trust or install plugins.
+Renderer code runs as page-level JavaScript with access to Studio data. A digest identifies
+bytes without proving authorship or safety. MCP cannot grant trust or install plugins. Leave
+approval to the operator, including when the template contains the bundle.
 
 **Applications & adapters** groups by adapter ID and separates the declared upstream library
 version, publisher and license from the integration's. Verify both. The package contains full
@@ -42,11 +42,12 @@ and installs approved versions alongside existing ones.
    **same ID and version** build with a different digest if it supports the preset and all
    required features. Compatible bundled alternatives are preferred. This resolves the render
    snapshot only. It leaves the saved pin intact and grants no trust to unfamiliar embedded code.
-4. When no suitable build resolves, inspect **Review plugins**. Studio checks the whole set on
-   open. Blocked charts trigger a dialog with affected templates and builds. Dismissing it
-   leaves the review bar. Reopening checks again. Ordinary edits and navigation do not reopen it
-   repeatedly. Enable an already trusted version, review the saved bundle or explicitly choose a
-   trusted compatible replacement.
+4. Studio checks the whole set on open. For blocked charts, direct the operator to the plugin
+   mismatch warning. **Trust & Install** approves a reviewed embedded renderer. **Trust & Install
+   All** approves all listed bundles, so the operator must trust each one. Neither action changes
+   the new-chart default. Use **Enable** for a disabled trusted build, **Locate plugin…** for a
+   missing bundle or **Use installed renderer** for an explicit compatible replacement. The
+   warning bar remains available for unresolved requirements after dismissal.
 5. A usable older build can stay in use. **Use for new charts** leaves existing pins unchanged.
    For an explicit upgrade, review the old/new identities and affected charts in **Preview &
    Export**. Studio checks chart types, features and shared instances in other templates, retains
