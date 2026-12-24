@@ -383,8 +383,10 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
   const currentFrame = useTimelineStore((s) => s.currentFrame);
   const durationUnit = useWorkspaceStore((s) => s.editorPreferences.durationUnit ?? 'seconds');
   const isPlaying = useTimelineStore((s) => s.isPlaying);
-  const pauseAtOgrafSteps = useTimelineStore((s) => s.pauseAtOgrafSteps);
-  const setPauseAtOgrafSteps = useTimelineStore((s) => s.setPauseAtOgrafSteps);
+  const pauseAtOgrafSteps = useWorkspaceStore(
+    (s) => s.editorPreferences.pauseAtOgrafSteps !== false,
+  );
+  const updateEditorPreferences = useWorkspaceStore((s) => s.updateEditorPreferences);
   const autoKeyframe = useTimelineStore((s) => s.autoKeyframe);
   const setAutoKeyframe = useTimelineStore((s) => s.setAutoKeyframe);
   const durationFrames = useTimelineStore((s) => s.durationFrames);
@@ -1369,12 +1371,14 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
           >
             <label
               className="timeline-step-playback-toggle"
-              title="Optional playout rehearsal: stop at each OGraf Step and press Play to continue. Leave off to preview animation continuously."
+              title="Pause at each OGraf step and press Play to continue. Uncheck for continuous playback. Studio remembers this choice across projects."
             >
               <input
                 type="checkbox"
                 checked={pauseAtOgrafSteps}
-                onChange={(event) => setPauseAtOgrafSteps(event.target.checked)}
+                onChange={(event) =>
+                  updateEditorPreferences({ pauseAtOgrafSteps: event.target.checked })
+                }
               />
               <span>Stop at Steps</span>
             </label>

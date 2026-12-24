@@ -58,6 +58,8 @@ export interface WorkspaceStartup {
 export interface StudioEditorPreferences {
   syncEditorPreview: boolean;
   durationUnit?: 'seconds' | 'frames' | 'timecode';
+  /** Timeline rehearsal pauses at OGraf steps unless the user opts into continuous playback. */
+  pauseAtOgrafSteps?: boolean;
   /** Per-user preference; older profiles show the welcome screen by default. */
   showWelcomeOnStartup?: boolean;
   /** Assistant context budgets belong to this user, never template or set source files. */
@@ -437,6 +439,8 @@ export function parseWorkspaceState(value: unknown): PersistedWorkspaceState | n
     editorPreferences: {
       syncEditorPreview:
         record(value.editorPreferences) && value.editorPreferences.syncEditorPreview === true,
+      pauseAtOgrafSteps:
+        !record(value.editorPreferences) || value.editorPreferences.pauseAtOgrafSteps !== false,
       showWelcomeOnStartup:
         !record(value.editorPreferences) || value.editorPreferences.showWelcomeOnStartup !== false,
       durationUnit:
@@ -483,6 +487,7 @@ export function serializeWorkspaceState(state: {
     editorPreferences: {
       syncEditorPreview: state.editorPreferences?.syncEditorPreview === true,
       durationUnit: state.editorPreferences?.durationUnit ?? 'seconds',
+      pauseAtOgrafSteps: state.editorPreferences?.pauseAtOgrafSteps !== false,
       showWelcomeOnStartup: state.editorPreferences?.showWelcomeOnStartup !== false,
       assistantContext: normalizeAssistantContextPreferences(
         state.editorPreferences?.assistantContext,

@@ -42,8 +42,9 @@ key, then choose **Delete keyframe**. When no nearby point is found, a curve rig
 single visible selected key; without a single valid target, Delete is disabled. The action does not
 seek. Channel selection and **Graph**
 remain active after deletion, including the last key; returning to **Keys** is explicit.
-Authoring Play is continuous by default; **Stop at Steps** is optional playout
-rehearsal and never changes OGraf lifecycle behavior.
+**Stop at Steps** is on by default. Press Play to continue past each OGraf step or uncheck
+it for continuous playback. Studio remembers this preference across projects and sessions.
+It has no effect on exported OGraf playback.
 
 These are editor interactions. MCP mutations keep their explicit contracts: use
 `update_transform scope:"frame"` or `set_property_track` to author motion, and preserve deliberate

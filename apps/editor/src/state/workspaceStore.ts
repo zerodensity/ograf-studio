@@ -83,6 +83,7 @@ function restoredState(persisted: PersistedWorkspaceState) {
     editorPreferences: {
       syncEditorPreview: persisted.editorPreferences?.syncEditorPreview === true,
       durationUnit: persisted.editorPreferences?.durationUnit ?? 'seconds',
+      pauseAtOgrafSteps: persisted.editorPreferences?.pauseAtOgrafSteps !== false,
       showWelcomeOnStartup: persisted.editorPreferences?.showWelcomeOnStartup !== false,
       assistantContext: normalizeAssistantContextPreferences(
         persisted.editorPreferences?.assistantContext,
@@ -109,6 +110,7 @@ function initialState() {
     editorPreferences: {
       syncEditorPreview: false,
       durationUnit: 'seconds' as const,
+      pauseAtOgrafSteps: true,
       showWelcomeOnStartup: true,
       assistantContext: normalizeAssistantContextPreferences(null),
       exportDefaults: normalizeStudioExportDefaults(null),
@@ -343,6 +345,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
       const previous = get().editorPreferences;
       const next = { ...previous, ...patch };
       const syncEditorPreview = next.syncEditorPreview === true;
+      const pauseAtOgrafSteps = next.pauseAtOgrafSteps !== false;
       const showWelcomeOnStartup = next.showWelcomeOnStartup !== false;
       const assistantContext = normalizeAssistantContextPreferences(next.assistantContext);
       const exportDefaults = normalizeStudioExportDefaults(next.exportDefaults);
@@ -356,6 +359,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
           : 'seconds';
       if (
         syncEditorPreview === previous.syncEditorPreview &&
+        pauseAtOgrafSteps === (previous.pauseAtOgrafSteps !== false) &&
         durationUnit === (previous.durationUnit ?? 'seconds') &&
         showWelcomeOnStartup === (previous.showWelcomeOnStartup !== false) &&
         exportDefaults.scope === previousExportDefaults.scope &&
@@ -370,6 +374,7 @@ export const useWorkspaceStore = create<WorkspaceStoreState>((set, get) => {
         editorPreferences: {
           syncEditorPreview,
           durationUnit,
+          pauseAtOgrafSteps,
           showWelcomeOnStartup,
           assistantContext,
           exportDefaults,
