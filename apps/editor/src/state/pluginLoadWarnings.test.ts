@@ -1,13 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createChartLayer,
   createProject,
   createRendererPluginSnapshot,
+  rendererPluginKey,
   studioPluginReference,
   type RendererPluginSnapshot,
 } from '@ograf-editor/scene-model';
 import { createProjectSet, addProjectSetTemplate } from './projectSet';
-import { collectPluginLoadWarnings, pluginLoadWarningSignature } from './pluginLoadWarnings';
+import {
+  collectPluginLoadWarnings,
+  inspectPluginLoad,
+  installReviewedRenderers,
+  pluginLoadWarningSignature,
+} from './pluginLoadWarnings';
 
 function plugin(version = '1.0.0', source = 'export default {apiVersion:1,create(){}};') {
   return createRendererPluginSnapshot({
@@ -44,6 +50,88 @@ function fixture(name = 'Headline') {
 }
 const warnings = (project = fixture().project, entries = [installed(saved)]) =>
   collectPluginLoadWarnings({ project, installed: entries, initialized: true });
+
+describe('trust from the mismatch warning', () => {
+  const key = (s: RendererPluginSnapshot) => rendererPluginKey(studioPluginReference(s));
+  it('lists only referenced verified bundles and never includes unused project code', () => {
+    const { project, composition } = fixture();
+    composition.rendererPlugins!.push(plugin('2.0.0'));
+    const report = (entries: ReturnType<typeof installed>[] = []) =>
+      inspectPluginLoad({ project, installed: entries, initialized: true });
+    expect([...report().installable.keys()]).toEqual([key(saved)]);
+    expect(report([installed(saved, false)]).installable.get(key(saved))).toEqual(saved);
+    expect(report([installed(saved, true, false)]).installable.size).toBe(0);
+    expect(report([installed({ ...saved, licenseText: 'tampered' })]).installable.size).toBe(0);
+    composition.rendererPlugins = [{ ...saved, source: 'modified' }];
+    expect(report().installable.size).toBe(0);
+    composition.rendererPlugins = [];
+    expect(report().installable.size).toBe(0);
+  });
+
+  it('does not ask for trust if the saved renderer cannot display the chart', () => {
+    const { project, composition, chart } = fixture();
+    const wrong = createRendererPluginSnapshot({
+      ...saved,
+      manifest: { ...saved.manifest, presets: ['line'] },
+    });
+    if (chart.element.type !== 'chart') throw new Error('Expected chart');
+    chart.element.provider = studioPluginReference(wrong);
+    composition.rendererPlugins = [wrong];
+    const report = inspectPluginLoad({ project, installed: [], initialized: true });
+    expect(report.warnings[0]?.reason).toBe('incompatible');
+    expect(report.installable.size).toBe(0);
+  });
+
+  it('collects required builds across templates without changing the selection', () => {
+    const first = fixture('One'),
+      second = fixture('Two');
+    const projectSet = addProjectSetTemplate(
+      createProjectSet('News', first.project),
+      second.project,
+    );
+    const report = inspectPluginLoad({
+      projectSet,
+      activeTemplateId: projectSet.templates[0]!.id,
+      project: first.project,
+      installed: [],
+      initialized: true,
+    });
+    expect(report.warnings).toHaveLength(2);
+    expect([...report.installable.keys()]).toEqual([key(saved)]);
+    expect(JSON.stringify(report.warnings)).not.toContain(saved.source);
+  });
+
+  it('deduplicates exact keys, never expands approval, and rechecks after each install', async () => {
+    const other = plugin('2.0.0'),
+      unreviewed = plugin('3.0.0');
+    const live = new Map([
+      [key(saved), saved],
+      [key(other), other],
+    ]);
+    const install = vi.fn(async () => {
+      live.delete(key(other));
+      live.set(key(unreviewed), unreviewed);
+    });
+    await installReviewedRenderers([key(saved), key(saved), key(other)], () => live, install);
+    expect(install.mock.calls).toEqual([[saved]]);
+  });
+
+  it('reports the failing build and continues with the remaining approvals', async () => {
+    const other = plugin('2.0.0');
+    const live = new Map([
+      [key(saved), saved],
+      [key(other), other],
+    ]);
+    const install = vi.fn(async (s: RendererPluginSnapshot) => {
+      if (s === saved) throw new Error('Storage unavailable');
+      live.delete(key(s));
+    });
+    await expect(installReviewedRenderers([...live.keys()], () => live, install)).rejects.toThrow(
+      'Chart.js 1.0.0 — Storage unavailable',
+    );
+    expect([...live.keys()]).toEqual([key(saved)]);
+  });
+});
 
 describe('blocking document plugin requirements', () => {
   it('waits for catalog initialization and refresh rather than flashing missing-plugin warnings', () => {

@@ -189,10 +189,21 @@ verified bytes in the editor, Preview, MCP certification and new exports. Studio
 exact renderer bytes in the resulting package. Preview & Export offers explicit upgrades
 to other compatible versions. Renderer changes are undoable, and individual charts can change
 provider in Properties. Save the `.ogs` document to keep explicit reference changes.
-Opening a template or template set checks every template's chart renderers, including inactive
-ones. The **Plugin mismatch — charts unavailable** dialog appears when Studio needs a renderer
-and cannot use a compatible trusted build of the saved version. Dismissing it leaves a
-**Charts cannot render** warning bar with **Review plugins…** until the problem is resolved.
+
+When you open a template set, Studio checks every template, including inactive ones. If a chart
+cannot render, you can fix it directly in the plugin mismatch warning.
+
+- **Trust & Install** installs the renderer saved in the template. Its JavaScript can access
+  your project. Choose **Trust & Install All** only if you trust every listed bundle.
+  This leaves the default for new charts unchanged.
+- **Enable** turns a trusted renderer back on.
+- **Use installed renderer** switches to a compatible version. Check the result and save the
+  document to keep the change, or use Undo to revert it.
+- **Locate plugin…** lets you select a local `.ogsplugin.zip` if the bundle is missing.
+
+Studio clears each warning as you resolve it. If you dismiss the dialog, the warning bar
+offers the same quick fixes for a single plugin or a list of embedded plugins. Choose
+**Review plugins…** for details or to handle a mix of requirements.
 See [Renderer plugins](RENDERER_PLUGINS.md) for installation, portability, and the provider API.
 Disabled versions remain manageable, but unavailable versions cannot preview or apply templates.
 

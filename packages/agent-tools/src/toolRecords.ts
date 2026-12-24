@@ -3126,11 +3126,11 @@ export function createOGrafToolRecords(
         rendererPlugins: {
           apiVersion: 1,
           loadWarnings:
-            'Studio checks every template on load. With a verified saved pin, Studio prefers the exact enabled, trusted build and may use another verified, compatible, enabled and trusted build with the same ID and version without changing the source. Unresolved requirements open a mismatch dialog and keep Review plugins visible. Changing the saved pin requires an explicit undoable update. Unfamiliar code requires review and trust.',
+            'Studio checks every template on load. With a verified saved pin, Studio prefers the exact enabled, trusted build and may use another verified, compatible, enabled and trusted build with the same ID and version without changing the source. The mismatch warning offers Enable for a trusted disabled build, Locate plugin… for a missing bundle and Use installed renderer for a compatible, undoable pin change. Dismissing the dialog leaves unresolved requirements in the warning bar.',
           kinds: ['chart'],
           packageFiles: ['manifest.json', 'renderer.js', 'LICENSE.txt'],
           installation:
-            'File > Preferences > OGraf Studio > Plugins manages installation, review, enabled state, removal and new-chart defaults. The Plugins pane browses templates; Add, gear and Manage plugin route to the same preferences page. Imported or unfamiliar saved code requires human Review saved bundle > Trust & Install. MCP cannot install or grant trust.',
+            'File > Preferences > OGraf Studio > Plugins manages installation, review, enabled state, removal and new-chart defaults. The Plugins pane browses templates. Add, gear and Manage plugin open the same preferences page. Unfamiliar code requires human approval. The operator can choose Trust & Install in the mismatch warning, or Trust & Install All after reviewing every listed bundle. These actions preserve the new-chart default. MCP cannot install or grant trust.',
           includedWithStudio: {
             ids: [
               'ograf.zd-news-shaders',

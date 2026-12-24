@@ -73,12 +73,22 @@ Older charts without a provider remain editable, but require a selection before 
 Changing a chart's provider preserves its other controls and removes its former snapshot only
 when no layer or saved component still references it.
 
-An `.ogs` source carries the selected renderer's source and license. Plugin trust applies to
-installed bundles. In **Plugins → Charts**, select the provider and exact version, open its
-**settings gear**, and choose **Review saved bundle**. Click **Trust & Install** after reviewing
-and approving those bytes. Studio prompts for review when a chart needs a renderer and no
-compatible trusted build of the saved version is available. An explicit renderer change can
-select a different version.
+### Resolve a renderer mismatch
+
+An `.ogs` file carries the selected renderer's source and license. When Studio cannot use a
+trusted build of the saved version, review the affected templates and bundle details in the
+warning. Opening the file never grants trust to unfamiliar code.
+
+Choose **Trust & Install** for a bundle you trust. If several distinct embedded renderers
+need installation, **Trust & Install All** approves every listed bundle in one action.
+Each distinct build needs installation only once, even if several templates use it.
+Installation from the warning preserves the chart references and the default for new charts.
+You can also review a saved bundle from **File → Preferences → OGraf Studio → Plugins**.
+
+Use **Enable** for a trusted but disabled renderer. If the bundle is missing, use
+**Locate plugin…** to select a local `.ogsplugin.zip`. When a compatible replacement is
+available, **Use installed renderer** changes the saved reference. Review the chart before
+saving the document. You can undo this change.
 
 Each exported OGraf graphic includes the exact code selected for export and runs with its bundled
 resources. Studio's plugin settings apply to future renders and exports. Import OGraf
