@@ -616,7 +616,7 @@ function materializeLayer(
   const layer = cloneComponentValue(source);
   delete layer.exportKey;
   layer.id = layerIds[source.id]!;
-  layer.name = `${definition.name} — ${source.name}`;
+  layer.name = definition.designFormat ? source.name : `${definition.name} — ${source.name}`;
   layer.groupId = groupId;
   layer.componentLink = null;
   remapClockTimerLayerActions(layer, new Map(Object.entries(layerIds)));
@@ -1392,6 +1392,9 @@ export function reconcileComponentInstances(
     }
     for (const source of definition.layers) {
       const existing = composition.layers.find((layer) => layer.id === layerIds[source.id]);
+      // An imported design is an editable placement. Deleting a child is a
+      // local edit, not a request to recreate it from the original artwork.
+      if (definition.designFormat && !existing) continue;
       const link = existing?.componentLink;
       const keyIds = { ...contextKeys, ...cloneComponentValue(link?.keyIds ?? {}) };
       const inherited = materializeLayer(

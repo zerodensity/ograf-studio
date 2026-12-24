@@ -3953,6 +3953,8 @@ export function createOGrafToolRecords(
         assets: {
           operations: ['add_asset', 'remove_asset'],
           importTools: ['ograf_import_asset', 'ograf_import_asset mode=svg-bundle'],
+          layeredDesigns:
+            'For editable artwork, use Resources > Template > Images in Studio. Import PSD or Import editable SVG saves reusable designs without adding timeline layers. Expand a design and choose Add to canvas, then read ograf_get_project for the new revision and layer IDs. MCP SVG bundle import creates one image asset.',
           referenceSyntax: 'asset:<id>',
           semantics:
             'Assets persist once in composition.assets; editor/capture resolve references and certified package export writes each registry entry once. remove_asset refuses referenced image sources unless force=true, which clears those references; removing an in-use font reports a fallback warning.',

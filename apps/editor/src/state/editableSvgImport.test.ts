@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createComposition, createLayerOfKind } from '@ograf-editor/scene-model';
+import { createComposition, createLayerOfKind, createProject } from '@ograf-editor/scene-model';
+import { validateProject } from '@ograf-editor/validation';
 import { editableSvgLayers, SVG_NAMESPACE, XMLNS_NAMESPACE } from './editableSvgImport';
 import { prepareEditableSvg } from './svgRasterFallback';
 
@@ -306,6 +307,92 @@ describe('editable SVG import', () => {
     expect(layers[1]?.keyframes[0]?.transform.y).toBe(57);
   });
 
+  it('keeps mixed-size text valid for synchronization without reserving invisible strokes', () => {
+    const root = new TestElement('svg', { viewBox: '0 0 1920 1080' });
+    const sizes = [59, 24, 24, 20, 27];
+    root.children = sizes.map((size, index) => {
+      const text = new TestElement('text', {
+        id: `label-${index}`,
+        x: '40',
+        y: String(100 * (index + 1)),
+        'font-size': String(size),
+        'font-family': 'Arial',
+        'font-weight': '700',
+      });
+      text.textContent = `Label ${index}`;
+      return text;
+    });
+    useDocument(root);
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    composition.layers = editableSvgLayers(
+      '<svg/>',
+      composition,
+      undefined,
+      (_, size) => size * 0.9,
+    );
+    expect(validateProject(project).errors).toEqual([]);
+    expect(composition.layers).toHaveLength(sizes.length);
+    for (const [index, fontSize] of sizes.entries()) {
+      const layer = composition.layers[index]!;
+      expect(layer.element).toMatchObject({
+        type: 'text',
+        content: `Label ${index}`,
+        fontSize,
+        minFontSize: fontSize / 2,
+        autoFit: 'horizontal-fit',
+        strokeWidth: 0,
+      });
+      expect(layer.keyframes[0]!.transform.height).toBe(Math.ceil(fontSize * 1.2));
+    }
+  });
+
+  it('measures the scaled font and pads a real outline without shifting the text anchor', () => {
+    const root = new TestElement('svg', { viewBox: '0 0 200 100' });
+    const group = new TestElement('g', {
+      transform: 'scale(0.5)',
+      'font-size': '20',
+      stroke: 'red',
+      'stroke-width': '2',
+    });
+    group.children = [new TestElement('text', { x: '40', y: '80' })];
+    group.children[0]!.textContent = 'Outlined';
+    root.children = [group];
+    useDocument(root);
+    const measure = vi.fn(() => 9);
+    const [layer] = editableSvgLayers('<svg/>', createComposition(), undefined, measure);
+    expect(measure).toHaveBeenCalledWith('sans-serif', 10, 400);
+    expect(layer!.element).toMatchObject({ fontSize: 10, minFontSize: 5, strokeWidth: 1 });
+    expect(layer!.keyframes[0]!.transform).toMatchObject({ x: 19, y: 30, width: 82, height: 14 });
+  });
+
+  it('keeps the minimum valid at the one-pixel lower bound', () => {
+    const root = new TestElement('svg', { viewBox: '0 0 200 100' });
+    root.children = [new TestElement('text', { 'font-size': '2', transform: 'scale(0.5)' })];
+    useDocument(root);
+    const [layer] = editableSvgLayers('<svg/>', createComposition(), undefined, () => 1);
+    expect(layer!.element).toMatchObject({ type: 'text', fontSize: 1, minFontSize: 1 });
+  });
+
+  it.each([
+    ['0', ''],
+    ['-10', ''],
+    ['0.5', ''],
+    ['NaN', ''],
+    ['Infinity', ''],
+    ['2', 'scale(0.25)'],
+    ['2', 'scale(1e308)'],
+  ])('rejects invalid font size %s with transform %s before measuring text', (size, transform) => {
+    const root = new TestElement('svg', { viewBox: '0 0 200 100' });
+    root.children = [new TestElement('text', { id: 'invalid', 'font-size': size, transform })];
+    useDocument(root);
+    const measure = vi.fn(() => 10);
+    expect(() => editableSvgLayers('<svg/>', createComposition(), undefined, measure)).toThrow(
+      /font[- ]size/,
+    );
+    expect(measure).not.toHaveBeenCalled();
+  });
+
   it('keeps numeric SVG letter spacing editable and scales inherited pixel spacing with text', () => {
     const root = new TestElement('svg', { viewBox: '0 0 1920 1080' });
     const group = new TestElement('g', { 'letter-spacing': '0.36px', transform: 'scale(2)' });
@@ -337,6 +424,7 @@ describe('editable SVG import', () => {
       type: 'text',
       content: 'BREAKING NEWS',
       fontSize: 48,
+      minFontSize: 24,
       letterSpacing: 0.72,
     });
   });

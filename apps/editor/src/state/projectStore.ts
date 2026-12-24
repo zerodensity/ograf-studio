@@ -33,6 +33,12 @@ import {
 import { synchronizeSetComponentLibrary } from './componentSetLibrary';
 import { planChartRendererUpgrade } from './chartRendererUpgrade';
 import {
+  assertValidDesignProject,
+  designResource,
+  groupDesignPlacement,
+  type PreparedDesign,
+} from './designResource';
+import {
   rendererPluginKey,
   MAX_RENDERER_PLUGIN_CATALOG_ENTRIES,
   MAX_RENDERER_PLUGIN_CATALOG_BYTES,
@@ -487,6 +493,7 @@ interface ProjectActions {
   pasteLayers: (layers: Layer[], offset?: number, groups?: LayerGroup[]) => string[];
   duplicateLayers: (layerIds: string[]) => string[];
   removeLayer: (layerId: string) => void;
+  removeLayers: (layerIds: readonly string[]) => void;
   updateLayerTransform: (layerId: string, frame: number, patch: Partial<LayerTransform>) => void;
   addLayerKeyframe: (
     layerId: string,
@@ -836,6 +843,7 @@ interface ProjectActions {
     >,
   ) => void;
   removeAsset: (assetId: string) => void;
+  addDesignResources: (designs: PreparedDesign[]) => void;
   createComponent: (layerIds: string[], name?: string) => string | null;
   instantiateComponent: (
     componentId: string,
@@ -2575,29 +2583,33 @@ export const useProjectStore = create<ProjectStore>()(
         return duplicatedIds;
       },
 
-      removeLayer: (layerId) =>
+      removeLayer: (layerId) => get().removeLayers([layerId]),
+      removeLayers: (layerIds) =>
         set((state) => {
           const composition = getActiveComposition(state.project, state.activeCompositionId);
-          if (
-            composition.runtimeCollections.some((collection) =>
-              collection.prototypeLayerIds.includes(layerId),
-            )
-          ) {
-            return;
-          }
-          if (composition.layers.find((layer) => layer.id === layerId)?.isLocked) return;
-          assertMaskSourcesRemovable(composition, new Set([layerId]));
-          assertModifierSourcesRemovable(composition, new Set([layerId]));
-          rehomeVisualRuleGroupOwners(composition.layers, new Set([layerId]));
-          composition.layers = composition.layers.filter((l) => l.id !== layerId);
+          // Remove a placement in one mutation before reconciling its linked layers.
+          const requested = new Set(layerIds);
+          for (const collection of composition.runtimeCollections)
+            for (const id of collection.prototypeLayerIds) requested.delete(id);
+          const removed = new Set(
+            composition.layers
+              .filter((layer) => !layer.isLocked && requested.has(layer.id))
+              .map((layer) => layer.id),
+          );
+          if (!removed.size) return;
+          assertMaskSourcesRemovable(composition, removed);
+          assertModifierSourcesRemovable(composition, removed);
+          rehomeVisualRuleGroupOwners(composition.layers, removed);
+          composition.layers = composition.layers.filter((layer) => !removed.has(layer.id));
           syncCompositionShaderParameterFields(composition);
           for (const layer of composition.layers) {
-            if (layer.parentId === layerId) layer.parentId = null;
-            if (layer.motionPath?.sourceLayerId === layerId) layer.motionPath = null;
-            if (layer.textPath?.sourceLayerId === layerId) layer.textPath = null;
+            if (layer.parentId && removed.has(layer.parentId)) layer.parentId = null;
+            if (layer.motionPath && removed.has(layer.motionPath.sourceLayerId))
+              layer.motionPath = null;
+            if (layer.textPath && removed.has(layer.textPath.sourceLayerId)) layer.textPath = null;
           }
           for (const folder of composition.layout.timelineFolders) {
-            folder.layerIds = folder.layerIds.filter((candidate) => candidate !== layerId);
+            folder.layerIds = folder.layerIds.filter((candidate) => !removed.has(candidate));
           }
           composition.layout.timelineFolders = composition.layout.timelineFolders.filter(
             (folder) => folder.layerIds.length > 0,
@@ -4359,6 +4371,19 @@ export const useProjectStore = create<ProjectStore>()(
           for (const id of groups) dissolveLayerGroup(composition, id);
         }),
 
+      addDesignResources: (designs) => {
+        if (!designs.length) return;
+        const snapshot = get();
+        const composition = getActiveComposition(snapshot.project, snapshot.activeCompositionId);
+        const definitions = designs.map((design) => designResource(composition, design));
+        set((state) => {
+          getActiveComposition(state.project, state.activeCompositionId).components.push(
+            ...definitions,
+          );
+          assertValidDesignProject(current(state.project));
+        });
+      },
+
       createComponent: (layerIds, name) => {
         const snapshot = useProjectStore.getState();
         const composition = getActiveComposition(snapshot.project, snapshot.activeCompositionId);
@@ -4398,6 +4423,10 @@ export const useProjectStore = create<ProjectStore>()(
           const instance = instantiateComponentDefinition(target, definition, offset, linked);
           target.dataFields.push(...instance.dataFields);
           target.layers.push(...instance.layers);
+          if (definition.designFormat) {
+            groupDesignPlacement(target, definition, instance.layers);
+            assertValidDesignProject(current(state.project));
+          }
           layerIds = instance.layers.map((layer) => layer.id);
         });
         return layerIds;

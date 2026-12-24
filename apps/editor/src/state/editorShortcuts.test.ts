@@ -64,6 +64,29 @@ describe('editor selection shortcuts', () => {
     vi.unstubAllGlobals();
   });
 
+  it('deletes a selected placement in one undo step only from buttons that allow editor shortcuts', () => {
+    const owner = new ShortcutWindow();
+    const uninstall = installEditorShortcuts(owner as unknown as Window);
+    try {
+      const store = useProjectStore.getState();
+      const ids = [store.addLayer('rectangle'), store.addLayer('text')];
+      useSelectionStore.getState().selectMany(ids);
+      const event = { key: 'Delete', ctrlKey: false };
+      expect(owner.dispatch({ ...event, target: { tagName: 'BUTTON' } })).not.toHaveBeenCalled();
+      expect(activeComposition().layers).toHaveLength(2);
+      const target = {
+        tagName: 'BUTTON',
+        getAttribute: (key: string) => (key === 'data-editor-shortcuts' ? 'allow' : null),
+      };
+      expect(owner.dispatch({ ...event, target })).toHaveBeenCalledOnce();
+      expect(activeComposition().layers).toHaveLength(0);
+      undo();
+      expect(activeComposition().layers.map((layer) => layer.id)).toEqual(ids);
+    } finally {
+      uninstall();
+    }
+  });
+
   it.each([
     ['Ctrl', { ctrlKey: true, metaKey: false }],
     ['Command', { ctrlKey: false, metaKey: true }],

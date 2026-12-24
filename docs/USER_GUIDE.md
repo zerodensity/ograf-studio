@@ -1016,18 +1016,33 @@ together. PNG, JPEG, WebP, GIF, AVIF and standalone SVG files are supported when
 decode them; GIF timing retains the existing runtime behavior. SVGs with companion files use the
 bundle workflow below.
 
+### Reusable PSD and editable SVG designs
+
+1. In **Resources → Template → Images**, choose **Import PSD** or **Import editable SVG**.
+   Select one or more files of that format. Each design appears with a thumbnail, format,
+   layer count and zero uses. Importing leaves the canvas and timeline unchanged. Check the
+   import report for any objects preserved as images.
+2. Expand a design and choose **Add to canvas**. Studio selects the new layers and groups
+   multi-layer artwork so you can move it together. Supported text and shapes remain editable.
+3. Choose **Add to canvas** again to place another copy. You can change the text in one copy
+   without changing the other. The use count tracks placements, even for designs with many layers.
+
+The converted design belongs to the current template and is saved in the `.ogs` file. Keep
+the original PSD or SVG separately. To delete a design, remove its placed copies first, then
+expand the unused entry and choose **Delete**.
+
 ### SVG and Photoshop exports
 
-Use **Resources → Import Image/SVG Bundle** and select one SVG together with its companion CSS,
-linked images, and local font files. OGraf Studio injects the CSS into the SVG, replaces selected
-relative image/font URLs with data URIs, removes the external XML stylesheet reference, and
-registers selected fonts as project font assets. Any unresolved relative URL is reported in the
-Resources panel. The result remains one portable image asset; Photoshop's rasterized content and
-arbitrary SVG structure are not decomposed into independently editable studio layers.
+For a single image, use **Resources → Template → Images → Import as image**. A PNG appears
+as an unused image until you place it. To import an SVG bundle, select the SVG together with
+its companion CSS, linked images and local font files. OGraf Studio embeds the CSS, replaces
+selected relative image and font URLs with data URIs, removes the external XML stylesheet
+reference and registers selected fonts as project font assets. Resources reports any unresolved
+relative URLs. The result is one portable image asset.
 
-MCP clients can perform the same portable import through `ograf_import_asset` with `paths`, or ingest one
-workspace-confined file through `ograf_import_asset`. Both tools enforce file and aggregate payload
-limits before committing one revision-checked asset transaction.
+MCP clients can use `ograf_import_asset` with `paths` for the portable SVG bundle or `path`
+for one file in the workspace. For editable PSD or SVG layers, import and place the design in
+Studio, then read the updated layers with `ograf_get_project`.
 
 ### Lottie animations
 
@@ -2720,12 +2735,11 @@ rundown through the real preview's Take, updates and Out. Test rundowns are save
 source but do not appear in exported graphics or operator data schemas. MCP authoring uses
 `set_test_rundowns` with field IDs for these authoring-only rows.
 
-In **Resources**, use **Import editable SVG**, **Import PSD** or **Import Figma JSON** to retain
-supported objects as editable layers. Unsupported effects use image fallbacks where available;
-the import report describes any approximations, including text metrics and flattened nested groups.
-The Figma interchange uses the downloadable local
-Figma export plugin. The Pen tool draws editable paths; **Combine shapes** creates a boolean path
-while retaining the hidden source shapes for Undo.
+For PSD and SVG artwork, see [Reusable PSD and editable SVG designs](#reusable-psd-and-editable-svg-designs).
+**Import Figma JSON** places supported objects directly as layers using JSON from Studio's
+downloadable Figma export plugin. Check the import report for image fallbacks, text metrics and
+flattened nested groups. The Pen tool draws editable paths. **Combine shapes** creates a boolean
+path while retaining the hidden source shapes for Undo.
 
 For a text layer, **Properties → Browse fonts…** opens the bundled font library. Its previews use
 the selected text; adding a family embeds its files and license in the project for offline export.

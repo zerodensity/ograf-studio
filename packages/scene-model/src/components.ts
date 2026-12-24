@@ -508,6 +508,7 @@ export function buildComponentDefinition(
     dataFields,
     context,
     ...(existing?.scope ? { scope: existing.scope } : {}),
+    ...(existing?.designFormat ? { designFormat: existing.designFormat } : {}),
     ...(resources.length ? { resources } : {}),
     ...(patterns.length ? { patterns } : {}),
   };

@@ -359,7 +359,6 @@ export function Stage({ style }: { style?: CSSProperties }) {
     [writeLayerTransform],
   );
   const updateLayerElement = useProjectStore((s) => s.updateLayerElement);
-  const removeLayer = useProjectStore((s) => s.removeLayer);
   const removeLayerKeyframe = useProjectStore((s) => s.removeLayerKeyframe);
   const removeLayerPropertyKeyframe = useProjectStore((s) => s.removeLayerPropertyKeyframe);
   const selectedLayerId = useSelectionStore((s) => s.selectedLayerId);
@@ -1094,8 +1093,7 @@ export function Stage({ style }: { style?: CSSProperties }) {
           }, 'Delete keyframe');
           clearLayerKeyframe();
         } else if (target.kind === 'layers') {
-          for (const layerId of target.layerIds) removeLayer(layerId);
-          select(null);
+          deleteLayerSelection(target.layerIds);
         }
       }
     };
@@ -1121,7 +1119,6 @@ export function Stage({ style }: { style?: CSSProperties }) {
     cropping,
     deselectAll,
     isPlaying,
-    removeLayer,
     removeLayerKeyframe,
     removeLayerPropertyKeyframe,
     requestStageZoom,

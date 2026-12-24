@@ -1999,6 +1999,8 @@ export interface ComponentDefinition {
   id: string;
   name: string;
   scope?: 'local' | 'set';
+  /** An editable artwork source listed with images in Resources. */
+  designFormat?: 'psd' | 'svg';
   layers: Layer[];
   dataFields: FieldDefinition[];
   resources?: Asset[];

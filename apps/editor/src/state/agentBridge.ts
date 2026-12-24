@@ -11,12 +11,7 @@ import {
 } from '@ograf-editor/agent-tools/editor-transport';
 import type { LivePlayoutRequest } from '@ograf-editor/agent-tools/playout';
 import { resolveAgentBridgeUrl } from './agentBridgeUrl';
-import {
-  createComponentGraphContext,
-  getTotalFrames,
-  randomUuid,
-  type Project,
-} from '@ograf-editor/scene-model';
+import { getTotalFrames, randomUuid, type Project } from '@ograf-editor/scene-model';
 import type { ExportArtifacts } from '@ograf-editor/codegen';
 import { create } from 'zustand';
 import { certifyAgentArtifacts } from './agentCertification';
@@ -28,7 +23,7 @@ import {
 } from './historyStore';
 import { useProjectStore } from './projectStore';
 import { useProjectSetStore } from './projectSetStore';
-import { componentLibraryFromTemplates } from './componentSetLibrary';
+import { editorProjectMessage, editorSetContext } from './editorProjectMessage';
 import { useSelectionStore } from './selectionStore';
 import { useTimelineStore } from './timelineStore';
 import { useWorkspaceStore } from './workspaceStore';
@@ -577,21 +572,6 @@ export function useAgentBridge(): void {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       return transport?.send(payload) ?? false;
     };
-    const editorSetContext = () => {
-      const { projectSet, activeTemplateId } = useProjectSetStore.getState();
-      const active = projectSet?.templates.find((template) => template.id === activeTemplateId);
-      if (!projectSet || !active) return { componentGraphContext: null };
-      return {
-        selection: { setId: projectSet.id, templateId: active.id },
-        componentGraphContext: createComponentGraphContext(
-          active.project.id,
-          projectSet.templates.map((template) => template.id),
-          projectSet.transitionLogic,
-          componentLibraryFromTemplates(projectSet),
-        ),
-        nodosTextureSlotLabels: projectSet.nodosTextureSlotLabels,
-      };
-    };
     const unsubscribeGraph = useProjectSetStore.subscribe((state, previous) => {
       if (
         state.projectSet === previous.projectSet &&
@@ -611,12 +591,7 @@ export function useAgentBridge(): void {
         connect();
         return;
       }
-      send({
-        type: 'editor.project',
-        project: useProjectStore.getState().project,
-        ...editorSetContext(),
-        reason: 'UI edit',
-      });
+      send(editorProjectMessage(useProjectStore.getState().project));
     };
     const sendChat = (payload: { type: string; [key: string]: unknown }) => {
       if (socket?.readyState !== WebSocket.OPEN || replaced) return false;

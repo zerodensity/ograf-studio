@@ -388,6 +388,13 @@
   background: var(--bg-canvas);
 }
 
+.resources-design-thumb {
+  flex: 0 1 auto;
+  width: clamp(24px, 20%, 56px);
+  height: 26px;
+  object-fit: contain;
+}
+
 .resources-media-thumb {
   object-fit: cover;
   background: #111;
