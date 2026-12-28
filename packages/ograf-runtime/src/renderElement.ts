@@ -996,6 +996,9 @@ export function renderElementContent(
             )
               return;
             if (fitMode === 'text-sizing') {
+              // A hidden ancestor preserves the authored box but gives max-content text no
+              // layout box. Leave the fit uncached until the first visible resize or paint.
+              if (content.getClientRects().length === 0) return;
               applyTextSizing(
                 content,
                 element,
