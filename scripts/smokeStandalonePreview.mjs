@@ -540,6 +540,132 @@ async function checkPreview(chrome, origin) {
   await click(`${playoutLinks} [aria-label="Select Controller"]`);
   assert(await sameCode(), 'Returning to Controller should restore its unexpired code');
   await checkBrowserPairing(chrome, { code, dockUrl, operatorUrl, origin });
+  await checkLocalFeed({ chrome, origin, send, evaluate, click, panelButton, readToggle });
+}
+
+async function checkLocalFeed({ chrome, origin, send, evaluate, click, panelButton, readToggle }) {
+  // Hold each real poll until the previous response has reached the local graphic.
+  const url = origin + '/preview-credit.json';
+  const polls = [];
+  chrome.on('Fetch.requestPaused', ({ requestId }) => polls.push(requestId));
+  await send('Fetch.enable', { patterns: [{ urlPattern: url }] });
+  const respond = async (credit) => {
+    const requestId = await waitFor('the next credit poll', () => polls.shift());
+    await send('Fetch.fulfillRequest', {
+      requestId,
+      responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'application/json' }],
+      body: Buffer.from(JSON.stringify({ credit })).toString('base64'),
+    });
+  };
+  const client = new Client({ name: 'local-preview-feed-smoke', version: '1' });
+  const tool = async (name, args = {}) => {
+    const result = await client.callTool({ name, arguments: { sessionId: 'editor', ...args } });
+    assert(!result.isError, result.content[0]?.text);
+    return result.structuredContent;
+  };
+  try {
+    await client.connect(new StreamableHTTPClientTransport(new URL('/mcp', origin)));
+    const { project, revision } = await tool('ograf_get_project');
+    const text = project.compositions[0].layers.find((layer) => layer.element.type === 'text');
+    const fields = await tool('ograf_apply_operations', {
+      expectedRevision: revision,
+      operations: [
+        {
+          type: 'set_data_field',
+          fieldType: 'text',
+          key: 'credit',
+          label: 'Credit',
+          defaultValue: 'Sample',
+          exposeToOgraf: false,
+        },
+        {
+          type: 'set_data_field',
+          fieldType: 'boolean',
+          key: 'tour',
+          label: 'Tour',
+          defaultValue: false,
+        },
+        {
+          type: 'set_layer_binding',
+          layerId: text.id,
+          binding: { fieldKey: 'credit', targetProperty: 'content' },
+        },
+      ],
+    });
+    await tool('ograf_apply_operations', {
+      expectedRevision: fields.revision,
+      operations: [
+        {
+          type: 'set_data_connection',
+          connection: {
+            url,
+            target: 'editor-preview',
+            refreshMs: 1000,
+            mappings: [
+              { fieldId: fields.results.find(({ index }) => index === 0).id, sourcePath: 'credit' },
+            ],
+          },
+        },
+      ],
+    });
+    const preview = () =>
+      evaluate(() => {
+        const panel = document.querySelector('.preview-export-panel');
+        const credit = panel.querySelector('.preview-data-form [aria-label="Credit"]')?.value;
+        const graphic = panel.querySelector('.preview-render-host:not([hidden]) > *');
+        const calls = (method) =>
+          [...panel.querySelectorAll('.preview-log-method')].filter(
+            (item) => item.textContent === method,
+          ).length;
+        return {
+          credit,
+          rendered: !!credit && graphic?.shadowRoot?.textContent.includes(credit),
+          tour: panel.querySelector('.preview-data-form [aria-label="Tour"]')?.checked,
+          plays: calls('playAction'),
+          updates: calls('updateAction'),
+        };
+      });
+    const received = (credit) =>
+      waitFor(`local preview to render ${credit}`, async () => {
+        const state = await preview();
+        return state.credit === credit && state.rendered && state.plays === 1 && state;
+      });
+    assert.equal((await readToggle()).checked, false);
+    await waitFor('the initial sample', async () => (await preview()).credit === 'Sample');
+    await respond('Probe A');
+    await waitFor(
+      'connected credit before Take In',
+      async () => (await preview()).credit === 'Probe A',
+    );
+    // MCP may have activated Properties while setting up the test data.
+    await click('[role="tab"][data-dock-pane="export"]');
+    await click(panelButton, 'Take In ▶');
+    const initial = await received('Probe A');
+    await click('.preview-export-panel .preview-data-form [aria-label="Tour"]');
+    const baseline = await waitFor('the manual operator update', async () => {
+      const state = await preview();
+      return state.tour && state.updates > initial.updates && state;
+    });
+    for (const credit of ['Probe B', 'Probe B', 'Probe C', 'Probe D']) {
+      await respond(credit);
+      assert.equal((await received(credit)).tour, true, 'A poll replaced the operator input');
+    }
+    await waitFor(
+      'three changed snapshots in the call log',
+      async () => (await preview()).updates >= baseline.updates + 3,
+    );
+    assert.equal(
+      (await preview()).updates,
+      baseline.updates + 3,
+      'Unchanged poll produced another update',
+    );
+    assert.equal((await readToggle()).checked, false);
+    console.log('Local Live followed three changed polls and preserved an operator edit.');
+  } finally {
+    await send('Fetch.disable');
+    await client.close();
+  }
 }
 
 const executable = process.argv[2];

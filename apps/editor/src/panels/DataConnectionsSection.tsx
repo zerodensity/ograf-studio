@@ -28,6 +28,20 @@ export function DataConnectionsSection() {
     () => composition.dataConnections ?? [],
     [composition.dataConnections],
   );
+  const renderConnectionStatus = (connectionId: string) => {
+    const status = statuses[connectionRuntimeKey(projectId, composition.id, connectionId)];
+    return status ? (
+      <p className="inspector-hint" role="status">
+        {status.message}
+        {status.updatedAt !== undefined && (
+          <>
+            {' '}
+            · Last response <time>{new Date(status.updatedAt).toLocaleTimeString()}</time>
+          </>
+        )}
+      </p>
+    ) : null;
+  };
 
   return (
     <CollapsibleSection
@@ -41,8 +55,9 @@ export function DataConnectionsSection() {
       }
     >
       <p className="inspector-hint">
-        Enabled connections keep updating while this pane is closed. Exported OGraf packages receive
-        ordinary GDD data from playout.
+        Enabled connections keep updating while this pane is closed. Connected means the source
+        responded. Check delivery in Preview &amp; Export → Developer · call log. Exported OGraf
+        packages receive ordinary GDD data from playout.
       </p>
       {connections.length === 0 ? (
         <p className="panel-placeholder">Add a URL, imported data or a public market feed.</p>
@@ -296,11 +311,7 @@ export function DataConnectionsSection() {
                 Remove
               </button>
             </div>
-            {statuses[connectionRuntimeKey(projectId, composition.id, connection.id)] ? (
-              <p className="inspector-hint" role="status">
-                {statuses[connectionRuntimeKey(projectId, composition.id, connection.id)]!.message}
-              </p>
-            ) : null}
+            {renderConnectionStatus(connection.id)}
           </div>
         ))
       )}

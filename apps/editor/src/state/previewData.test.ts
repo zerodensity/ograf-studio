@@ -6,6 +6,7 @@ import {
   createImageSequenceElement,
   createLayerOfKind,
   createProject,
+  normalizeDataConnection,
   type FieldValue,
 } from '@ograf-editor/scene-model';
 import {
@@ -16,6 +17,103 @@ import {
 } from './previewData';
 
 describe('preview data', () => {
+  it.each([undefined, 'editor-preview', 'both'] as const)(
+    'follows changed connection fields in place for target %s and keeps local edits',
+    (target) => {
+      const composition = createProject().compositions[0]!;
+      const credit = createFieldDefinition('text', { key: 'credit', defaultValue: 'Sample' });
+      const cities = createFieldDefinition('array', { key: 'cities', defaultValue: [] });
+      const tour = createFieldDefinition('boolean', { key: 'tour', defaultValue: true });
+      const fields = [credit, cities, tour];
+      composition.dataFields = fields;
+      composition.dataConnections = [
+        normalizeDataConnection({
+          target,
+          mappings: [credit, cities].map(({ id, key }) => ({ fieldId: id, sourcePath: key })),
+        }),
+      ];
+      const initial = { [credit.id]: 'First', [cities.id]: [{ temp: 16 }] };
+      const first = resolvePreviewDataFormSession(null, 'weather', fields, initial, composition);
+      expect(first.values).toEqual({ credit: 'First', cities: [{ temp: 16 }], tour: true });
+      first.values.tour = false;
+      first.values.credit = 'Operator';
+      const changed = { ...initial, [cities.id]: [{ temp: 20 }], [tour.id]: true };
+      const second = resolvePreviewDataFormSession(first, 'weather', fields, changed, composition);
+      expect(second.values).toEqual({ credit: 'Operator', cities: [{ temp: 20 }], tour: false });
+      const last = { [credit.id]: 'Latest', [cities.id]: [{ temp: 0 }] };
+      const third = resolvePreviewDataFormSession(second, 'weather', fields, last, composition);
+      expect(third.values).toEqual({ credit: 'Latest', cities: [{ temp: 0 }], tour: false });
+      expect(resolvePreviewDataFormSession(third, 'weather', fields, last, composition)).toBe(
+        third,
+      );
+      expect(first.values.cities).toEqual([{ temp: 16 }]);
+      expect(credit.defaultValue).toBe('Sample');
+    },
+  );
+
+  it('applies late editor connections only to mapped fields and keeps the current operator selection', () => {
+    const composition = createProject().compositions[0]!;
+    const fields = ['price', 'disabled', 'onAir', 'unmapped'].map((key) =>
+      createFieldDefinition('number', { key, defaultValue: 5 }),
+    );
+    composition.dataFields = fields;
+    composition.dataConnections = fields.slice(0, 3).map(({ id, key }) =>
+      normalizeDataConnection({
+        enabled: key !== 'disabled',
+        target: key === 'onAir' ? 'coordinated-preview' : 'editor-preview',
+        mappings: [{ fieldId: id, sourcePath: key }],
+      }),
+    );
+    const first = resolvePreviewDataFormSession(null, 'markets', fields, {}, composition);
+    first.values.unmapped = 42;
+    const values = Object.fromEntries(fields.map((f) => [f.id, 0]));
+    expect(
+      resolvePreviewDataFormSession(first, 'markets', fields, values, composition, false),
+    ).toBe(first);
+    const next = resolvePreviewDataFormSession(first, 'markets', fields, values, composition);
+    expect(next.values).toEqual({ price: 0, disabled: 5, onAir: 5, unmapped: 42 });
+    const reset = resolvePreviewDataFormSession(next, 'markets', fields, {}, composition);
+    expect(reset.values.price).toBe(5);
+  });
+
+  it('keeps a local override through a keep-last poll, then applies a changed mapped input', () => {
+    const fields = [
+      createFieldDefinition('text', { key: 'credit', defaultValue: 'Sample' }),
+      createFieldDefinition('boolean', { key: 'show', defaultValue: true }),
+    ];
+    const composition = createProject().compositions[0]!;
+    composition.dataFields = fields;
+    composition.dataConnections = [
+      normalizeDataConnection({
+        missing: 'keep-last',
+        mappings: fields.map(({ id, key }) => ({ fieldId: id, sourcePath: key })),
+      }),
+    ];
+    const [credit, show] = fields;
+    const inputs = { [credit!.id]: 'Source', [show!.id]: true };
+    const first = resolvePreviewDataFormSession(null, 'local', fields, inputs, composition);
+    first.values.credit = 'Manual edit';
+    expect(resolvePreviewDataFormSession(first, 'local', fields, { ...inputs }, composition)).toBe(
+      first,
+    );
+    const next = resolvePreviewDataFormSession(
+      first,
+      'local',
+      fields,
+      { ...inputs, [show!.id]: 'false' },
+      composition,
+    );
+    expect(next.values).toEqual({ credit: 'Manual edit', show: false });
+    const changed = resolvePreviewDataFormSession(
+      next,
+      'local',
+      fields,
+      { [credit!.id]: '', [show!.id]: 'false' },
+      composition,
+    );
+    expect(changed.values).toEqual({ credit: '', show: false });
+  });
+
   it('loads a newly selected template with its own values even when field keys match', () => {
     const previousField = createFieldDefinition('text', {
       key: 'headline',
