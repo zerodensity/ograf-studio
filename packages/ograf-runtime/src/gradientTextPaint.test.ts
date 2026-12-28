@@ -63,6 +63,7 @@ class FakeElement {
   className = '';
   textContent = '';
   parentElement: FakeElement | null = null;
+  hidden = false;
   clientWidth = 200;
   clientHeight = 100;
   offsetLeft = 0;
@@ -80,6 +81,12 @@ class FakeElement {
 
   get offsetParent(): FakeElement | null {
     return this.parentElement;
+  }
+
+  getClientRects() {
+    return this.parentElement?.hidden
+      ? []
+      : [{ width: this.clientWidth, height: this.clientHeight }];
   }
 
   appendChild(child: FakeElement) {
@@ -297,6 +304,52 @@ describe('gradient glyph clipping across paint sampling', () => {
     expect(removed).toHaveBeenCalledOnce();
     expect(listeners.size).toBe(0);
   });
+
+  it.each(['resize', 'paint'])(
+    'fits text on the first %s after a hidden preview becomes visible',
+    (trigger) => {
+      let resize!: () => void;
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          constructor(callback: () => void) {
+            resize = callback;
+          }
+          observe() {}
+          disconnect() {}
+        },
+      );
+      const host = document.createElement('div');
+      host.hidden = true;
+      // A hidden ancestor leaves the authored box intact but prevents max-content layout.
+      const measure = vi.fn((node: FakeElement) => {
+        if (node === host) return { width: '310px', height: '103px' };
+        return host.hidden ? { width: '0px', height: '0px' } : { width: '242px', height: '53px' };
+      });
+      Object.assign(document, { defaultView: { getComputedStyle: measure } });
+      const tracks: LayerAnimationTracks = {
+        strokeWidth: [{ id: 'held', frame: 0, value: 0, easing: 'linear' }],
+      };
+      renderElementContent(
+        dom(host),
+        createTextElement({
+          content: 'QUALIFYING',
+          autoFit: 'horizontal-fit',
+          textAlign: 'center',
+          verticalAlign: 'middle',
+        }),
+      );
+      const content = host.firstElementChild!;
+      host.hidden = false;
+      if (trigger === 'resize') resize();
+      else applyAnimatedPaint(dom(host), tracks, 1, false);
+      expect(content.style).toMatchObject({ left: '34px', top: '25px' });
+      measure.mockClear();
+      applyAnimatedPaint(dom(host), tracks, 2, false);
+      expect(measure).not.toHaveBeenCalled();
+      disposeElementContent(dom(host));
+    },
+  );
 
   it('starts a horizontal refit from the shaped text each time, preserving its baseline', () => {
     const host = document.createElement('div');
