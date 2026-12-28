@@ -30,10 +30,12 @@ import {
   applyCompiledMasks,
   applyCompiledLayerVisualState,
   applyCompositionFrameLayout,
+  createRuntimeVisualRuleEngine,
   disposeElementContent,
   expandRuntimeCollections,
   finishCompositionFrame,
   isRuntimeCollectionLayerActive,
+  publishRuntimeVisualRuleEffect,
   renderAnimatedElementAtTime,
   renderElementContent,
   resolveBoundElement,
@@ -50,6 +52,7 @@ import {
   visualRuleLayerVisible,
 } from '@ograf-editor/ograf-runtime';
 import {
+  collectVisualRuleStates,
   computeKeyframeFrames,
   getLayerTransformAtFrame,
   getCompositionOutputRect,
@@ -335,8 +338,32 @@ export async function settleCaptureContent(root: HTMLElement, signal?: AbortSign
   await awaitExportOperation(waitForElementContentReady(root), signal);
 }
 
-/** The same frame geometry pipeline used by Studio and exported playback, including hidden sources. */
+/** A static capture samples one settled data snapshot. Publish all targets before resolving
+ * any element or pose, including rules hosted on a different layer or targeting a group. */
+function prepareCaptureRules(
+  descriptor: ReturnType<typeof compileDescriptor>,
+  data: Record<string, unknown>,
+): void {
+  if (!descriptor.layers.some((layer) => layer.visualRules?.length)) return;
+  const effects = collectVisualRuleStates(createRuntimeVisualRuleEngine(descriptor.layers), data);
+  for (const layer of descriptor.layers)
+    publishRuntimeVisualRuleEffect(layer, effects.get(layer.id) ?? null);
+}
+
+/** One-off samples may reuse the descriptor with different data. */
 export function resolveCaptureFrameLayout(
+  descriptor: ReturnType<typeof compileDescriptor>,
+  frame: number,
+  data: Record<string, unknown>,
+  elements?: Map<string, HTMLElement>,
+  hold?: CaptureHold,
+) {
+  prepareCaptureRules(descriptor, data);
+  return sampleCaptureFrameLayout(descriptor, frame, data, elements, hold);
+}
+
+/** Mounted captures reuse the published rules through font settling and every movie frame. */
+function sampleCaptureFrameLayout(
   descriptor: ReturnType<typeof compileDescriptor>,
   frame: number,
   data: Record<string, unknown>,
@@ -593,6 +620,7 @@ function buildCompositionDom(
     ...dataOverrides,
   };
   const descriptor = expandRuntimeCollections(compileDescriptor(composition));
+  prepareCaptureRules(descriptor, data);
   const output = getCompositionOutputRect(composition);
   const root = captureRoot(composition, matte);
   const compositionRoot = document.createElement('div');
@@ -661,7 +689,7 @@ function buildCompositionDom(
     }
     // The mounted tree can be sampled again at another frame: an export renders a whole timeline.
     const renderFrame = (at = frame, hold?: CaptureHold) => {
-      const states = resolveCaptureFrameLayout(descriptor, at, data, rendered, hold);
+      const states = sampleCaptureFrameLayout(descriptor, at, data, rendered, hold);
       const timestampMs = ((at + (hold?.frames ?? 0)) / descriptor.frameRate) * 1000;
       for (const layer of descriptor.layers) {
         const host = rendered.get(layer.id),
@@ -937,7 +965,11 @@ export function compileTextMeasurement(composition: Composition, sourceLayerId: 
       (candidate) => candidate.collectionItem?.prototypeLayerId === sourceLayerId,
     );
   if (!layer) throw new Error(`Text layer could not be compiled for measurement: ${sourceLayerId}`);
-  return { descriptor, layer };
+  const data = Object.fromEntries(
+    composition.dataFields.map((field) => [field.key, field.defaultValue]),
+  );
+  prepareCaptureRules(descriptor, data);
+  return { descriptor, layer, data };
 }
 
 /** Measures text with the real browser font and runtime text renderer without touching project state. */
@@ -977,10 +1009,11 @@ async function measureTextWithRegisteredFonts(
         : candidate,
     ),
   };
-  const { descriptor, layer: compiled } = compileTextMeasurement(measuredComposition, layer.id);
-  const data = Object.fromEntries(
-    composition.dataFields.map((field) => [field.key, field.defaultValue]),
-  );
+  const {
+    descriptor,
+    layer: compiled,
+    data,
+  } = compileTextMeasurement(measuredComposition, layer.id);
   const transform = sampleCompiledLayerVisualState(
     compiled,
     frame,
@@ -1008,7 +1041,7 @@ async function measureTextWithRegisteredFonts(
   try {
     await waitForElementContentReady(host);
     await waitForRenderableDom(host);
-    const states = resolveCaptureFrameLayout(
+    const states = sampleCaptureFrameLayout(
       descriptor,
       frame,
       data,

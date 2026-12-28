@@ -9,6 +9,7 @@ import {
   createLayerKeyframe,
   createLayerLoopClip,
   createLayerPropertyKeyframe,
+  createLayerVisualRule,
   createShaderPaint,
   defaultTransformForRole,
   getElementShaderPaint,
@@ -210,6 +211,86 @@ describe('capture frame geometry', () => {
     layer.keyframes = [createLayerKeyframe(0, createDefaultTransform({ x, y, width, height }))];
     return layer;
   };
+
+  it('settles cross-layer group offsets once and clears them when the same descriptor is sampled with new data', () => {
+    const show = createFieldDefinition('boolean', { key: 'show', defaultValue: true });
+    const host = pose(createLayerOfKind('rectangle'), 0, 0, 1920, 1080);
+    const column = pose(createLayerOfKind('rectangle'), -384, 0, 384, 1080);
+    const strip = pose(createLayerOfKind('rectangle'), 0, 1080, 1920, 216);
+    const headline = pose(createLayerOfKind('text'), 440, 1110, 1424, 164);
+    column.groupId = 'left';
+    strip.groupId = headline.groupId = 'bottom';
+    host.visualRules = [
+      createLayerVisualRule({
+        fieldId: show.id,
+        operator: 'equals',
+        value: true,
+        actions: [
+          {
+            type: 'property',
+            targetGroupId: 'left',
+            targetProperty: 'layer.offsetX',
+            value: 384,
+            transitionFrames: 36,
+          },
+          {
+            type: 'property',
+            targetGroupId: 'bottom',
+            targetProperty: 'layer.offsetY',
+            value: -216,
+            transitionFrames: 36,
+          },
+          {
+            type: 'property',
+            targetLayerId: headline.id,
+            targetProperty: 'layer.opacity',
+            value: 0.5,
+          },
+        ],
+      }),
+    ];
+    const composition = createComposition({
+      layers: [column, strip, headline, host],
+      dataFields: [show],
+    });
+    const descriptor = compileDescriptor(composition);
+    const before = structuredClone(descriptor);
+    for (const visible of [true, true, false, true]) {
+      const states = resolveCaptureFrameLayout(descriptor, 10, { show: visible });
+      expect(states.get(column.id)!.transform.x).toBe(visible ? 0 : -384);
+      expect(states.get(strip.id)!.transform.y).toBe(visible ? 864 : 1080);
+      expect(states.get(headline.id)!.transform).toMatchObject({
+        x: 440,
+        y: visible ? 894 : 1110,
+        opacity: visible ? 0.5 : 1,
+      });
+    }
+    expect(descriptor).toEqual(before);
+  });
+
+  it('publishes rule-driven text content and box dimensions before measuring the target', () => {
+    const field = createFieldDefinition('boolean', { key: 'wide', defaultValue: true });
+    const label = pose(createLayerOfKind('text'), 0, 0, 140, 60);
+    const owner = pose(createLayerOfKind('rectangle'), 0, 0, 100, 60);
+    owner.visualRules = [
+      createLayerVisualRule({
+        fieldId: field.id,
+        operator: 'equals',
+        value: true,
+        actions: [
+          { type: 'property', targetLayerId: label.id, targetProperty: 'layer.width', value: 280 },
+          { type: 'property', targetLayerId: label.id, targetProperty: 'fontSize', value: 32 },
+        ],
+      }),
+    ];
+    const composition = createComposition({ layers: [label, owner], dataFields: [field] });
+    const { layer, data } = compileTextMeasurement(composition, label.id);
+    expect(sampleCompiledLayerVisualState(layer, 0, undefined, data).transform.width).toBe(280);
+    expect(resolveCaptureElement(layer, data, composition)).toMatchObject({
+      type: 'text',
+      fontSize: 32,
+    });
+  });
 
   it('arranges and justifies cards plus nested artwork before capture presentation, collapsing hidden data items', () => {
     const owner = pose(createLayerOfKind('rectangle'), 100, 200, 600, 100);
@@ -415,6 +496,16 @@ describe('path text in PNG and WebM frame capture', () => {
       text.textPath = { sourceLayerId: path.id, startOffset: 29, alignment: 'center' };
       const field = createFieldDefinition('text', { key: 'caption', defaultValue: 'Path title' });
       text.bindings = [{ fieldId: field.id, targetProperty: 'content' }];
+      text.visualRules = [
+        createLayerVisualRule({
+          fieldId: field.id,
+          operator: 'equals',
+          value: 'Path title',
+          actions: [
+            { type: 'property', targetLayerId: path.id, targetProperty: 'layer.offsetX', value: 7 },
+          ],
+        }),
+      ];
       const composition = createComposition({ layers: [text, path], dataFields: [field] });
       runtime.placeText.mockImplementation((descriptor, states, hosts, resolve) => {
         expect(hosts.get(text.id)?.isConnected).toBe(true);
@@ -429,7 +520,7 @@ describe('path text in PNG and WebM frame capture', () => {
         await frames.pictureAt(5);
         await frames.pictureAt(0);
         // First layout settles the mount, then each requested pose must precede its draw.
-        expect(observed).toEqual([20, 80, 'draw', 20, 'draw']);
+        expect(observed).toEqual([27, 87, 'draw', 27, 'draw']);
       } finally {
         frames.dispose();
       }
