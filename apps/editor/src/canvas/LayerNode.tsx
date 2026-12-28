@@ -9,8 +9,6 @@ import {
   getEffectStack,
   hasElementMediaPaint,
   hasElementShaderPaint,
-  layerRuleModifiers,
-  applyLayerRuleGeometry,
   sampleImageSequenceSourceFrame,
   shaderParameterTarget,
   type Element,
@@ -127,7 +125,7 @@ export function LayerNode({
   layer,
   rendererSnapshots,
   rendererChart,
-  pose: authoredTransform,
+  pose: transform,
   isSelected,
   onSelect,
   registerRef,
@@ -173,8 +171,6 @@ export function LayerNode({
   const ruleEffectRef = useRef(EMPTY_LAYER_RULE_EFFECT);
   ruleEffectRef.current = stableLayerRuleEffect(ruleEffectRef.current, currentRuleEffect);
   const ruleEffect = ruleEffectRef.current;
-  const ruleModifiers = layerRuleModifiers(ruleEffect?.properties);
-  const transform = applyLayerRuleGeometry(authoredTransform, ruleModifiers);
   const contentRef = useRef<HTMLDivElement>(null);
   const [shaderPaused, setShaderPaused] = useState(false);
   useLayoutEffect(() => {
@@ -782,22 +778,6 @@ export function LayerNode({
     clipPath,
   };
 
-  // Rule-driven move/rotate/scale/opacity preview on the content, so selection handles keep the
-  // authored box. The move is counter-rotated to stay in canvas axes, as it is at runtime.
-  let contentStyle: CSSProperties | undefined;
-  if (ruleModifiers) {
-    const angle = (-transform.rotation * Math.PI) / 180;
-    const localX =
-      ruleModifiers.offsetX * Math.cos(angle) - ruleModifiers.offsetY * Math.sin(angle);
-    const localY =
-      ruleModifiers.offsetX * Math.sin(angle) + ruleModifiers.offsetY * Math.cos(angle);
-    contentStyle = {
-      transform: `translate(${localX}px, ${localY}px) rotate(${ruleModifiers.rotation}deg) scale(${ruleModifiers.scale})`,
-      transformOrigin: style.transformOrigin,
-      opacity: ruleModifiers.opacity,
-    };
-  }
-
   const placeholder = emptyContentLabel(element);
   const visibleError = resolvedContent.error ?? (hasShaderPaint ? null : contentError);
 
@@ -837,7 +817,9 @@ export function LayerNode({
       }}
       style={style}
     >
-      <div className="layer-content-host" ref={contentRef} style={contentStyle} />
+      {/* Stage supplies the initial geometry. The frame player applies rule transforms
+          and opacity to the outer node, shared by the artwork and its selection. */}
+      <div className="layer-content-host" ref={contentRef} />
       {shaderPaused && (
         <div
           className="layer-shader-paused"
