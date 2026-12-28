@@ -122,6 +122,7 @@ import './PreviewExportPanel.css';
 
 interface LogEntry {
   id: number;
+  completedAt: string;
   method: string;
   paramsSummary: string;
   resultSummary: string;
@@ -439,13 +440,27 @@ export function SingleTemplatePreviewExportPanel() {
     sharedDataScope,
   ]);
   const [dataSession, setDataSession] = useState<PreviewDataFormSession | null>(null);
-  const resolvedDataSession = resolvePreviewDataFormSession(
-    dataSession,
-    dataSessionKey,
-    previewFields,
-    previewDefaults,
-    previewComposition,
+  const [localRundownActive, setLocalRundownActive] = useState(false);
+  const followConnections =
+    renderType === 'realtime' &&
+    !localRundownActive &&
+    !sharedLiveEnabled &&
+    !syncEditorPreview &&
+    !behaviorActive &&
+    !needsRulePlayoutPreview;
+  const resolveForm = useCallback(
+    (previous: PreviewDataFormSession | null) =>
+      resolvePreviewDataFormSession(
+        previous,
+        dataSessionKey,
+        previewFields,
+        previewDefaults,
+        previewComposition,
+        followConnections,
+      ),
+    [dataSessionKey, previewFields, previewDefaults, previewComposition, followConnections],
   );
+  const resolvedDataSession = resolveForm(dataSession);
   // Reset synchronously so the new graphic's initial load cannot receive the old template's data.
   if (resolvedDataSession !== dataSession) setDataSession(resolvedDataSession);
   // The live receiver and the publisher can update in either order during a document switch.
@@ -515,14 +530,8 @@ export function SingleTemplatePreviewExportPanel() {
         return;
       }
       setDataSession((previous) => {
-        const current = resolvePreviewDataFormSession(
-          previous,
-          dataSessionKey,
-          previewFields,
-          previewDefaults,
-          composition,
-        );
-        return { ...current, values: { ...current.values, [key]: value } };
+        const current = resolveForm(previous);
+        return { ...current, fromConnection: false, values: { ...current.values, [key]: value } };
       });
     },
     [
@@ -536,9 +545,7 @@ export function SingleTemplatePreviewExportPanel() {
       canControlPreview,
       syncEditorPreview,
       composition,
-      dataSessionKey,
-      previewFields,
-      previewDefaults,
+      resolveForm,
     ],
   );
   const [exportStatus, setExportStatus] = useState('');
@@ -699,6 +706,7 @@ export function SingleTemplatePreviewExportPanel() {
   const validation = useMemo(() => validateManifest(manifest), [manifest]);
 
   const appendLog = useCallback((method: string, params: unknown, result: unknown) => {
+    const completedAt = new Date().toLocaleTimeString();
     const isError =
       typeof result === 'object' &&
       result !== null &&
@@ -708,6 +716,7 @@ export function SingleTemplatePreviewExportPanel() {
       [
         {
           id: logCounter++,
+          completedAt,
           method,
           paramsSummary: JSON.stringify(params),
           resultSummary: JSON.stringify(result),
@@ -792,6 +801,8 @@ export function SingleTemplatePreviewExportPanel() {
     window,
   ]);
 
+  const pendingFeed = useRef<{ graphic: RetainedPreviewGraphic; done: Promise<void> } | null>(null);
+  const stopGeneration = useRef(0);
   const call = useCallback(
     async <T,>(
       method: string,
@@ -805,6 +816,13 @@ export function SingleTemplatePreviewExportPanel() {
       if (transport) startedNativeGraphic.current = graphic;
       if (transport) calls.set(graphic, (calls.get(graphic) ?? 0) + 1);
       try {
+        if (method === 'stopAction') stopGeneration.current++;
+        if (method === 'playAction' && pendingFeed.current?.graphic === graphic) {
+          // Replacement updates can run outside the graphic's normal operation queue.
+          const generation = stopGeneration.current;
+          await pendingFeed.current.done;
+          if (graphicRef.current !== graphic || generation !== stopGeneration.current) return;
+        }
         const result = await fn(graphic);
         if (graphicRef.current === graphic) appendLog(method, params, result);
       } catch (err) {
@@ -822,6 +840,24 @@ export function SingleTemplatePreviewExportPanel() {
       }
     },
     [appendLog],
+  );
+
+  const sendLocalFeed = useCallback(
+    (data: Record<string, TestValue>) => {
+      const graphic = graphicRef.current;
+      if (!graphic) return;
+      const signature = JSON.stringify(data);
+      if (lastAttemptedDataSignatureRef.current === signature) return;
+      lastAttemptedDataSignatureRef.current = signature;
+      const params = { data };
+      const done = call('updateAction', params, (current) => current.updateAction(params));
+      const pending = { graphic, done };
+      pendingFeed.current = pending;
+      void done.then(() => {
+        if (pendingFeed.current === pending) pendingFeed.current = null;
+      });
+    },
+    [call],
   );
 
   useLayoutEffect(() => {
@@ -1016,6 +1052,10 @@ export function SingleTemplatePreviewExportPanel() {
         if (target?.templateId === activeTemplateId && target.projectId === project.id) {
           arrowLandingRef.current = null;
           if (previewDescriptor.stepCount > 0) {
+            // Arrow navigation takes the new template in before the ordinary loaded effect.
+            // A poll may have completed while its fonts, images or Functions were loading.
+            const latest = latestPreviewDataRef.current;
+            if (renderType === 'realtime' && latest !== data) sendLocalFeed(latest);
             const params = { goto: target.delta > 0 ? 0 : previewDescriptor.stepCount - 1 };
             await call('playAction', params, async (graphic) => {
               const played = await graphic.playAction(params);
@@ -1053,6 +1093,7 @@ export function SingleTemplatePreviewExportPanel() {
     activeTemplateId,
     project.id,
     call,
+    sendLocalFeed,
     appendLog,
     composition.frameRate,
     output.height,
@@ -1101,8 +1142,21 @@ export function SingleTemplatePreviewExportPanel() {
     setCompatibility(null);
   }, [project, composition, exportProfile]);
 
+  // Submit complete polls before a following Take In, including fullscreen autoplay.
+  // Leave the existing debounce and coordinated preview acknowledgements to operator edits.
+  const liveFeedChange = followConnections && resolvedDataSession.fromConnection;
+  useLayoutEffect(() => {
+    if (
+      liveFeedChange &&
+      canControlPreview &&
+      !rundownPlayingRef.current &&
+      loadedNativeGraphic.current === graphicRef.current
+    )
+      sendLocalFeed(previewData);
+  }, [liveFeedChange, canControlPreview, previewData, sendLocalFeed]);
+
   useEffect(() => {
-    if (syncEditorPreview || sharedLiveEnabled) return;
+    if (syncEditorPreview || sharedLiveEnabled || liveFeedChange) return;
     if (rundownPlayingRef.current) return;
     if (!canControlPreview) return;
     if (!behaviorActive && needsRulePlayoutPreview) return;
@@ -1134,6 +1188,7 @@ export function SingleTemplatePreviewExportPanel() {
     behaviorActive,
     behavior.dataSyncSignature,
     needsRulePlayoutPreview,
+    liveFeedChange,
     previewData,
     window,
   ]);
@@ -1415,16 +1470,11 @@ export function SingleTemplatePreviewExportPanel() {
       { ...composition, dataFields: previewFields },
       { ...dataForm, ...data },
     );
-    setDataSession((previous) => {
-      const current = resolvePreviewDataFormSession(
-        previous,
-        dataSessionKey,
-        previewFields,
-        previewDefaults,
-        composition,
-      );
-      return { ...current, values: normalized };
-    });
+    setDataSession((previous) => ({
+      ...resolveForm(previous),
+      fromConnection: false,
+      values: normalized,
+    }));
     // Row navigation is an explicit operator action, so apply immediately instead of waiting
     // for the debounce used while typing. Rundown playback itself owns its serialized updates.
     if (
@@ -1532,6 +1582,9 @@ export function SingleTemplatePreviewExportPanel() {
       return normalized;
     };
     rundownPlayingRef.current = true;
+    // Leave the current feed snapshot untouched until the rundown releases the graphic.
+    // React can then reconcile the last poll even if the next response is identical.
+    setLocalRundownActive(true);
     try {
       await playRundown(
         rows,
@@ -1586,6 +1639,7 @@ export function SingleTemplatePreviewExportPanel() {
       );
     } finally {
       rundownPlayingRef.current = false;
+      setLocalRundownActive(false);
     }
   };
 
@@ -2235,8 +2289,7 @@ export function SingleTemplatePreviewExportPanel() {
                   <div className="preview-log">
                     {log.length === 0 ? (
                       <p className="panel-placeholder">
-                        OGraf calls from the buttons above, with their data and results, appear
-                        here.
+                        Preview calls, including automatic data updates, appear here.
                       </p>
                     ) : (
                       log.map((entry) => (
@@ -2244,6 +2297,7 @@ export function SingleTemplatePreviewExportPanel() {
                           key={entry.id}
                           className={`preview-log-entry${entry.isError ? ' error' : ''}`}
                         >
+                          <time title="Call completed">{entry.completedAt}</time>
                           <span className="preview-log-method">{entry.method}</span>
                           <span className="preview-log-params">{entry.paramsSummary}</span>
                           <span className="preview-log-result">{entry.resultSummary}</span>

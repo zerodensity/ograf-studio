@@ -64,30 +64,54 @@ export interface PreviewDataFormSession {
   sessionKey: string;
   fields: readonly FieldDefinition[];
   values: Record<string, FieldValue>;
+  /** Immutable Test Data snapshot, separate from the operator's key-addressed edits. */
+  sourceValues: Readonly<Record<string, FieldValue>>;
+  fromConnection: boolean;
 }
 
 /** Resolve before loading a preview so a newly selected template never receives the previous
  * template's values when both happen to use the same field keys. Schema edits also start a fresh
- * form; ordinary renders preserve the current operator input. Pass null to reset explicitly. */
+ * form. While playing, only changed editor connection inputs supersede operator edits. */
 export function resolvePreviewDataFormSession(
   current: PreviewDataFormSession | null,
   sessionKey: string,
   fields: readonly FieldDefinition[],
   testValuesByFieldId: Record<string, FieldValue>,
-  composition?: Pick<Composition, 'layers'>,
+  composition?: Pick<Composition, 'layers'> & Partial<Pick<Composition, 'dataConnections'>>,
+  followConnections = true,
 ): PreviewDataFormSession {
-  if (current?.sessionKey === sessionKey && current.fields === fields) return current;
+  const read = (field: FieldDefinition) =>
+    tickerFeedLayer(composition, field.id)
+      ? previewFieldValue(composition, field, testValuesByFieldId[field.id])
+      : resolvePreviewFormValue(field, testValuesByFieldId[field.id]);
+  if (current?.sessionKey === sessionKey && current.fields === fields) {
+    if (
+      !followConnections ||
+      current.sourceValues === testValuesByFieldId ||
+      !composition?.dataConnections?.length
+    )
+      return current;
+    // The connection runtime already deduplicates each mapped value and retains the
+    // unchanged references, including large collections and keep-last responses.
+    const changed = new Set<string>();
+    for (const connection of composition.dataConnections) {
+      if (!connection.enabled || connection.target === 'coordinated-preview') continue;
+      for (const { fieldId } of connection.mappings) {
+        if (current.sourceValues[fieldId] !== testValuesByFieldId[fieldId]) changed.add(fieldId);
+      }
+    }
+    const updates = fields.filter((field) => changed.has(field.id));
+    if (!updates.length) return current;
+    const values = { ...current.values };
+    for (const field of updates) values[field.key] = read(field);
+    return { ...current, sourceValues: testValuesByFieldId, values, fromConnection: true };
+  }
   return {
     sessionKey,
     fields,
-    values: Object.fromEntries(
-      fields.map((field) => [
-        field.key,
-        tickerFeedLayer(composition, field.id)
-          ? previewFieldValue(composition, field, testValuesByFieldId[field.id])
-          : resolvePreviewFormValue(field, testValuesByFieldId[field.id]),
-      ]),
-    ),
+    sourceValues: testValuesByFieldId,
+    fromConnection: false,
+    values: Object.fromEntries(fields.map((field) => [field.key, read(field)])),
   };
 }
 

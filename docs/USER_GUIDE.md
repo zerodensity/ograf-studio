@@ -1554,6 +1554,17 @@ missing values are handled, and enable the connection. **Update** selects the ed
 on-air templates in the combined preview, or both. Existing saved connections retain their
 editor-only destination. Configuration and mappings are saved with the template or set.
 
+In **Preview & Export**, select **Live** and leave **Shared Live** off to test the selected
+template locally. Choose **Editor preview** or **Editor and on-air templates** in the
+connection. **Take In** uses the latest available data. A changed feed updates the running
+graphic without another Take In. A manual edit to a mapped field lasts until that field
+changes in the feed. Other operator selections and saved defaults stay intact.
+
+**Last response** shows when Studio received data. To check playback, open **Developer · call log**
+in Preview & Export. Look for the initial `load` and a completed `updateAction` for changed
+values. Identical responses do not trigger another update. A provider can return old data
+successfully, so check the observation time in the feed when freshness matters.
+
 Enabled connections continue while the pane is closed and during fullscreen preview. Matching
 sources share requests. Status, last refresh and errors remain visible when you reopen the panel;
 **Refresh now** requests an update. Native feed values update the running graphics in place,
