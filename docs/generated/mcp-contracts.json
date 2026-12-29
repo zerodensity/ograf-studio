@@ -195,7 +195,7 @@
     {
       "name": "ograf_capture",
       "title": "Capture browser-rendered OGraf PNG",
-      "description": "Static PNG at first Step by default, skips Functions. replayMs (0–10000) instead of frame runs isolated real-time playback from Take In, including Functions. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP for comparison. URL 5 min, base64 opt-in. mode=strip: Browser strip: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in. mode=svg: Render a deterministic SVG without mutation.",
+      "description": "Static PNG at first Step by default, skips Functions. replayMs (0–10000) instead of frame runs isolated real-time playback from Take In, including Functions. Media layers report mediaQuality in output pixels regardless of PNG size. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP for comparison. URL 5 min, base64 opt-in. mode=strip: Browser strip with per-frame mediaQuality: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in. mode=svg: Render a deterministic SVG without mutation.",
       "inputSchema": {
         "type": "object",
         "properties": {

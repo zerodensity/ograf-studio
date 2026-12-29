@@ -11,8 +11,11 @@ import {
 import {
   disposeMediaPaintContent,
   mountMediaPaintContent,
+  readMediaPaintQuality,
   renderMediaPaintAtTime,
+  subscribeMediaPaintQuality,
   updateMediaPaintContent,
+  updateMediaPaintGeometry,
   waitForMediaPaintContentReady,
 } from './mediaPaintRendering';
 
@@ -148,9 +151,12 @@ function fixture(
   maskFrames: Array<Frame | null>,
   size = { width: 2, height: 2 },
   authoredElement?: Element,
+  initialLayout = { width: 2, height: 2 },
 ) {
   const document = new FakeDocument();
   const host = document.createElement('div');
+  host.clientWidth = initialLayout.width;
+  host.clientHeight = initialLayout.height;
   const mask = {
     ready: Promise.resolve(),
     update: vi.fn(async () => (maskFrames.length ? maskFrames.shift()! : null)),
@@ -184,6 +190,16 @@ function fixture(
 function shapeMask() {
   return new Frame(2, 2, (x, y) => (x === 1 && y === 0 ? 1 : 0));
 }
+const pose = (width: number, height = width) => ({
+  x: 0,
+  y: 0,
+  width,
+  height,
+  opacity: 1,
+  rotation: 0,
+  transformOriginX: 0.5,
+  transformOriginY: 0.5,
+});
 
 describe('Media paint masks on repeated frames', () => {
   beforeEach(() => {
@@ -192,6 +208,171 @@ describe('Media paint masks on repeated frames', () => {
     vi.stubGlobal('HTMLImageElement', FakeImage);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it('covers an already enlarged host on the first static capture', async () => {
+    const m = fixture('live', [new Frame(8, 8)], { width: 2, height: 2 }, undefined, {
+      width: 8,
+      height: 8,
+    });
+    updateMediaPaintGeometry(m.host, pose(8), 1);
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.canvas).toMatchObject({ width: 8, height: 8 });
+    expect(readMediaPaintQuality(m.host)?.backing).toEqual({ width: 8, height: 8 });
+    disposeMediaPaintContent(m.host);
+  });
+
+  it('applies growth requested while getFrame is pending without restarting the live source', async () => {
+    const m = fixture('live', [shapeMask()]);
+    await waitForMediaPaintContentReady(m.host);
+    const live = m.document.created.find((e) => e instanceof FakeLive) as FakeLive;
+    let release!: (source: Frame) => void;
+    const pending = new Promise<Frame>((resolve) => {
+      release = resolve;
+    });
+    const started = new Promise<void>((resolve) => {
+      live.getFrame.mockImplementationOnce(() => {
+        resolve();
+        return pending;
+      });
+    });
+    renderMediaPaintAtTime(m.host, 40, true);
+    await started;
+    maskFactory.create.mockReturnValueOnce({
+      ready: Promise.resolve(),
+      update: async () => new Frame(8, 8),
+      dispose: vi.fn(),
+    });
+    updateMediaPaintGeometry(m.host, pose(8), 1);
+    expect(m.mask.dispose).not.toHaveBeenCalled();
+    release(new Frame());
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.canvas).toMatchObject({ width: 8, height: 8 });
+    expect(m.mask.dispose).toHaveBeenCalledOnce();
+    expect(live.getFrame).toHaveBeenCalledTimes(3);
+    disposeMediaPaintContent(m.host);
+  });
+
+  it('reports the canvas limit separately from source detail', async () => {
+    const m = fixture('live', [new Frame(2, 1)], { width: 2, height: 1 }, undefined, {
+      width: 2,
+      height: 1,
+    });
+    await waitForMediaPaintContentReady(m.host);
+    const live = m.document.created.find((e) => e instanceof FakeLive) as FakeLive;
+    live.getFrame.mockResolvedValueOnce(new Frame(10000, 1));
+    maskFactory.create.mockReturnValueOnce({
+      ready: Promise.resolve(),
+      update: async () => new Frame(8192, 1),
+      dispose: vi.fn(),
+    });
+    updateMediaPaintGeometry(m.host, pose(10000, 1), 1);
+    await waitForMediaPaintContentReady(m.host);
+    expect(readMediaPaintQuality(m.host)).toMatchObject({
+      display: { width: 10000, height: 1 },
+      backing: { width: 8192, height: 1 },
+      issues: ['backing-undersized', 'backing-limited'],
+    });
+    disposeMediaPaintContent(m.host);
+  });
+
+  it.each(['live', 'clip'] as const)(
+    'grows %s and coverage in place, then retains them when the layer shrinks',
+    async (source) => {
+      const m = fixture(source, [shapeMask()]);
+      await waitForMediaPaintContentReady(m.host);
+      const original = m.document.created.find(
+        (e) => e instanceof FakeVideo || e instanceof FakeLive,
+      );
+      const observe = vi.fn();
+      const unsubscribe = subscribeMediaPaintQuality(m.host, observe);
+      const coverage = new Frame(8, 8, (x, y) => (x === 4 && y === 3 ? 1 : 0));
+      const replacement = {
+        ready: Promise.resolve(),
+        update: vi.fn(async () => coverage),
+        dispose: vi.fn(),
+      };
+      maskFactory.create.mockReturnValueOnce(replacement);
+      updateMediaPaintGeometry(m.host, pose(2), 4);
+      await waitForMediaPaintContentReady(m.host);
+      expect(m.canvas).toMatchObject({ width: 8, height: 8 });
+      expect(m.mask.dispose).toHaveBeenCalledOnce();
+      expect(m.context.pixels[28]).toBe(1);
+      expect(m.context.pixels[0]).toBe(0);
+      const measured = readMediaPaintQuality(m.host);
+      expect(measured).toMatchObject({
+        sourceKind: source,
+        source: { width: 2, height: 2 },
+        display: { width: 8, height: 8 },
+        backing: { width: 8, height: 8 },
+        issues: ['source-undersized'],
+      });
+      renderMediaPaintAtTime(m.host, 0);
+      await waitForMediaPaintContentReady(m.host);
+      expect(readMediaPaintQuality(m.host)).toBe(measured);
+      expect(observe).toHaveBeenCalledTimes(1);
+      updateMediaPaintGeometry(m.host, pose(2), 1);
+      await waitForMediaPaintContentReady(m.host);
+      expect(readMediaPaintQuality(m.host)).toMatchObject({
+        display: { width: 2, height: 2 },
+        backing: { width: 8, height: 8 },
+        issues: [],
+      });
+      updateMediaPaintGeometry(m.host, pose(8), 1);
+      await waitForMediaPaintContentReady(m.host);
+      expect(maskFactory.create).toHaveBeenCalledTimes(2);
+      expect(
+        m.document.created.filter((e) => e instanceof FakeVideo || e instanceof FakeLive),
+      ).toEqual([original]);
+      unsubscribe();
+      disposeMediaPaintContent(m.host);
+      expect(readMediaPaintQuality(m.host)).toBeUndefined();
+      expect(replacement.dispose).toHaveBeenCalledOnce();
+    },
+  );
+
+  it('retains the last picture during a missing live frame and reports a delayed resize', async () => {
+    const m = fixture('live', [shapeMask()]);
+    await waitForMediaPaintContentReady(m.host);
+    const source = m.document.created.find((e) => e instanceof FakeLive) as FakeLive;
+    const next = {
+      ready: Promise.resolve(),
+      update: vi.fn(async () => new Frame(8, 8)),
+      dispose: vi.fn(),
+    };
+    maskFactory.create.mockReturnValueOnce(next);
+    source.getFrame.mockResolvedValueOnce(null as unknown as Frame);
+    updateMediaPaintGeometry(m.host, pose(8), 1);
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.canvas.width).toBe(2);
+    expect(m.context.pixels).toEqual([0, 1, 0, 0]);
+    expect(readMediaPaintQuality(m.host)?.issues).toEqual([
+      'source-unavailable',
+      'backing-undersized',
+    ]);
+    source.getFrame.mockResolvedValueOnce(new Frame(8, 8));
+    renderMediaPaintAtTime(m.host, 100);
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.canvas.width).toBe(8);
+    expect(readMediaPaintQuality(m.host)?.issues).toEqual([]);
+    disposeMediaPaintContent(m.host);
+  });
+
+  it('keeps contain fit in the current box when the retained backing has a different aspect', async () => {
+    const element = createRectangleElement({
+      fill: createMediaPaint({ source: { kind: 'live', tag: 'test' }, fit: 'contain' }),
+    });
+    const m = fixture('live', [shapeMask()], { width: 8, height: 8 }, element);
+    await waitForMediaPaintContentReady(m.host);
+    updateMediaPaintGeometry(m.host, pose(8, 2), 1);
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.context.drawCalls.at(-2)).toMatchObject({ width: 2, height: 8 });
+    expect(readMediaPaintQuality(m.host)?.issues).toEqual([]);
+    updateMediaPaintGeometry(m.host, pose(2, 8), 1);
+    await waitForMediaPaintContentReady(m.host);
+    expect(m.context.drawCalls.at(-2)).toMatchObject({ width: 8, height: 2 });
+    expect(maskFactory.create).toHaveBeenCalledOnce();
+    disposeMediaPaintContent(m.host);
+  });
 
   it.each(['nodos', 'other'] as const)(
     'keeps the %s route when mounting a texture with the same tag',
@@ -354,6 +535,7 @@ describe('Media paint masks on repeated frames', () => {
     await waitForMediaPaintContentReady(mounted.host);
     const first = mounted.canvas.dataset.ografMediaFrame;
     expect(first).toBe('fallback');
+    expect(readMediaPaintQuality(mounted.host)?.sourceKind).toBe('fallback');
     expect(renderMediaPaintAtTime(mounted.host, 0)).toBe(true);
     await waitForMediaPaintContentReady(mounted.host);
     expect(mounted.canvas.dataset.ografMediaFrame).toBe(first);

@@ -99,6 +99,7 @@ import {
   imageSequenceFrameIndex,
   sampleImageSequenceSourceFrame,
   getElementFill,
+  hasElementMediaPaint,
   getElementShaderPaint,
   sampleShaderAnimationTracks,
   parseShaderAnimationProperty,
@@ -135,6 +136,7 @@ import {
 } from './textAutoSize';
 import { TextSizingProperties, TextSizingSelect } from './TextSizingProperties';
 import { PaintEditor } from './PaintEditor';
+import { MediaQuality } from './MediaQuality';
 import { moveLayerToZOrder } from '../state/layerZOrder';
 import { PropertiesFilter } from './PropertiesFilter';
 import { usePropertiesFilter } from './propertiesFilterLogic';
@@ -1491,6 +1493,9 @@ export function InspectorPanel() {
           )}
         </CollapsibleSection>
 
+        {hasElementMediaPaint(layer.element) && (
+          <MediaQuality projectId={projectId} compositionId={composition.id} layerId={layer.id} />
+        )}
         {layer.element.type !== 'audio' ? (
           <CollapsibleSection sectionId="properties.crop" title="Crop">
             <LayerCropEditor

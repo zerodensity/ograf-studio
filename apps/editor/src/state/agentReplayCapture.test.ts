@@ -9,6 +9,7 @@ const runtime = vi.hoisted(() => ({
 }));
 vi.mock('@ograf-editor/ograf-runtime', () => ({
   GraphicElement: class extends EventTarget {
+    shadowRoot = {};
     load = runtime.load;
     playAction = runtime.play;
     dispose = runtime.dispose;
@@ -24,7 +25,7 @@ const descriptor = {
 } as CompiledGraphicDescriptor;
 const root = () =>
   ({ setAttribute: vi.fn(), append: vi.fn(), remove: vi.fn() }) as unknown as HTMLElement;
-let graphic: EventTarget & { descriptor: CompiledGraphicDescriptor };
+let graphic: EventTarget & { descriptor: CompiledGraphicDescriptor; shadowRoot: ShadowRoot };
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -62,6 +63,7 @@ it('captures from Take In even before a long entrance ends and mutes only its ow
   expect(render).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await result).toBe('picture');
+  expect(render).toHaveBeenCalledWith(expect.any(AbortSignal), graphic.shadowRoot);
   expect(mount.remove).toHaveBeenCalledOnce();
   expect(runtime.dispose).toHaveBeenCalledOnce();
 });

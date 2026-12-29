@@ -136,7 +136,7 @@ import {
   propertySchema,
   semanticLayerRoleSchema,
 } from './schemas';
-import type { AuthoringWorkspacePort, EditorBridgePort } from './ports';
+import type { AuthoringWorkspacePort, BrowserCaptureResult, EditorBridgePort } from './ports';
 import { OGRAF_CLIENT_SETUP } from './ografSetup';
 
 export interface AgentToolAnnotations {
@@ -984,6 +984,31 @@ function staticCaptureWarning(composition: Composition): string | undefined {
   return composition.functions?.some((fn) => fn.enabled)
     ? 'Static capture skips enabled Functions. For a running replay, use ograf_capture with replayMs instead of frame.'
     : undefined;
+}
+
+/** Keep media checks usable in MCP clients that display only the text blocks. */
+function mediaCaptureSummary(
+  result: Pick<BrowserCaptureResult, 'mediaQuality' | 'mediaQualityTruncated'>,
+) {
+  const rows = result.mediaQuality;
+  if (!rows?.length) return [];
+  const pixels = (size: { width: number; height: number } | null) =>
+    size ? `${size.width}×${size.height}` : 'unknown';
+  const issues = rows.filter(({ quality }) => !quality || quality.issues.length);
+  const samples = (issues.length ? issues : rows).slice(0, 4);
+  const lines = samples.map(({ layerId, frame, quality }) => {
+    const label = frame === undefined ? layerId : `${layerId} @ ${frame}`;
+    if (!quality) return `${label} · unmeasured`;
+    const { sourceKind, source, sourceCrop, backing, display, issues } = quality;
+    return `${label} · ${sourceKind} ${pixels(source)}, crop ${pixels(sourceCrop)}, canvas ${pixels(backing)}, output ${pixels(display)}${issues.length ? ' · ' + issues.join(', ') : ''}`;
+  });
+  if (result.mediaQualityTruncated) lines.push('Additional media layers omitted.');
+  return [
+    {
+      type: 'text' as const,
+      text: `Media quality (${issues.length} of ${rows.length} samples flagged)\n${lines.join('\n')}`,
+    },
+  ];
 }
 
 function firstStepFrame(composition: Composition): number {
@@ -4501,7 +4526,7 @@ export function createOGrafToolRecords(
     {
       title: 'Capture browser-rendered OGraf PNG',
       description:
-        'Static PNG at first Step by default, skips Functions. replayMs (0–10000) instead of frame runs isolated real-time playback from Take In, including Functions. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP for comparison. URL 5 min, base64 opt-in.',
+        'Static PNG at first Step by default, skips Functions. replayMs (0–10000) instead of frame runs isolated real-time playback from Take In, including Functions. Media layers report mediaQuality in output pixels regardless of PNG size. Matte/dataOverrides: composition only. reference: workspace PNG/JPEG/WebP for comparison. URL 5 min, base64 opt-in.',
       inputSchema: {
         sessionId: z.string().default('editor'),
         target: z.enum(['composition', 'viewport']).default('composition'),
@@ -4593,6 +4618,7 @@ export function createOGrafToolRecords(
         },
       ];
       if (warning) content.push({ type: 'text', text: warning });
+      content.push(...mediaCaptureSummary(capture));
       if (capture.comparison) {
         const { meanDifference, differingFraction, url } = capture.comparison;
         content.push({
@@ -4610,7 +4636,7 @@ export function createOGrafToolRecords(
     {
       title: 'Render OGraf PNG frame strip',
       description:
-        'Browser strip: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in.',
+        'Browser strip with per-frame mediaQuality: max12 frames, lifecycle/midpoints default; maxDimension/tile. URL 5 min; base64 opt-in.',
       inputSchema: {
         sessionId: z.string().default('editor'),
         compositionId: z.string().optional(),
@@ -4677,6 +4703,7 @@ export function createOGrafToolRecords(
         },
       ];
       if (warning) content.push({ type: 'text', text: warning });
+      content.push(...mediaCaptureSummary(strip));
       if (enableBase64Response) content.push({ type: 'image', data, mimeType: 'image/png' });
       return { content, structuredContent };
     },

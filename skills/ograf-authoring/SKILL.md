@@ -11,6 +11,10 @@ Use OGraf Studio's canonical editable model. Require final OGraf certification.
 `TextureInput16` (exact case). Use `other` for custom tags without Nodos pins.
 Labels set `displayName`. Both allow webcam preview.
 
+**Media resolution.** Author media for its largest intended output size and scale down for
+smaller states. Check the source, backing canvas and displayed pixels across dynamic layouts
+with `ograf_capture`. Follow [media resolution and scaling](./references/media-paints.md#media-resolution-and-scaling).
+
 If the MCP dependency is unavailable, use
 [references/setup.md](./references/setup.md) to start or recover the local editor and server. Do not
 replace the tools with raw file editing.

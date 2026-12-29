@@ -1,9 +1,6 @@
 import { measureTextPaint } from './textPaintMeasurement';
-import {
-  compareWithReference,
-  type CaptureComparison,
-  type CaptureReference,
-} from './captureComparison';
+import { compareWithReference, type CaptureReference } from './captureComparison';
+import type { BrowserCaptureResult as AgentCaptureResult } from '@ograf-editor/agent-tools/browser-capture-result';
 import { declareFontFaces, usedFontFaceCss } from '@ograf-editor/ograf-runtime/src/fontEmbedding';
 import {
   acquireProjectFonts,
@@ -16,6 +13,7 @@ import { createLiveElementCapture } from './liveElementCapture';
 import { selfStyledCapture, selfStyledCaptureObstacle } from './selfStyledCapture';
 import { awaitExportOperation } from './exportAbort';
 import { captureViewportCanvas } from './viewportCapture';
+import { captureMediaQuality, stripMediaQuality } from './captureMediaQuality';
 import { resolvePreviewDataRecord } from './previewData';
 import {
   assertStudioRendererPluginsAllowed,
@@ -40,7 +38,7 @@ import {
   renderElementContent,
   resolveBoundElement,
   setLottieDeterministicRendering,
-  shaderBackingSizeForLayer,
+  paintBackingSizeForLayer,
   shaderContextCounts,
   shaderStrokePaddingForLayer,
   sampleCompiledLayerVisualState,
@@ -97,31 +95,7 @@ export interface AgentCaptureRequest {
   reference?: CaptureReference;
 }
 
-export interface AgentCaptureResult {
-  mimeType: 'image/png';
-  replayMs?: number;
-  data: string;
-  width: number;
-  height: number;
-  originalWidth: number;
-  originalHeight: number;
-  comparison?: CaptureComparison;
-  resolvedFonts: Array<{
-    layerId: string;
-    layerName: string;
-    requestedFamily: string;
-    resolvedFamily: string;
-    resolution: 'inferred';
-  }>;
-  runtimeCollections?: Array<{
-    id: string;
-    name: string;
-    receivedCount: number;
-    renderedCount: number;
-    capacity: number;
-    truncated: boolean;
-  }>;
-}
+export type { AgentCaptureResult };
 
 export interface AgentStripRequest {
   project: Project;
@@ -614,6 +588,7 @@ function buildCompositionDom(
   frame: number,
   matte: string,
   dataOverrides?: Record<string, FieldValue>,
+  mediaOutputScale?: { width: number; height: number },
 ): HTMLDivElement {
   const data = {
     ...Object.fromEntries(composition.dataFields.map((field) => [field.key, field.defaultValue])),
@@ -680,7 +655,8 @@ function buildCompositionDom(
           frameRate: composition.frameRate,
           rendererPlugins: descriptor.rendererPlugins,
           chartMarkAnimations: layer.chartMarkAnimations,
-          shaderBackingSize: shaderBackingSizeForLayer(layer),
+          shaderBackingSize: paintBackingSizeForLayer(layer, element),
+          mediaOutputScale,
           shaderStrokePadding: shaderStrokePaddingForLayer(layer),
         },
       );
@@ -749,8 +725,9 @@ async function captureComposition(
       resolvePreviewDataRecord(composition, request.dataOverrides ?? {}),
       request.replayMs,
       wrapper,
-      (lifetime) =>
-        rasterize(
+      async (lifetime, scene) => ({
+        ...captureMediaQuality(composition, scene, 'replay'),
+        ...(await rasterize(
           wrapper,
           width,
           height,
@@ -761,7 +738,8 @@ async function captureComposition(
           // The running graphic's text is inside a shadow tree. Inline-only discovery
           // cannot see those faces when flattening that tree into the PNG's SVG.
           'computed',
-        ),
+        )),
+      }),
       signal,
     );
     return {
@@ -791,6 +769,7 @@ async function captureComposition(
 
   try {
     await settleCaptureContent(wrapper, signal);
+    const media = captureMediaQuality(composition, wrapper, 'composition', request.frame);
     const raster = await rasterize(
       wrapper,
       output.width,
@@ -803,6 +782,7 @@ async function captureComposition(
     signal?.throwIfAborted();
     return {
       mimeType: 'image/png',
+      ...media,
       ...raster,
       originalWidth: output.width,
       originalHeight: output.height,
@@ -841,6 +821,7 @@ async function captureViewport(
   const originalHeight = window.innerHeight;
   await settleCaptureContent(root, signal);
   const composition = compositionFor(request.project, request.compositionId);
+  const media = captureMediaQuality(composition, root, 'viewport');
   const raster = await rasterizeViewport(
     root,
     originalWidth,
@@ -852,6 +833,7 @@ async function captureViewport(
   signal?.throwIfAborted();
   return {
     mimeType: 'image/png',
+    ...media,
     ...raster,
     originalWidth,
     originalHeight,
@@ -944,6 +926,7 @@ export async function renderAgentStripPng(request: AgentStripRequest): Promise<A
     originalHeight: height,
     resolvedFonts: tiles[0]!.resolvedFonts,
     runtimeCollections: tiles[0]!.runtimeCollections,
+    ...stripMediaQuality(tiles),
     frames,
     columns,
     rows,
@@ -1275,7 +1258,10 @@ export async function mountCompositionFrames(
       wrapper = undefined;
     };
     const mount = async () => {
-      wrapper = buildCompositionDom(composition, 0, matte);
+      wrapper = buildCompositionDom(composition, 0, matte, undefined, {
+        width: output.width / layout.width,
+        height: output.height / layout.height,
+      });
       // The tree is mounted where it will be drawn from the start: moving it later would restart
       // what it is playing.
       if (live) live.adopt(wrapper);

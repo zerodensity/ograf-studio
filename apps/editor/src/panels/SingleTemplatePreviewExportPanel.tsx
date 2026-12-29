@@ -35,6 +35,7 @@ import { useProjectSetStore } from '../state/projectSetStore';
 import { useWorkspaceStore } from '../state/workspaceStore';
 import { useTimelineStore } from '../state/timelineStore';
 import { useEditorPreviewSourceStore } from '../state/editorPreviewSourceStore';
+import { editorMediaQaIssues } from './mediaQualityDiagnostics';
 import { installEditorPreviewMirror } from '../canvas/editorPreviewMirror';
 import { activateAdjacentProjectSetTemplate } from '../state/projectSetSession';
 import { useTestDataStore, type TestValue } from '../state/testDataStore';
@@ -1779,6 +1780,7 @@ export function SingleTemplatePreviewExportPanel() {
     const run = ++qaRun.current;
     useTextQaOverlay.setState({ sample: null });
     const issues: QaIssue[] = runBroadcastQa(project, { interlacedOutput: interlacedQa });
+    issues.push(...editorMediaQaIssues(project.id, composition));
     const lifecycle = computeKeyframeFrames(composition);
     const stepIds = new Set(
       composition.keyframes
@@ -2380,9 +2382,10 @@ export function SingleTemplatePreviewExportPanel() {
             </button>
           </div>
           <p className="panel-placeholder">
-            Checks on-air safe areas, minimum text size, packaged fonts, backing contrast, optional
-            interlaced rules, and long Latin/Turkish/Arabic replacement text in the real browser
-            renderer. QA is advisory and does not replace OGraf certification.
+            Checks media resolution on the current editor canvas, on-air safe areas, minimum text
+            size, packaged fonts, backing contrast, optional interlaced rules and long
+            Latin/Turkish/Arabic replacement text. QA is advisory and does not replace OGraf
+            certification.
           </p>
           {showingBounds && (
             <p className="panel-placeholder">

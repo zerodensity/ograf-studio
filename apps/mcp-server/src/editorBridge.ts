@@ -24,6 +24,7 @@ import { nodosSendMessageSchema, type NodosPresetHost } from './nodos/nodosPrese
 import {
   livePlayoutRequestSchema,
   MAX_PLAYOUT_REQUEST_BYTES,
+  type BrowserCaptureResult,
   type BrowserVideoRequest,
   type BrowserVideoResult,
   type CaptureComparisonResult,
@@ -54,33 +55,7 @@ export interface BrowserCaptureRequest {
   reference?: { mimeType: string; data: string };
 }
 
-export interface ResolvedFontResult {
-  layerId: string;
-  layerName: string;
-  requestedFamily: string;
-  resolvedFamily: string;
-  resolution: 'inferred';
-}
-
-export interface BrowserCaptureResult {
-  mimeType: 'image/png';
-  replayMs?: number;
-  data: string;
-  width: number;
-  height: number;
-  originalWidth: number;
-  originalHeight: number;
-  comparison?: CaptureComparisonResult;
-  resolvedFonts: ResolvedFontResult[];
-  runtimeCollections?: Array<{
-    id: string;
-    name: string;
-    receivedCount: number;
-    renderedCount: number;
-    capacity: number;
-    truncated: boolean;
-  }>;
-}
+export type { BrowserCaptureResult, ResolvedFontResult } from '@ograf-editor/agent-tools';
 
 export interface BrowserStripRequest {
   project: Project;

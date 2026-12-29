@@ -873,6 +873,30 @@ describe('shader fill coverage', () => {
     mask.dispose();
   });
 
+  it('fits image alpha to the current media layout before scaling it to the retained canvas', async () => {
+    const { host, contexts, query } = fixture(300, 100);
+    const image = {
+      complete: true,
+      naturalWidth: 100,
+      naturalHeight: 100,
+      currentSrc: 'data:image/png;base64,test',
+    };
+    query.mockReturnValue(image);
+    const mask = createShaderPaintMask(
+      host,
+      createLayerOfKind('image').element,
+      {
+        width: 600,
+        height: 600,
+      },
+      { fitImageToLayout: true },
+    );
+    await mask.update();
+    expect(contexts[0]!.scale).toHaveBeenCalledWith(2, 6);
+    expect(contexts[0]!.drawImage).toHaveBeenCalledWith(image, 100, 0, 100, 100);
+    mask.dispose();
+  });
+
   it('reads original image alpha even when the native base host is hidden', async () => {
     const { host, contexts, query } = fixture(300, 100);
     const image = {
