@@ -56,7 +56,28 @@ describe('Layers hierarchy presentation', () => {
     ).toEqual([[], [2], [2], []]);
   });
 
-  it('uses the folder depth alone for linked layers in the same or different groups', () => {
+  it('preserves every local parent level inside nested folders without changing paint order', () => {
+    const c = createProject().compositions[0]!;
+    c.layers = hierarchy.map((link) => ({ ...createLayerOfKind('text'), ...link }));
+    const order = c.layers.map((l) => l.id);
+    createLayerGroup(c, ['root', 'child', 'grandchild'], 'Inner');
+    createLayerGroup(c, order, 'Outer');
+    const layers = new Map(c.layers.map((l) => [l.id, l]));
+    const depths = layerGroupRows(c).flatMap((row) =>
+      row.kind === 'layer'
+        ? [[row.layer.id, row.depth, layerIndentDepth(layers, row.layer.id)]]
+        : [],
+    );
+    expect(depths).toEqual([
+      ['sibling', 1, 0],
+      ['grandchild', 2, 2],
+      ['child', 2, 1],
+      ['root', 2, 0],
+    ]);
+    expect(c.layers.map((l) => l.id)).toEqual(order);
+  });
+
+  it('stops indentation at the folder boundary and retains the local parent chain', () => {
     const layers = new Map(
       hierarchy.map((layer) => [
         layer.id,
@@ -64,7 +85,8 @@ describe('Layers hierarchy presentation', () => {
       ]),
     );
     expect(layerIndentDepth(layers, 'child')).toBe(0);
-    expect(layerIndentDepth(layers, 'grandchild')).toBe(0);
+    expect(layerIndentDepth(layers, 'grandchild')).toBe(1);
+    expect(layerIndentDepth(layers, 'sibling')).toBe(0);
   });
 
   it('classifies row edges as reorder zones and its centre as parenting', () => {
@@ -89,15 +111,18 @@ describe('Layers hierarchy presentation', () => {
     expect(order()).toEqual([front.id, middle.id, back.id]);
   });
 
-  it('nests on group centers and never transform-parents whole groups or multi-selections', () => {
-    for (const single of [true, false]) {
-      expect(hierarchyDropIntent(101, 100, 40, 'group', single)).toBe('before');
-      expect(hierarchyDropIntent(120, 100, 40, 'group', single)).toBe('inside');
-      expect(hierarchyDropIntent(139, 100, 40, 'group', single)).toBe('after');
+  it('nests on group centers, parents on layer centers and reorders on edges', () => {
+    for (const source of ['layer', 'group', 'selection'] as const) {
+      expect(hierarchyDropIntent(101, 100, 40, 'group', source)).toBe('before');
+      expect(hierarchyDropIntent(120, 100, 40, 'group', source)).toBe('inside');
+      expect(hierarchyDropIntent(139, 100, 40, 'group', source)).toBe('after');
+      expect(hierarchyDropIntent(109, 100, 40, 'layer', source)).toBe('before');
+      expect(hierarchyDropIntent(131, 100, 40, 'layer', source)).toBe('after');
     }
-    expect(hierarchyDropIntent(120, 100, 40, 'layer', true)).toBe('parent');
-    expect(hierarchyDropIntent(115, 100, 40, 'layer', false)).toBe('before');
-    expect(hierarchyDropIntent(125, 100, 40, 'layer', false)).toBe('after');
+    expect(hierarchyDropIntent(120, 100, 40, 'layer', 'layer')).toBe('parent');
+    expect(hierarchyDropIntent(120, 100, 40, 'layer', 'group')).toBe('parent');
+    expect(hierarchyDropIntent(115, 100, 40, 'layer', 'selection')).toBe('before');
+    expect(hierarchyDropIntent(125, 100, 40, 'layer', 'selection')).toBe('after');
   });
 
   it('scrolls faster near either panel edge and stops outside or in the middle', () => {

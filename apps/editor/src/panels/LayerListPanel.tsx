@@ -20,6 +20,7 @@ import {
   subscribeShaderContexts,
 } from '@ograf-editor/ograf-runtime';
 import { useActiveComposition, useProjectStore } from '../state/projectStore';
+import { canSetLayerGroupParent, layerGroupParent } from '../state/layerGroupParenting';
 import { useSelectionStore } from '../state/selectionStore';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { Panel } from './Panel';
@@ -46,6 +47,22 @@ function LayerVisibilityIcon({ visible }: { visible: boolean }) {
       />
       <circle className="layer-visibility-pupil" cx="9" cy="9" r="2.35" />
       {!visible && <path className="layer-visibility-slash" d="M3 3 15 15" />}
+    </svg>
+  );
+}
+
+function ParentLinkIcon() {
+  return (
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.4"
+      aria-hidden="true"
+    >
+      <path d="M6 6 9 3a3 3 0 0 1 4 4l-3 3M10 10l-3 3a3 3 0 0 1-4-4l3-3M5.5 10.5l5-5" />
     </svg>
   );
 }
@@ -77,6 +94,7 @@ export function LayerListPanel() {
   const toggleLayerLock = useProjectStore((s) => s.toggleLayerLock);
   const removeLayer = useProjectStore((s) => s.removeLayer);
   const setLayerParent = useProjectStore((s) => s.setLayerParent);
+  const setLayerGroupParent = useProjectStore((s) => s.setLayerGroupParent);
   const groupLayers = useProjectStore((s) => s.groupLayers);
   const updateLayerGroup = useProjectStore((s) => s.updateLayerGroup);
   const ungroupLayerGroup = useProjectStore((s) => s.ungroupLayerGroup);
@@ -138,7 +156,13 @@ export function LayerListPanel() {
   const { drag, drop, start, listProps } = useLayerListDrag(
     composition,
     move,
-    (layerId, parentId) => edit('Change layer parent', () => setLayerParent(layerId, parentId)),
+    (source, parentId) => {
+      if ('groupId' in source) {
+        edit('Parent group to layer', () => setLayerGroupParent(source.groupId, parentId));
+      } else {
+        edit('Change layer parent', () => setLayerParent(source.layerId, parentId));
+      }
+    },
   );
   function choose(row: LayerRow, event: MouseEvent) {
     if (event.shiftKey && selectionAnchor.current) {
@@ -238,6 +262,13 @@ export function LayerListPanel() {
           onSelect: () => edit('Ungroup layers', () => ungroupLayerGroup(group.id)),
         },
       );
+      if (canSetLayerGroupParent(composition, group.id, null)) {
+        commands.push({
+          id: 'clear-group-parent',
+          label: 'Remove group parent',
+          onSelect: () => edit('Remove group parent', () => setLayerGroupParent(group.id, null)),
+        });
+      }
     } else if (layerIds.length > 1 && canGroup) {
       commands.push({
         id: 'group',
@@ -284,6 +315,9 @@ export function LayerListPanel() {
 
   function groupControls(row: Extract<LayerRow, { kind: 'group' }>, index: number) {
     const { group, layerIds: ids } = row;
+    const parentId = layerGroupParent(ids, layers);
+    const parentName =
+      parentId === undefined ? 'Mixed parents' : parentId && layers.get(parentId)?.name;
     const visible = ids.some((id) => layers.get(id)?.isVisible);
     const locked = ids.every((id) => layers.get(id)?.isLocked);
     const toggle = () =>
@@ -367,7 +401,10 @@ export function LayerListPanel() {
             className="layer-list-group-name"
             data-editor-shortcuts="allow"
             aria-label={'Select group ' + group.name}
-            title={group.name + ' · Double-click to rename · Drag to move'}
+            title={
+              group.name +
+              ' · Double-click to rename · Drag onto a layer to parent or an edge to reorder'
+            }
             onClick={(event) => choose(row, event)}
             onDoubleClick={() => setEditingId(group.id)}
             onKeyDown={(event) => {
@@ -380,6 +417,15 @@ export function LayerListPanel() {
             }}
           >
             <span>{group.name}</span>
+            {parentName && (
+              <span
+                className="layer-list-parent"
+                title={parentId ? 'Parent: ' + parentName : 'Group members have different parents'}
+              >
+                <ParentLinkIcon />
+                <span>{parentName}</span>
+              </span>
+            )}
           </button>
         )}
         <span className="layer-list-count" title={ids.length + ' layers'}>
@@ -440,7 +486,7 @@ export function LayerListPanel() {
         ) : (
           <>
             <p className="layer-list-drag-hint">
-              Drop on a group to nest, a layer to parent or an edge to reorder.
+              Drop a layer or group on a layer to parent, a folder to nest, or an edge to reorder.
             </p>
             <ul className="layer-list" {...listProps}>
               {rows.map((row, index) => {
@@ -508,19 +554,7 @@ export function LayerListPanel() {
                           : 'Drag to parent/reorder, or drop in AI Assistant to reference this layer'
                       }
                     >
-                      {parent && (
-                        <svg
-                          width="12"
-                          height="12"
-                          viewBox="0 0 16 16"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          aria-hidden="true"
-                        >
-                          <path d="M6 6 9 3a3 3 0 0 1 4 4l-3 3M10 10l-3 3a3 3 0 0 1-4-4l3-3M5.5 10.5l5-5" />
-                        </svg>
-                      )}
+                      {parent && <ParentLinkIcon />}
                       {'⠿'}
                     </span>
                     <span
@@ -529,6 +563,13 @@ export function LayerListPanel() {
                     >
                       {layer.name}
                     </span>
+                    {drop?.intent === 'parent' && drop.id === id && drag?.groupId ? (
+                      <span className="layer-list-parent-target">Set parent</span>
+                    ) : parent && parent.groupId !== layer.groupId ? (
+                      <span className="layer-list-parent" title={'Parent: ' + parent.name}>
+                        {parent.name}
+                      </span>
+                    ) : null}
                     {pausedShaders.includes(layer.id) && (
                       <button
                         type="button"

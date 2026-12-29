@@ -34,13 +34,13 @@ export function layerIndentDepth(
   const visited = new Set<string>([layerId]);
   let depth = 0;
   const layer = byId.get(layerId);
-  // Folder membership sets the tree column. A transform link gets a separate
-  // marker on grouped layers, even if its target shares the same folder.
-  if (layer?.groupId) return 0;
+  // Folder guides already account for group depth. Indent only the part of
+  // the parent chain in this folder, even when it is a nested group.
+  const folder = layer?.groupId ?? null;
   let parentId = layer?.parentId ?? null;
   while (parentId && !visited.has(parentId)) {
     const parent = byId.get(parentId);
-    if (!parent || parent.groupId) break;
+    if (!parent || (parent.groupId ?? null) !== folder) break;
     visited.add(parentId);
     depth += 1;
     parentId = parent.parentId;
@@ -59,18 +59,18 @@ export function layerDropIntent(
   return 'parent';
 }
 
-/** Groups are organizational drop targets. Only an individual layer can be transform-parented. */
+/** A group header is one drag source. Loose multi-selections still reorder as a block. */
 export function hierarchyDropIntent(
   pointerY: number,
   rowTop: number,
   rowHeight: number,
   targetKind: 'group' | 'layer',
-  singleLayer: boolean,
+  sourceKind: 'group' | 'layer' | 'selection',
 ): LayerDropIntent | 'inside' {
   const intent = layerDropIntent(pointerY, rowTop, rowHeight);
   if (intent !== 'parent') return intent;
   if (targetKind === 'group') return 'inside';
-  if (singleLayer) return 'parent';
+  if (sourceKind !== 'selection') return 'parent';
   return pointerY < rowTop + rowHeight / 2 ? 'before' : 'after';
 }
 

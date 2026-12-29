@@ -123,6 +123,33 @@
   min-width: 0;
 }
 
+.layer-list-parent {
+  max-width: 32%;
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.layer-list-group-name .layer-list-parent {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  max-width: 62%;
+}
+
+.layer-list-parent svg {
+  flex: none;
+}
+
+.layer-list-parent-target {
+  color: var(--accent);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
 .layer-list-icon-btn {
   flex: none;
   width: 20px;
