@@ -5,6 +5,7 @@ import {
   resolveExportFonts,
   withExportThumbnail,
   type ExportProfile,
+  type NodosPlaybackOptions,
 } from '@ograf-editor/codegen';
 import { reviewExportFonts, type ExportFontOptions } from './exportFonts';
 import { saveBlobToFile } from './fileIO';
@@ -51,6 +52,11 @@ export interface CertifiedProjectPackage {
   compatibility: OGrafCompatibilityResult;
   blob: Blob;
 }
+
+type ProjectFileOptions = ExportFontOptions & {
+  format: ExportFileFormat;
+  nodosPlayback?: NodosPlaybackOptions;
+};
 
 export class OGrafExportCertificationError extends Error {
   readonly nonRealtimeReplayFailed: boolean;
@@ -155,7 +161,7 @@ export async function createCertifiedProjectHtml(
   project: Project,
   composition: Composition,
   profile?: ExportProfile,
-  options: ExportFontOptions = {},
+  options: ExportFontOptions & { nodosPlayback?: NodosPlaybackOptions } = {},
 ): Promise<CertifiedProjectPackage> {
   const { artifacts, compatibility } = await buildCertifiedProjectArtifacts(
     project,
@@ -163,14 +169,18 @@ export async function createCertifiedProjectHtml(
     profile,
     options,
   );
-  return { artifacts, compatibility, blob: createStandaloneHtmlFile(artifacts).blob };
+  return {
+    artifacts,
+    compatibility,
+    blob: createStandaloneHtmlFile(artifacts, '', options.nodosPlayback).blob,
+  };
 }
 
 async function prepareCertifiedProjectFiles(
   project: Project,
   composition: Composition,
   profile: ExportProfile | undefined,
-  options: ExportFontOptions & { format: ExportFileFormat },
+  options: ProjectFileOptions,
 ) {
   const { format, signal } = options;
   const { snapshot, artifacts, compatibility } = await buildCertifiedProjectArtifacts(
@@ -189,7 +199,8 @@ async function prepareCertifiedProjectFiles(
     });
   }
   signal?.throwIfAborted();
-  if (format !== 'zip') files.push(createStandaloneHtmlFile(artifacts, suffix));
+  if (format !== 'zip')
+    files.push(createStandaloneHtmlFile(artifacts, suffix, options.nodosPlayback));
   signal?.throwIfAborted();
   return { artifacts, compatibility, files };
 }
@@ -199,7 +210,7 @@ export async function prepareProjectExportFiles(
   project: Project,
   composition: Composition,
   profile: ExportProfile | undefined,
-  options: ExportFontOptions & { format: ExportFileFormat },
+  options: ProjectFileOptions,
 ): Promise<ExportFile[]> {
   return (await prepareCertifiedProjectFiles(project, composition, profile, options)).files;
 }
@@ -209,14 +220,19 @@ export async function exportProjectAsZip(
   project: Project,
   composition: Composition,
   profile?: ExportProfile,
-  options: { downloadOnly?: boolean; ownerWindow?: Window; format?: ExportFileFormat } = {},
+  options: {
+    downloadOnly?: boolean;
+    ownerWindow?: Window;
+    format?: ExportFileFormat;
+    nodosPlayback?: NodosPlaybackOptions;
+  } = {},
 ): Promise<ExportZipResult> {
-  const { format = 'zip', ...saveOptions } = options;
+  const { format = 'zip', nodosPlayback, ...saveOptions } = options;
   const { artifacts, compatibility, files } = await prepareCertifiedProjectFiles(
     project,
     composition,
     profile,
-    { format },
+    { format, nodosPlayback },
   );
   if (files.length > 1) {
     // Each file gets a fresh user gesture. Certification and preparation happen only once.

@@ -13,4 +13,5 @@ export * from './runtimeLicenses';
 export * from './offlinePreview';
 export * from './offlinePreviewFileName';
 export * from './nodosInputs';
+export * from './nodosPlayback';
 export { NODOS_INPUT_RUNTIME } from './offlinePreviewAssets';

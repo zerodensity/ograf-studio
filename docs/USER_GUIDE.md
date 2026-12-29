@@ -619,8 +619,9 @@ for your editing app.
 In **File → Export OGraf…**, choose **Standalone HTML** to export one browser-ready `.html` file.
 The default choices are **Template set** and **Both files**. Change them in **File → Preferences →
 OGraf Studio → Export**. Studio saves the HTML and ZIP separately. A single open template uses
-**Current template**. An independent set exports as a ZIP when selected as a whole. Select its
-member and choose **Current template** to export that member as HTML.
+**Current template**. Choose **Template set** to include the whole set in one HTML player.
+For a set without Transition Logic, the ZIP still contains a separate OGraf package for each
+template. Choose **Current template** if you only need the active member.
 
 Open the HTML file directly in a browser. It contains the graphic, assets, manifest and saved
 authoring prompt metadata. Expand **Authoring prompts** in the playout controls to read the saved
@@ -628,6 +629,9 @@ prompts for each template. The preview provides playback, data and declared cust
 
 - **Single template** — Use **Take In**, **Next**, **Back** and **Take Out**. The right and left
   arrow keys step forward and back when you're outside a form field.
+- **Set without Transition Logic** — Choose a member from **Template**. Off air, this prepares
+  your selection. On air, the current template plays OUT, then the new template plays IN.
+  Each template keeps its own dimensions, fields, actions and steps.
 - **Coordinated set** — Under **Playout transitions**, choose a template and click **Take** on
   its lane. Use **Out** on that lane to remove it or **Clear All** to take every lane out with
   its transition. The global step buttons and arrow shortcuts are unavailable. Each lane shows
@@ -845,8 +849,42 @@ apply the authored transitions and lane dependencies.
 In **File → Export OGraf…**, choose **Standalone HTML** or **Both files** and a Real-time or
 Dual profile. Set the ElectroNode's **URL** to the exported `<template name>.html` page.
 Studio saves this file separately from the ZIP. Preset registration and a running Studio connection
-are optional for this workflow. In ElectroNode, the page plays the graphic on a transparent
-background without browser preview controls. In a browser it keeps its normal controls.
+are optional for this workflow. ElectroNode hides browser preview controls. Opening the file in a
+regular browser keeps those controls available.
+
+#### Nodos for HTML
+
+Choose the controls in the export window, load the HTML in ElectroNode, then use
+**Add All Detected Pins**. Expand **Selector values** in Studio to see the mapping before
+exporting. The selectors use integer pins.
+
+| Export                       | How to operate it                                                                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Single template              | Set `Show` to true for IN or false for OUT. When there are multiple steps, set `Step` to 0 for the first step, 1 for the second, and so on.                                                    |
+| Set without Transition Logic | Set `Template` to the member's zero-based position in the set. Use `Show` to take it on air. Switching while on air plays the old OUT and the new IN. Use `Step` within the selected template. |
+| Transition Logic set         | Each lane gets its own pin. Use 0 for Off and 1 through the number of states to take a state. The lane follows its authored transitions, dependencies and guards.                              |
+
+For example, a Programme lane with Equal, Left and Right in that order takes Left with
+`2`. Set it to `0` to remove that lane. A separate ticker lane can stay on air.
+
+- **Expose playback controls** adds `Show` and, where applicable, `Step`. With lane selectors
+  enabled, each selector handles its own Take and Out. Disable lane selectors to use a single
+  `Show` pin for the set's startup selection instead.
+- **Expose template / state selectors** adds `Template` or the individual lane pins.
+  The state order in each lane determines its numbers. Check the mapping after reordering.
+- **Expose custom actions as triggers** adds Boolean pins for actions that require no payload.
+  Change a trigger from false to true to fire it. Return it to false before firing it again.
+  Actions target the active template or the on-air state of the named lane.
+- **Start on air** controls startup when no initial Show or lane selection is supplied.
+  By default the page waits for a Take. If you disable both Show and lane controls, the page
+  starts automatically. To reproduce the previous automatic playback, disable all three
+  groups of generated pins.
+
+These options affect HTML only. Existing HTML files and Nodos presets retain their behavior.
+Studio preserves declared data and texture pin names, adding a numeric suffix to a generated
+control if needed. An independent set shares matching data pins by name and type. If two members
+use the same name with incompatible types, rename one field or change its Nodos type.
+ElectroNode accepts up to 64 pins per page, including playback controls and live textures.
 
 Add input pins to the ElectroNode and give them the exact expected names, including letter case.
 Public data-field keys declare those names, and their chosen Nodos types declare the expected pin

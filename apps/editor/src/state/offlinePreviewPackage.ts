@@ -1,7 +1,10 @@
 import {
+  buildIndependentPreviewHtml,
   buildOfflinePreviewHtml,
   getOfflinePreviewFileName,
   type ExportArtifacts,
+  type IndependentPreviewMember,
+  type NodosPlaybackOptions,
 } from '@ograf-editor/codegen';
 
 export type ExportFileFormat = 'zip' | 'html' | 'both';
@@ -25,15 +28,30 @@ export const HTML_FILE_TYPES = [
 export function createStandaloneHtmlFile(
   artifacts: ExportArtifacts,
   fileNameSuffix = '',
+  nodosPlayback?: NodosPlaybackOptions,
 ): ExportFile {
+  return htmlFile(
+    `${artifacts.manifest.name}${fileNameSuffix}`,
+    buildOfflinePreviewHtml(artifacts, nodosPlayback),
+  );
+}
+
+export function createIndependentHtmlFile(
+  name: string,
+  members: IndependentPreviewMember[],
+  fileNameSuffix = '',
+  nodosPlayback?: NodosPlaybackOptions,
+): ExportFile {
+  return htmlFile(
+    `${name}${fileNameSuffix}`,
+    buildIndependentPreviewHtml(name, members, nodosPlayback),
+  );
+}
+
+function htmlFile(name: string, body: string): ExportFile {
   return {
     format: 'html',
-    fileName: getOfflinePreviewFileName({
-      manifest: {
-        ...artifacts.manifest,
-        name: `${artifacts.manifest.name}${fileNameSuffix}`,
-      },
-    }),
-    blob: new Blob([buildOfflinePreviewHtml(artifacts)], { type: 'text/html;charset=utf-8' }),
+    fileName: getOfflinePreviewFileName({ manifest: { name } }),
+    blob: new Blob([body], { type: 'text/html;charset=utf-8' }),
   };
 }

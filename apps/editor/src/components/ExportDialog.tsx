@@ -2,13 +2,17 @@ import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   BUILT_IN_EXPORT_PROFILES,
+  DEFAULT_NODOS_PLAYBACK,
   NLE_EXPORT_PROFILE,
   getExportProfile,
   getOfflinePreviewFileName,
+  resolveNodosPlaybackOptions,
   type ExportProfileMode,
+  type NodosPlaybackOptions,
 } from '@ograf-editor/codegen';
 import {
   hasElementMediaPaint,
+  isMediaPaint,
   projectWithNodosLabels,
   type Composition,
 } from '@ograf-editor/scene-model';
@@ -33,8 +37,11 @@ import {
 } from '../state/studioExportDialogStore';
 import { normalizeStudioExportDefaults } from '../state/workspaceModel';
 import { useWorkspaceStore } from '../state/workspaceStore';
+import { effectiveTemplateSetSettings } from '../state/templateSetSettings';
+import type { ProjectSetTemplate } from '../state/projectSet';
 import { ExportDialogWindow } from './ExportDialogWindow';
 import { ExportThumbnail } from './ExportThumbnail';
+import { NodosHtmlOptions } from './NodosHtmlOptions';
 import { VideoExportDialog } from './VideoExportDialog';
 
 const preparationMessages: Record<string, string> = {
@@ -47,6 +54,7 @@ const preparationMessages: Record<string, string> = {
 
 function compositionUsesMedia(composition: Composition): boolean {
   return (
+    isMediaPaint(composition.backgroundPaint) ||
     composition.mediaCues.length > 0 ||
     composition.layers.some(
       ({ element }) => element.type === 'audio' || hasElementMediaPaint(element),
@@ -90,7 +98,8 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
   const [scope, setScope] = useState(
     projectSet?.templates.length === 1 ? 'template' : defaults.scope,
   );
-  const [requestedFormat, setFormat] = useState<ExportFileFormat>(defaults.format);
+  const [format, setFormat] = useState<ExportFileFormat>(defaults.format);
+  const [nodos, setNodos] = useState<NodosPlaybackOptions>(DEFAULT_NODOS_PLAYBACK);
   const [setProfile, setSetProfile] = useState<ExportProfileMode | 'authored'>('authored');
   const [templateProfile, setTemplateProfile] = useState<{
     project: string;
@@ -106,14 +115,10 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
   const hasCurrentTemplate = !projectSet || activeMember?.project.id === project.id;
   const set = scope === 'set' || !hasCurrentTemplate ? projectSet : null;
   const independent = Boolean(set && !set.transitionLogic);
-  const format = independent ? 'zip' : requestedFormat;
+  const memberProject = (member: ProjectSetTemplate) =>
+    member === activeMember && hasCurrentTemplate ? project : member.project;
   const usesMedia = set
-    ? set.templates.some((member) =>
-        (member === activeMember && hasCurrentTemplate
-          ? project
-          : member.project
-        ).compositions.some(compositionUsesMedia),
-      )
+    ? set.templates.some((member) => memberProject(member).compositions.some(compositionUsesMedia))
     : compositionUsesMedia(composition);
   const hasExternalFeed = !set && hasEnabledExternalFeed(composition);
   const templateMode =
@@ -169,13 +174,28 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
   );
   const previewMember =
     previewableTemplates?.find(({ id }) => id === activeTemplateId) ?? previewableTemplates?.[0];
-  const previewProject =
-    previewMember && (!hasCurrentTemplate || previewMember !== activeMember)
-      ? previewMember.project
-      : project;
+  const previewProject = previewMember ? memberProject(previewMember) : project;
   const previewComposition = set
     ? previewProject.compositions.find(({ id }) => id === previewProject.mainCompositionId)
     : composition;
+  const nodosMode = set?.transitionLogic
+    ? 'coordinated'
+    : set && set.templates.length > 1
+      ? 'independent'
+      : 'single';
+  const realtime =
+    mode === 'authored'
+      ? previewableTemplates?.every((member) => {
+          const source = memberProject(member);
+          if (!set?.settings || member.inheritSettings === false) return source.supportsRealTime;
+          return (
+            effectiveTemplateSetSettings(source, set.settings, member.settingsOverrides)
+              .supportsRealTime || source.compositions.some(compositionUsesMedia)
+          );
+        })
+      : mode !== 'non-realtime';
+  const nodosPlayback =
+    format !== 'zip' && realtime ? resolveNodosPlaybackOptions(nodos, nodosMode) : undefined;
   return (
     <ExportDialogWindow
       request={request}
@@ -210,7 +230,7 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
             },
             composition,
             profile,
-            { format, signal, onFontWarnings },
+            { format, signal, onFontWarnings, nodosPlayback },
           );
         const session = useProjectSetStore.getState();
         // A detached export can outlive changes in the main editor during folder selection.
@@ -225,6 +245,7 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
         }
         return prepareProjectSetExportFiles(snapshotProjectSetForExport(set, project), profile, {
           format,
+          nodosPlayback,
           signal,
           onFontWarnings,
           onProgress: (stage) =>
@@ -295,6 +316,17 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
                   : 'Studio captures the coordinated thumbnail during export.'}
               </p>
             )}
+            {nodosPlayback && (
+              <NodosHtmlOptions
+                set={set}
+                composition={previewComposition}
+                options={nodosPlayback}
+                onChange={(key, checked) => {
+                  setNodos((prev) => ({ ...prev, [key]: checked }));
+                  clearError();
+                }}
+              />
+            )}
           </div>
           <div className="studio-export-options">
             {projectSet && (
@@ -324,12 +356,8 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
                 }}
               >
                 <option value="zip">OGraf ZIP</option>
-                <option value="html" disabled={independent}>
-                  Standalone HTML
-                </option>
-                <option value="both" disabled={independent}>
-                  Both files
-                </option>
+                <option value="html">Standalone HTML</option>
+                <option value="both">Both files</option>
               </select>
             </label>
             <label>
@@ -373,7 +401,15 @@ function ExportDialog({ request }: { request: StudioExportRequest }) {
                 Uses non-real-time playback and clears the composition background in the export.
               </p>
             )}
-            {independent && <p>This set exports one OGraf package per template in a single ZIP.</p>}
+            {independent && format !== 'html' && (
+              <p>The ZIP includes one OGraf package per template.</p>
+            )}
+            {independent && format !== 'zip' && (
+              <p>One HTML player lets you switch between the templates.</p>
+            )}
+            {format !== 'zip' && !realtime && (
+              <p>Choose Real-time playout or Dual-mode package to enable Nodos controls.</p>
+            )}
             <p>Studio keeps embedded fonts and downloads missing Google Fonts for this export.</p>
             {omitted && omitted.length > 0 && (
               <div className="studio-export-file-list">

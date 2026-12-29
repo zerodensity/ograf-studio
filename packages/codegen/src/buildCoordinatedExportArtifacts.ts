@@ -47,11 +47,7 @@ import {
   prototypeImageNameEntry,
 } from './namedImageResources';
 import { compileTransitionContentAnimations } from './compileTransitionContentAnimations';
-import {
-  coordinatedLayers,
-  coordinatedSharedTimerActions,
-  coordinatedTemplateActions,
-} from './coordinatedActions';
+import { coordinatedCommandTargets, type LaneCommandTargets } from './coordinatedActions';
 import { buildPackageDiscoveryCatalog } from './discovery';
 import {
   compositionForExportProfile,
@@ -656,71 +652,6 @@ function controlSchema(
 
 function packagedTemplatesHaveExposure(template: PackagedComposition): boolean {
   return !!template.descriptor.dataExposure;
-}
-
-interface LaneCommandTargets {
-  slotId: string;
-  name: string;
-  targets: Array<{ id: string; label: string }>;
-}
-
-/** Match the template/shared mounts the coordinator actually dispatches these commands to. */
-function coordinatedCommandTargets(descriptor: CompiledTransitionLogicDescriptor): {
-  actions: LaneCommandTargets[];
-  loops: LaneCommandTargets[];
-} {
-  const actions: LaneCommandTargets[] = [];
-  const loops: LaneCommandTargets[] = [];
-  for (const slot of [...descriptor.definition.slots].sort((a, b) => a.order - b.order)) {
-    const actionLabels = new Map<string, Set<string>>();
-    const loopLabels = new Map<string, Set<string>>();
-    const add = (labels: Map<string, Set<string>>, id: string, label: string) =>
-      labels.set(id, new Set([...(labels.get(id) ?? []), label]));
-    const templates = descriptor.definition.states
-      .filter((state) => state.slotId === slot.id)
-      .map((state) => ({
-        state,
-        template: descriptor.templates.find((template) => template.id === state.templateId)!,
-      }));
-    for (const { state, template } of templates) {
-      const layers = coordinatedLayers(template.descriptor);
-      for (const action of coordinatedTemplateActions(descriptor, template, slot.id)) {
-        add(actionLabels, action.id, `${state.name} / ${action.name}`);
-      }
-      const hidden = new Set(template.sharedLayers.map((layer) => layer.layerId));
-      for (const layer of layers)
-        if (!hidden.has(layer.id) && layer.loop?.timing)
-          add(loopLabels, layer.loop.timing.groupId, `${state.name} / ${layer.loop.name}`);
-    }
-    for (const action of coordinatedSharedTimerActions(
-      descriptor,
-      templates.map(({ template }) => template),
-      slot.id,
-    ))
-      add(actionLabels, action.id, action.name);
-    for (const instance of descriptor.definition.sharedInstances) {
-      const relatedTemplates = templates.filter(
-        ({ template }) =>
-          (!instance.slotId || instance.slotId === slot.id) &&
-          (template.sharedLayers.some((link) => link.instanceId === instance.id) ||
-            template.sharedDataBindings.some((link) => link.instanceId === instance.id)),
-      );
-      if (!relatedTemplates.length) continue;
-      const shared = descriptor.sharedInstances.find((shared) => shared.id === instance.id)!;
-      const layers = coordinatedLayers(shared.descriptor);
-      for (const layer of layers)
-        if (layer.loop?.timing)
-          add(loopLabels, layer.loop.timing.groupId, `${instance.name} / ${layer.loop.name}`);
-    }
-    const targetList = (labels: Map<string, Set<string>>): LaneCommandTargets => ({
-      slotId: slot.id,
-      name: slot.name,
-      targets: [...labels].map(([id, names]) => ({ id, label: [...names].join(' · ') })),
-    });
-    if (actionLabels.size) actions.push(targetList(actionLabels));
-    if (loopLabels.size) loops.push(targetList(loopLabels));
-  }
-  return { actions, loops };
 }
 
 function laneCommandSchema(

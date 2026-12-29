@@ -6,6 +6,7 @@ import {
   withExportThumbnail,
   type ExportArtifacts,
   type ExportProfile,
+  type NodosPlaybackOptions,
 } from '@ograf-editor/codegen';
 import { certifyExportArtifacts, type OGrafCompatibilityResult } from './ografCompatibility';
 import { bytesToBase64, resolveProjectSetTemplate, type ProjectSetDocument } from './projectSet';
@@ -176,13 +177,17 @@ export async function createCertifiedCoordinatedPackage(
 export async function createCertifiedCoordinatedHtml(
   set: ProjectSetDocument,
   profile?: ExportProfile,
-  options: CoordinatedExportOptions = {},
+  options: CoordinatedExportOptions & { nodosPlayback?: NodosPlaybackOptions } = {},
 ): Promise<CertifiedCoordinatedPackage & { fileName: string }> {
   const result = await certifyCoordinatedArtifacts(set, profile, options);
   options.signal?.throwIfAborted();
   options.onProgress?.('packaging');
   options.signal?.throwIfAborted();
-  const { fileName, blob } = createStandaloneHtmlFile(result.artifacts, profile?.fileNameSuffix);
+  const { fileName, blob } = createStandaloneHtmlFile(
+    result.artifacts,
+    profile?.fileNameSuffix,
+    options.nodosPlayback,
+  );
   options.signal?.throwIfAborted();
   return { ...result, blob, fileName };
 }
