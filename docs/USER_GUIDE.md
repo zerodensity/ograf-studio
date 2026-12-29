@@ -352,8 +352,16 @@ show its members, and the lock to protect them. The group menu also offers **Gro
   Choose **Move out of group** to move up one level. During a drag, **Move to top level**
   places the selection at the bottom of the top level. Hold the pointer near the top or
   bottom of a long list to scroll. The menu also offers **Move Up** and **Move Down**.
-- Dropping a layer on the center of a **layer** row assigns a transform parent. Grouping
-  and folding do not change transform parenting or animation. Explicitly moving layers
+- Inside a group, indentation shows parent links between layers in the same folder. A layer
+  with a parent in another folder shows that parent's name. The stack keeps its drawing order.
+- Drop a single layer or a group header on the **center of a layer row** to assign a parent.
+  For a group, only layers without a parent are linked, including those in nested folders.
+  Existing parents and child chains stay intact. Adding a layer to the folder later leaves
+  its parent unchanged. Use **Transform children** on the parent for animated inheritance.
+- If the group shares one external parent, use **Remove group parent** from its menu to
+  detach the group while keeping internal links. For **Mixed parents**, use the individual
+  layer's **Parent** setting. Undo reverses a group drop in one step.
+- Grouping and folding do not change parenting or animation. Explicitly moving layers
   in the stack can change which objects appear in front.
 - Rules and layout modifiers keep their direct group targets when you nest groups. Retarget
   any Rule or modifier that still needs the group before removing its last direct layer.

@@ -298,6 +298,7 @@ import { useTimelineStore } from './timelineStore';
 import { getEditorLoopSample } from './editorLoopSample';
 import { nextTimerAlarm } from './timerAlarmRules';
 import { useLayerClipboardStore } from './layerClipboardStore';
+import { planLayerGroupParent } from './layerGroupParenting';
 import { planLifecycleRetime, type LifecycleRetimePlan } from './lifecycleRetime';
 import { buildSvgBundle } from './svgBundleImport';
 import { placeImages, prepareImage, readImageSize, type ImagePlacement } from './imageImport';
@@ -659,6 +660,7 @@ interface ProjectActions {
   ungroupLayerGroup: (groupId: string) => void;
   ungroupLayers: (layerIds: string[]) => void;
   setLayerParent: (layerId: string, parentId: string | null) => void;
+  setLayerGroupParent: (groupId: string, parentId: string | null) => void;
   setLayerClipChildren: (layerId: string, clipChildren: boolean) => void;
   setTransformChildren: (layerId: string, enabled: boolean, frame: number) => void;
   setLayerCrops: (crops: Record<string, LayerCrop | undefined>) => void;
@@ -4690,6 +4692,14 @@ export const useProjectStore = create<ProjectStore>()(
           layer.parentId = parentId;
           const errors = layerModifiersErrors(composition.layers, composition.dataFields);
           if (errors.length) throw new Error(errors.join('\n'));
+        }, true),
+
+      setLayerGroupParent: (groupId, parentId) =>
+        set((state) => {
+          const composition = getActiveComposition(state.project, state.activeCompositionId);
+          const plan = planLayerGroupParent(composition, groupId, parentId);
+          if ('error' in plan) throw new Error(plan.error);
+          for (const root of plan.roots) root.parentId = parentId;
         }, true),
 
       setTransformChildren: (layerId, enabled, frame) =>

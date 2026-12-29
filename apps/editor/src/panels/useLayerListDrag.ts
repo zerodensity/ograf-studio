@@ -6,22 +6,32 @@ import {
   layerScrollVelocity,
 } from './layerListHierarchy';
 import { isDomElement, isDomNode } from '../layout/EditorWindow';
+import { canSetLayerGroupParent } from '../state/layerGroupParenting';
 
 type DragSource = { items: LayerTreeItem[]; layerIds: ReadonlySet<string>; groupId?: string };
 type Drop =
   | { id: ''; intent: 'root' }
-  | { id: string; intent: 'parent'; sourceId: string }
+  | { id: string; intent: 'parent'; source: LayerTreeItem }
   | { id: string; intent: 'before' | 'after' | 'inside'; target: LayerTreeItem };
 
 export function useLayerListDrag(
   composition: Composition,
   move: (items: LayerTreeItem[], intent: LayerMove, target?: LayerTreeItem) => void,
-  parent: (layerId: string, parentId: string) => void,
+  parent: (source: LayerTreeItem, parentId: string) => void,
 ) {
   const list = useRef<HTMLUListElement>(null);
   const [drag, setDrag] = useState<DragSource | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
+  // Native dragover repeats on the same row. Check the proposed parent graph
+  // once per target until the composition changes. The store rechecks on drop.
+  const hover = useRef<{
+    composition: Composition;
+    groupId: string;
+    id: string;
+    valid: boolean;
+  } | null>(null);
   const end = () => {
+    hover.current = null;
     setDrag(null);
     setDrop(null);
   };
@@ -87,19 +97,30 @@ export function useLayerListDrag(
     const id = groupId ?? layerId;
     if (!id || drag.layerIds.has(id) || drag.groupId === id) return null;
     const source = drag.items.length === 1 ? drag.items[0] : undefined;
-    const sourceId = source && 'layerId' in source ? source.layerId : undefined;
     const bounds = row.getBoundingClientRect();
     const intent = hierarchyDropIntent(
       e.clientY,
       bounds.top,
       bounds.height,
       groupId ? 'group' : 'layer',
-      !!sourceId,
+      drag.groupId ? 'group' : source ? 'layer' : 'selection',
     );
     if (intent === 'parent') {
-      return sourceId && canAssignLayerParent(composition.layers, sourceId, id)
-        ? { id, intent, sourceId }
-        : null;
+      if (!source) return null;
+      if ('groupId' in source) {
+        const { groupId } = source;
+        const last = hover.current;
+        if (last?.composition !== composition || last.groupId !== groupId || last.id !== id) {
+          hover.current = {
+            composition,
+            groupId,
+            id,
+            valid: canSetLayerGroupParent(composition, groupId, id),
+          };
+        }
+        if (!hover.current?.valid) return null;
+      } else if (!canAssignLayerParent(composition.layers, source.layerId, id)) return null;
+      return { id, intent, source };
     }
     return { id, intent, target: groupId ? { groupId } : { layerId: id } };
   }
@@ -134,7 +155,7 @@ export function useLayerListDrag(
         end();
         if (!target) return;
         if (target.intent === 'root') move(drag.items, 'root');
-        else if (target.intent === 'parent') parent(target.sourceId, target.id);
+        else if (target.intent === 'parent') parent(target.source, target.id);
         else move(drag.items, target.intent, target.target);
       },
     },
