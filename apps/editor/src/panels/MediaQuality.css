@@ -1,0 +1,33 @@
+.media-quality {
+  padding: 4px 7px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.media-quality dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 1px 6px;
+  margin: 0;
+}
+
+.media-quality dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.media-quality-warning {
+  color: #ffb86b;
+}
+
+.media-quality p {
+  margin: 3px 0 0;
+  line-height: 1.3;
+}
+
+.media-quality p:first-child {
+  margin-top: 0;
+}

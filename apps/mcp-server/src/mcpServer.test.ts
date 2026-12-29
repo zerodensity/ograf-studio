@@ -4754,6 +4754,20 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     const transparentPixel =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M/wHwAF/gL+XcJR8QAAAABJRU5ErkJggg==';
     const capturedLayerNames: string[][] = [];
+    const mediaQuality = (frame: number | undefined) => [
+      {
+        layerId: 'camera',
+        frame,
+        quality: {
+          sourceKind: 'live',
+          source: { width: 1920, height: 1080 },
+          sourceCrop: { width: 1080, height: 1080 },
+          backing: { width: 1024, height: 1024 },
+          display: { width: 1024, height: 1024 },
+          issues: [],
+        },
+      },
+    ];
     let presentedProposalId: string | null = null;
     let presentedDraftLayers: string[] = [];
     let presentedRender: string | undefined;
@@ -4812,6 +4826,7 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
               originalWidth: 1,
               originalHeight: 1,
               resolvedFonts: [],
+              mediaQuality: mediaQuality(message.request?.frame),
             },
           }),
         );
@@ -4829,6 +4844,7 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
               originalWidth: 1,
               originalHeight: 1,
               resolvedFonts: [],
+              mediaQuality: mediaQuality(0),
               frames: [0],
               columns: 1,
               rows: 1,
@@ -4907,6 +4923,13 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
       expect.arrayContaining([expect.objectContaining({ type: 'image', mimeType: 'image/png' })]),
     );
     expect((result.structuredContent as { frame: number }).frame).toBeGreaterThan(0);
+    expect(result.structuredContent).toMatchObject({
+      mediaQuality: mediaQuality((result.structuredContent as { frame: number }).frame),
+    });
+    expect(result.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('canvas 1024×1024, output 1024×1024'),
+    });
     const url = (result.structuredContent as { url: string }).url;
     const response = await fetch(url);
     expect(response.status).toBe(200);
@@ -4943,7 +4966,12 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     expect(strip.content).toEqual(
       expect.arrayContaining([expect.objectContaining({ type: 'image', mimeType: 'image/png' })]),
     );
-    expect(strip.structuredContent).toMatchObject({ frames: [0], columns: 1, rows: 1 });
+    expect(strip.structuredContent).toMatchObject({
+      frames: [0],
+      columns: 1,
+      rows: 1,
+      mediaQuality: mediaQuality(0),
+    });
     expect(host.workspace.get('editor').revision).toBe(before);
 
     const textLayer = host.workspace

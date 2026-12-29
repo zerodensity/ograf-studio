@@ -23,7 +23,7 @@ export async function captureReplay<T>(
   data: Record<string, FieldValue>,
   elapsedMs: number,
   root: HTMLElement,
-  picture: (signal: AbortSignal) => Promise<T>,
+  picture: (signal: AbortSignal, scene: ShadowRoot | null) => Promise<T>,
   signal?: AbortSignal,
 ): Promise<T> {
   if (!Number.isInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 10_000)
@@ -76,7 +76,7 @@ export async function captureReplay<T>(
       lifetime,
     );
     lifetime.throwIfAborted();
-    return await awaitExportOperation(picture(lifetime), lifetime);
+    return await awaitExportOperation(picture(lifetime, graphic.shadowRoot), lifetime);
   } finally {
     clearTimeout(delay);
     // Disconnect before disposing to cancel an unfinished entrance or pending content load.

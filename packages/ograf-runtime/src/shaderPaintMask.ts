@@ -26,6 +26,8 @@ export interface ShaderPaintMask {
 }
 
 export interface ShaderPaintMaskOptions {
+  /** A media canvas can retain the largest prior allocation across aspect changes. */
+  fitImageToLayout?: boolean;
   /** Text strokes use the same native layout and centered glyph outlines; fill remains the default. */
   slot?: 'fill' | 'stroke';
   /** Shared CSS-pixel expansion around text fill/stroke output, independent of backing scale. */
@@ -824,9 +826,12 @@ export function createShaderPaintMask(
           await waitForImage(image, pending.signal);
           if (disposed) throw new Error('Shader paint alpha has been disposed.');
           const source = { width: image.naturalWidth, height: image.naturalHeight };
+          const target = options.fitImageToLayout ? layout : canvas;
+          if (options.fitImageToLayout)
+            context.scale(canvas.width / layout.width, canvas.height / layout.height);
           if (element.crop || (element.fit && element.fit !== 'contain')) {
             const crop = sourceCropPixels(source, element.crop);
-            const box = croppedSourcePlacement(crop, canvas, undefined, element.fit ?? 'contain');
+            const box = croppedSourcePlacement(crop, target, undefined, element.fit ?? 'contain');
             context.drawImage(
               image,
               crop.x,
@@ -839,7 +844,7 @@ export function createShaderPaintMask(
               box.height,
             );
           } else {
-            const box = shaderMaskContainRect(source, canvas);
+            const box = shaderMaskContainRect(source, target);
             context.drawImage(image, box.x, box.y, box.width, box.height);
           }
           break;

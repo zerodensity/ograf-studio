@@ -28,6 +28,33 @@ binding, explicitly set `inputType` and its matching tag. Changing the route pre
 previous fallback image when omitted. Set `fallback: ""` to clear it. Verify that `nodos-inputs` includes
 only the intended texture pins, including when exporting a coordinated set.
 
+## Media resolution and scaling
+
+1. Map the maximum width and height of each media layer in output pixels. Include Visual
+   Rules, layout presets, parent transforms, bindings, animated growth and overshoot. A small
+   starting window may grow to full screen.
+2. For new graphics, author at the largest intended display size and scale down for smaller
+   presets. Preserve fit, aspect ratio, crop and framing. For existing work, inspect first and
+   preserve a checkpoint before authorized edits. Avoid changing geometry just to force a
+   larger raster. Studio reserves known sizes and can grow a mounted media canvas.
+3. Measure at the intended output resolution. In Studio use **Properties → Media quality**.
+   In `ograf_capture`, inspect `mediaQuality` for each `layerId` and sampled frame. Compare
+   `quality.source` and `sourceCrop` with `backing` and `display` (width and height in pixels).
+   The display follows the transformed layer axes. Account for cover/contain, layer clipping,
+   browser zoom, device scale and downstream resizing. CSS rectangles, `ograf_sample_tracks`
+   and the returned PNG dimensions alone cannot prove backing resolution.
+4. Check both axes. Report `backing-undersized` and `backing-limited` separately from
+   `source-undersized`. A larger canvas cannot recover missing source detail. A fallback
+   measures only the poster. Report missing measurements, `quality: null`, unavailable source
+   frames and `mediaQualityTruncated` explicitly. Verify the actual feed in the target host.
+5. In isolated preview with a fixed source, rehearse large → small → large and small → large →
+   small. Capture transition and settled frames separately, then compare matching frames on
+   repeat in Studio and exported playback. Include enlargement by rule from 256 × 256 to
+   1024 × 1024 when testing live textures.
+6. To isolate enlargement, compare two working copies with the same source, rules, framing
+   and output. Change only the authored media size. Compare the large result to the source
+   at 1:1 and test downsampling separately.
+
 ## Sound Events
 
 Audio authoring uses simple composition-level Sound Events. Import MP3/WAV/OGG under Resources →

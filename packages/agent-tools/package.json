@@ -22,6 +22,7 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./browser-capture-result": "./src/browserCaptureResult.ts",
     "./chat-references": "./src/chatReferences.ts",
     "./editor-transport": "./src/editorTransport.ts",
     "./playout": "./src/playoutSchemas.ts",

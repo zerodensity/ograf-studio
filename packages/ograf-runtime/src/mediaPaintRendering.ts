@@ -3,8 +3,11 @@ import {
   sourceCropPixels,
   LIVE_MEDIA_ELEMENT_TAG,
   type Element,
+  type FrameTransform,
   type MediaPaint,
+  type MediaPaintQuality,
 } from '@ograf-editor/scene-model';
+import { growMediaSize, limitMediaSize, mediaProjection, type MediaSize } from './mediaResolution';
 import { createShaderPaintMask } from './shaderPaintMask';
 import type { DecodedImage } from './decodedImage';
 import type { ImageSequenceFrameOptions } from './imageSequencePlayback';
@@ -15,6 +18,7 @@ import { resolveMediaTimelinePosition } from './mediaTimeline';
 
 interface RenderOptions {
   shaderBackingSize?: { width: number; height: number };
+  mediaOutputScale?: MediaSize;
   lottieBackingSize?: { width: number; height: number };
   requiresImageAlpha?: boolean;
   stagedImage?: DecodedImage | undefined;
@@ -45,9 +49,15 @@ interface MountedMediaPaint {
   baseElement: Element;
   baseIdentity: string;
   paint: MediaPaint;
+  element: Element;
   paintIdentity: string;
   canvas: HTMLCanvasElement;
   padding: number;
+  layout: MediaSize;
+  display: MediaSize;
+  allocation: MediaSize;
+  maskSize: MediaSize;
+  quality?: MediaPaintQuality;
   context: CanvasRenderingContext2D;
   source: HTMLVideoElement | HTMLImageElement | LiveMediaElement;
   fallback?: HTMLImageElement;
@@ -71,6 +81,32 @@ interface MountedMediaPaint {
 }
 
 const mountedMediaPaints = new WeakMap<HTMLElement, MountedMediaPaint>();
+const qualityListeners = new WeakMap<HTMLElement, Set<() => void>>();
+const unitScale = { width: 1, height: 1 };
+
+function contentHost(host: HTMLElement): HTMLElement {
+  const child = host.firstElementChild;
+  return child?.classList?.contains('layer-content-host') ? (child as HTMLElement) : host;
+}
+
+export function readMediaPaintQuality(host: HTMLElement): MediaPaintQuality | undefined {
+  return mountedMediaPaints.get(contentHost(host))?.quality;
+}
+
+export function subscribeMediaPaintQuality(host: HTMLElement, listener: () => void): () => void {
+  const key = contentHost(host);
+  const listeners = qualityListeners.get(key) ?? new Set<() => void>();
+  listeners.add(listener);
+  qualityListeners.set(key, listeners);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) qualityListeners.delete(key);
+  };
+}
+
+function notifyQuality(host: HTMLElement): void {
+  qualityListeners.get(host)?.forEach((listener) => listener());
+}
 
 export function mediaPaintBaseHost(container: HTMLElement): HTMLElement | undefined {
   return mountedMediaPaints.get(container)?.baseHost;
@@ -117,6 +153,86 @@ function requestedSize(container: HTMLElement, options: RenderOptions) {
     Number.parseFloat(container.style.height) ||
     1;
   return { width: Math.max(1, Math.ceil(width)), height: Math.max(1, Math.ceil(height)) };
+}
+
+function sameSize(a: MediaSize | null, b: MediaSize | null) {
+  return a === b || (a?.width === b?.width && a?.height === b?.height);
+}
+
+function paddedSize(display: MediaSize, layout: MediaSize, padding: number): MediaSize {
+  if (!padding) return display;
+  return {
+    width: Math.ceil(display.width * (1 + (2 * padding) / layout.width)),
+    height: Math.ceil(display.height * (1 + (2 * padding) / layout.height)),
+  };
+}
+
+function measureQuality(
+  mounted: MountedMediaPaint,
+  sourceKind: MediaPaintQuality['sourceKind'],
+  source: MediaSize | null,
+): void {
+  const { canvas, layout, display, padding, paint, quality: last } = mounted;
+  if (
+    last &&
+    last.display === display &&
+    sameSize(last.backing, canvas) &&
+    last.sourceKind === sourceKind &&
+    sameSize(last.source, source)
+  )
+    return;
+  const issues: MediaPaintQuality['issues'] = [];
+  const crop = source && sourceCropPixels(source, paint.crop);
+  if (!crop) issues.push('source-unavailable');
+  else {
+    const fit = mediaFitRect(crop, layout, paint.fit, paint.positionX, paint.positionY);
+    if (
+      (fit.width * display.width) / layout.width > crop.width + 1e-6 ||
+      (fit.height * display.height) / layout.height > crop.height + 1e-6
+    )
+      issues.push('source-undersized');
+  }
+  const required = paddedSize(display, layout, padding);
+  if (required.width > canvas.width || required.height > canvas.height) {
+    issues.push('backing-undersized');
+    if (!sameSize(required, limitMediaSize(required))) issues.push('backing-limited');
+  }
+  mounted.quality = {
+    sourceKind,
+    source,
+    sourceCrop: crop && { width: crop.width, height: crop.height },
+    backing: { width: canvas.width, height: canvas.height },
+    display,
+    issues,
+  };
+  notifyQuality(mounted.container);
+}
+
+/** The frame player has already resolved rules, bindings, loops and parent transforms.
+ * Measure that pose, never the zoomed editor DOM or the browser device pixel ratio. */
+export function updateMediaPaintGeometry(
+  host: HTMLElement,
+  pose: FrameTransform,
+  scale: number,
+): void {
+  const mounted = mountedMediaPaints.get(host);
+  if (!mounted) return;
+  const display = mediaProjection(pose, scale, mounted.options.mediaOutputScale ?? unitScale);
+  const width = Math.max(1, pose.width),
+    height = Math.max(1, pose.height);
+  if (
+    mounted.layout.width === width &&
+    mounted.layout.height === height &&
+    sameSize(display, mounted.display)
+  )
+    return;
+  mounted.layout = { width, height };
+  mounted.display = display;
+  mounted.allocation = growMediaSize(
+    mounted.allocation,
+    paddedSize(display, mounted.layout, mounted.padding),
+  );
+  requestFrame(mounted, mounted.time, mounted.playing, mounted.baseTime, mounted.baseSequenceFrame);
 }
 
 function mediaPaintBaseElement(element: Element): Element {
@@ -284,6 +400,8 @@ function sourceSize(source: CanvasImageSource): { width: number; height: number 
     return { width: source.videoWidth, height: source.videoHeight };
   if (source instanceof HTMLImageElement)
     return { width: source.naturalWidth, height: source.naturalHeight };
+  if ('displayWidth' in source && 'displayHeight' in source)
+    return { width: source.displayWidth, height: source.displayHeight };
   return {
     width: 'width' in source ? Number(source.width) : 0,
     height: 'height' in source ? Number(source.height) : 0,
@@ -313,6 +431,19 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
   const playing = mounted.playing;
   mounted.busy = true;
   void (async () => {
+    // Only the serialized draw owns the mask. A resize during async decoding is
+    // picked up by the next request without destroying a mask still in use.
+    const { allocation, layout } = mounted;
+    if (!sameSize(mounted.maskSize, allocation)) {
+      mounted.mask.dispose();
+      mounted.mask = createShaderPaintMask(mounted.baseHost, mounted.element, allocation, {
+        fitImageToLayout: true,
+        padding: mounted.padding,
+        refreshTextLayout: () => mounted.native.refreshLayout(mounted.baseHost),
+      });
+      mounted.maskSize = allocation;
+      mounted.coverage = null;
+    }
     mounted.native.renderAtTime(
       mounted.baseHost,
       mounted.baseElement,
@@ -349,25 +480,29 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
     if (nextCoverage) mounted.coverage = nextCoverage;
     // A decoder or live source can temporarily have no frame. Keep the last complete output
     // instead of exposing a transparent canvas between decoded frames.
-    if (!source) return;
-    const { baseHost, canvas, context, padding, paint } = mounted;
+    if (!source) {
+      measureQuality(mounted, 'unavailable', null);
+      return;
+    }
+    const { canvas, context, padding, paint } = mounted;
+    // Resizing clears the canvas. Defer it until a frame and its new coverage are ready.
+    if (allocation.width !== canvas.width) canvas.width = allocation.width;
+    if (allocation.height !== canvas.height) canvas.height = allocation.height;
     context.resetTransform();
     context.globalCompositeOperation = 'source-over';
     context.clearRect(0, 0, canvas.width, canvas.height);
-    if (source && mounted.coverage) {
-      const crop = sourceCropPixels(sourceSize(source), paint.crop);
-      // Padding expands the coverage surface without stretching the media inside the text box.
-      const inset = padding
-        ? {
-            x:
-              (canvas.width * padding) /
-              (baseHost.clientWidth ? baseHost.clientWidth + padding * 2 : canvas.width),
-            y:
-              (canvas.height * padding) /
-              (baseHost.clientHeight ? baseHost.clientHeight + padding * 2 : canvas.height),
-          }
-        : undefined;
-      const rect = mediaFitRect(crop, canvas, paint.fit, paint.positionX, paint.positionY, inset);
+    if (mounted.coverage) {
+      const sourcePixels = sourceSize(source);
+      const crop = sourceCropPixels(sourcePixels, paint.crop);
+      // Retained backing and current layout can have different aspect ratios.
+      // Fit inside the visible box first, then map that rectangle into the raster.
+      const rect = mediaFitRect(crop, layout, paint.fit, paint.positionX, paint.positionY);
+      const sx = canvas.width / (layout.width + 2 * padding);
+      const sy = canvas.height / (layout.height + 2 * padding);
+      rect.x = (rect.x + padding) * sx;
+      rect.y = (rect.y + padding) * sy;
+      rect.width *= sx;
+      rect.height *= sy;
       if (paint.crop)
         context.drawImage(
           source,
@@ -396,6 +531,11 @@ function drawRequestedFrame(mounted: MountedMediaPaint): void {
             ? 'fallback'
             : revision;
       canvas.dataset.ografMediaFrame = String(frame);
+      measureQuality(
+        mounted,
+        source === mounted.fallback ? 'fallback' : paint.source.kind,
+        sourcePixels,
+      );
     }
   })()
     .catch((error: unknown) => {
@@ -460,7 +600,12 @@ export function mountMediaPaintContent(
   native.render(baseHost, baseElement, { ...options, requiresImageAlpha: true });
   const size = requestedSize(container, options);
   const padding = textClipPadding(element);
-  const canvasSize = { width: size.width + padding * 2, height: size.height + padding * 2 };
+  const layout = requestedSize(container, {});
+  // Static captures can mount directly at a rule-resolved size, before any resize event.
+  const canvasSize = growMediaSize(
+    limitMediaSize({ width: size.width + padding * 2, height: size.height + padding * 2 }),
+    paddedSize(layout, layout, padding),
+  );
   const canvas = container.ownerDocument.createElement('canvas');
   canvas.width = canvasSize.width;
   canvas.height = canvasSize.height;
@@ -536,6 +681,7 @@ export function mountMediaPaintContent(
     ready = fallback ? waitForImage(fallback, abort.signal) : Promise.resolve();
   }
   const mask = createShaderPaintMask(baseHost, element, canvasSize, {
+    fitImageToLayout: true,
     padding,
     refreshTextLayout: () => native.refreshLayout(baseHost),
   });
@@ -543,6 +689,11 @@ export function mountMediaPaintContent(
     container,
     baseHost,
     baseElement,
+    element,
+    layout,
+    display: layout,
+    allocation: canvasSize,
+    maskSize: canvasSize,
     baseIdentity: JSON.stringify(baseElement),
     paint,
     paintIdentity: JSON.stringify(paint),
@@ -568,6 +719,7 @@ export function mountMediaPaintContent(
     waiters: [],
   };
   mountedMediaPaints.set(container, mounted);
+  measureQuality(mounted, 'unavailable', null);
   void ready.catch((error: unknown) => reportFailure(mounted, error));
   requestFrame(mounted, 0);
 }
@@ -575,7 +727,7 @@ export function mountMediaPaintContent(
 export function updateMediaPaintContent(
   container: HTMLElement,
   element: Element,
-  _options: RenderOptions,
+  options: RenderOptions,
 ): boolean {
   const mounted = mountedMediaPaints.get(container);
   const paint = getElementMediaPaint(element);
@@ -592,13 +744,15 @@ export function updateMediaPaintContent(
     });
     mounted.baseElement = baseElement;
     mounted.baseIdentity = identity;
-    mounted.mask.dispose();
-    mounted.mask = createShaderPaintMask(mounted.baseHost, element, {
-      width: mounted.canvas.width,
-      height: mounted.canvas.height,
-    });
-    mounted.coverage = null;
+    mounted.element = element;
+    mounted.maskSize = { width: 0, height: 0 };
   }
+  mounted.options = options;
+  const size = requestedSize(container, options);
+  mounted.allocation = growMediaSize(mounted.allocation, {
+    width: size.width + 2 * mounted.padding,
+    height: size.height + 2 * mounted.padding,
+  });
   requestFrame(mounted, mounted.time, mounted.playing, mounted.baseTime, mounted.baseSequenceFrame);
   return true;
 }
@@ -649,4 +803,5 @@ export function disposeMediaPaintContent(container: HTMLElement): void {
   mounted.canvas.width = mounted.canvas.height = 1;
   settle(mounted);
   mountedMediaPaints.delete(container);
+  notifyQuality(container);
 }
