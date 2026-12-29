@@ -1,4 +1,5 @@
 import { layerGroupErrors, pruneLayerGroups } from './layerGroups';
+import { fieldsWithTickerFeedSchemas } from './fieldSchema';
 import {
   createFieldDefinition,
   createDefaultTransform,
@@ -553,27 +554,12 @@ function normalizeComposition(composition: LegacyComposition): Composition {
     layers,
     assets: composition.assets ?? [],
     customActions: composition.customActions ?? [],
-    dataFields: (composition.dataFields ?? []).map((field) => {
-      const normalized = normalizeFieldDefinition(field as LegacyFieldDefinition);
-      // An empty ticker feed can still receive heterogeneous entries during playout.
-      const item = normalized.items;
-      if (
-        normalized.type === 'array' &&
-        item?.type === 'object' &&
-        !item.properties.length &&
-        item.additionalProperties === undefined &&
-        layers.some(
-          (layer) =>
-            layer.element.type === 'ticker' &&
-            layer.bindings.some(
-              (b) =>
-                b.fieldId === field.id && b.targetProperty === 'items' && !b.sourcePath?.length,
-            ),
-        )
-      )
-        item.additionalProperties = true;
-      return normalized;
-    }),
+    dataFields: fieldsWithTickerFeedSchemas(
+      (composition.dataFields ?? []).map((field) =>
+        normalizeFieldDefinition(field as LegacyFieldDefinition),
+      ),
+      layers,
+    ),
     runtimeCollections: (composition.runtimeCollections ?? []).map((collection) => ({
       ...collection,
       capacity: Math.max(1, Math.min(100, Math.round(collection.capacity ?? 12))),

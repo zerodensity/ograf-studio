@@ -1,6 +1,7 @@
 import {
   compositionWithShaderParameterFields,
   fieldExposedToOgraf,
+  fieldsWithTickerFeedSchemas,
   clockTimerActionId,
   type Composition,
   type CustomActionDefinition,
@@ -55,11 +56,16 @@ export function compileDataExposure(
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
+function fieldsForExport(composition: Composition): FieldDefinition[] {
+  const { dataFields, layers } = compositionWithShaderParameterFields(composition);
+  return fieldsWithTickerFeedSchemas(dataFields, layers);
+}
+
 export function publicDataForExport(
   composition: Composition,
   data: Record<string, unknown>,
 ): Record<string, unknown> {
-  const fields = compositionWithShaderParameterFields(composition).dataFields;
+  const fields = fieldsForExport(composition);
   const result = structuredClone(data);
   for (const field of fields) {
     if (!fieldExposedToOgraf(field)) delete result[field.key];
@@ -275,10 +281,9 @@ function propertyFor(field: FieldDefinition): JSONSchemaProperty {
 
 /** Composition's Field Definitions -> the JSON Schema an OGraf manifest's `schema` describes. */
 export function compileDataSchema(composition: Composition): DataJSONSchema {
-  composition = compositionWithShaderParameterFields(composition);
   const properties: Record<string, JSONSchemaProperty> = {};
   const required: string[] = [];
-  for (const field of composition.dataFields) {
+  for (const field of fieldsForExport(composition)) {
     if (!fieldExposedToOgraf(field)) continue;
     properties[field.key] = propertyFor(field);
     if (field.required) required.push(field.key);

@@ -1,4 +1,4 @@
-import type { FieldDefinition, FieldValue } from './types';
+import type { FieldDefinition, FieldValue, Layer } from './types';
 import { createId } from './id';
 
 export const MAX_NODOS_TYPE_NAME_LENGTH = 256;
@@ -45,6 +45,43 @@ export function fieldDefinitionAtPath(
     if (!current) return undefined;
   }
   return current;
+}
+
+/** A whole ticker feed carries native items of different shapes, even if it
+ * starts empty. Respect declared row schemas and explicit author choices.
+ * Direct exports can receive a composition that never went through migration. */
+export function fieldsWithTickerFeedSchemas(
+  fields: FieldDefinition[],
+  layers: readonly Layer[],
+): FieldDefinition[] {
+  const feeds = new Set<FieldDefinition>();
+  for (const layer of layers) {
+    if (layer.element.type !== 'ticker') continue;
+    for (const binding of layer.bindings) {
+      if (binding.targetProperty !== 'items') continue;
+      const root = fields.find((field) => field.id === binding.fieldId);
+      if (!root) continue;
+      const feed = fieldDefinitionAtPath(root, binding.sourcePath ?? []);
+      if (
+        feed?.type === 'array' &&
+        feed.items?.type === 'object' &&
+        !feed.items.properties.length &&
+        feed.items.additionalProperties === undefined
+      )
+        feeds.add(feed);
+    }
+  }
+  if (!feeds.size) return fields;
+  const visit = (field: FieldDefinition): FieldDefinition => {
+    if (feeds.has(field) && field.items)
+      return { ...field, items: { ...field.items, additionalProperties: true } };
+    if (field.type !== 'object') return field;
+    const properties = field.properties.map(visit);
+    return properties.some((child, index) => child !== field.properties[index])
+      ? { ...field, properties }
+      : field;
+  };
+  return fields.map(visit);
 }
 
 export interface FieldLeafPath {

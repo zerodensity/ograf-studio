@@ -5,10 +5,39 @@ import {
   createCustomActionDefinition,
   createFieldDefinition,
   createFieldDefinitionFromInput,
+  createTickerLayer,
 } from '@ograf-editor/scene-model';
-import { compileCustomActions, compileDataSchema } from './compileDataSchema';
+import { compileCustomActions, compileDataSchema, publicDataForExport } from './compileDataSchema';
 
 describe('compileDataSchema', () => {
+  it('keeps only the undeclared native ticker row open in an unmigrated group', () => {
+    const ticker = createTickerLayer();
+    const feed = createFieldDefinition('array', { key: 'feed' });
+    const group = createFieldDefinition('object', {
+      key: 'news',
+      properties: [feed, createFieldDefinition('array', { key: 'scores' })],
+    });
+    ticker.bindings = [{ fieldId: group.id, targetProperty: 'items', sourcePath: ['feed'] }];
+    const composition = createComposition({ layers: [ticker], dataFields: [group] });
+    const row = { id: 'logo', element: { type: 'image', src: 'images/logo.svg' } };
+    const data = { news: { feed: [row], scores: [row] } };
+    const schema = compileDataSchema(composition).properties.news!;
+    expect(schema.additionalProperties).toBe(false);
+    expect(schema.properties!.feed!.items!.additionalProperties).toBe(true);
+    expect(schema.properties!.scores!.items!.additionalProperties).toBe(false);
+    expect(publicDataForExport(composition, data)).toEqual({ news: { feed: [row], scores: [{}] } });
+    expect(feed.items!.additionalProperties).toBeUndefined();
+
+    feed.items!.additionalProperties = false;
+    expect(publicDataForExport(composition, data).news).toEqual({ feed: [{}], scores: [{}] });
+    delete feed.items!.additionalProperties;
+    feed.items!.properties = [createFieldDefinition('text', { key: 'id' })];
+    expect(publicDataForExport(composition, data).news).toEqual({
+      feed: [{ id: 'logo' }],
+      scores: [{}],
+    });
+  });
+
   it('is an empty object schema when there are no fields', () => {
     expect(compileDataSchema(createComposition())).toEqual({
       type: 'object',
