@@ -36,9 +36,9 @@ import {
   disposeShader,
   mountShader,
   renderShaderAtTime,
-  shaderBackingSizeForLayer,
   updateShaderParameters,
 } from './shaderRendering';
+import { paintBackingSizeForLayer } from './mediaResolution';
 import {
   disposeShaderPaintContent,
   mountShaderPaintContent,
@@ -58,6 +58,7 @@ import {
   mediaPaintBaseHost,
   mountMediaPaintContent,
   renderMediaPaintAtTime,
+  updateMediaPaintGeometry,
   updateMediaPaintContent,
   waitForMediaPaintContentReady,
 } from './mediaPaintRendering';
@@ -186,6 +187,8 @@ export interface ElementContentRenderOptions {
   tickerAuthoringPaused?: boolean;
   lottieBackingSize?: { width: number; height: number };
   shaderBackingSize?: { width: number; height: number };
+  /** Output pixels per authored pixel, excluding any editor view zoom. */
+  mediaOutputScale?: { width: number; height: number };
   shaderStrokePadding?: number;
   requiresImageAlpha?: boolean;
   frameRate?: number;
@@ -207,7 +210,7 @@ export function compiledLayerContentOptions(
     ...(element.type === 'lottie' ? { lottieBackingSize: lottieBackingSizeForLayer(layer) } : {}),
     ...(hasElementShaderPaint(element) || hasElementMediaPaint(element)
       ? {
-          shaderBackingSize: shaderBackingSizeForLayer(layer),
+          shaderBackingSize: paintBackingSizeForLayer(layer, element),
           shaderStrokePadding: shaderStrokePaddingForLayer(layer),
         }
       : {}),
@@ -609,6 +612,8 @@ export function applyAnimatedPaint(
   const outerHost = directChild?.classList?.contains('layer-content-host')
     ? directChild
     : container;
+  if (transform)
+    updateMediaPaintGeometry(outerHost, transform, Math.max(0, tracks.scale?.[0]?.value ?? 1));
   applyShaderPaintTracks(outerHost, tracks, frame);
   if (applyPatternPaint(container, tracks, frame, transform)) return;
   const renderHost = shaderPaintBaseHost(outerHost) ?? mediaPaintBaseHost(outerHost) ?? outerHost;

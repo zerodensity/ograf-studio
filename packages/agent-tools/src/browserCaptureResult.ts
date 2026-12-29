@@ -1,3 +1,5 @@
+import type { MediaPaintQuality } from '@ograf-editor/scene-model';
+
 export interface ResolvedFontResult {
   layerId: string;
   layerName: string;
@@ -39,4 +41,7 @@ export interface BrowserCaptureResult {
   comparison?: CaptureComparisonResult;
   resolvedFonts: ResolvedFontResult[];
   runtimeCollections?: RuntimeCollectionCaptureResult[];
+  /** Per-layer output pixels, independent of PNG downsampling. Null means the host was unavailable. */
+  mediaQuality?: Array<{ layerId: string; frame?: number; quality: MediaPaintQuality | null }>;
+  mediaQualityTruncated?: boolean;
 }

@@ -1230,6 +1230,20 @@ Older projects retain their original routing. A previously saved custom pin appe
 to Nodos. To move it to a numbered slot, choose **Nodos input** and select the slot. Re-export
 to update existing HTML or ZIP files.
 
+### Checking media resolution
+
+Select a layer with a media fill and open **Properties → Media quality**. Compare the decoded
+source, any source crop, the backing canvas and the current display size in output pixels.
+These measurements follow the graphic's layout independently of editor zoom. A fallback
+image measures the poster only. Check the live feed in its destination as well.
+
+For new designs, plan for the largest on-air size and scale down for smaller layouts.
+Studio reserves known sizes and can grow the canvas as a layer enlarges without restarting
+its video. To limit memory use, a media canvas is capped at 8,192 pixels per axis and
+16,777,216 pixels in total. Check **Broadcast QA** after switching layouts. If the source
+lacks detail, use a higher-resolution input or crop less. If the backing canvas hits a
+limit, reduce the maximum display size.
+
 ### Media Cues
 
 **Resources → Media → Playback cues (advanced)** contains scheduled audio/video playback cues.

@@ -736,6 +736,17 @@ export interface LiveInputSource {
 
 export type MediaPaintSource = { kind: 'clip'; src: string } | LiveInputSource;
 
+/** Read-only measurements of a mounted media paint. Never serialized into authored layers. */
+export interface MediaPaintQuality {
+  sourceKind: 'live' | 'clip' | 'fallback' | 'unavailable';
+  source: { width: number; height: number } | null;
+  sourceCrop: { width: number; height: number } | null;
+  backing: { width: number; height: number };
+  /** Projected size along the layer's own axes, in output pixels before layer clipping. */
+  display: { width: number; height: number };
+  issues: ('source-unavailable' | 'source-undersized' | 'backing-undersized' | 'backing-limited')[];
+}
+
 /** Moving-image paint clipped by the object's native geometry or alpha. Audio is never emitted. */
 export interface MediaPaint {
   type: 'media';

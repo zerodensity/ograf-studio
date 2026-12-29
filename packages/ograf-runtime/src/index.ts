@@ -53,9 +53,13 @@ export {
 export { applyCompiledMasks } from './maskRendering';
 export { renderPatternAtElapsed } from './patternRendering';
 export { shaderStrokePaddingForLayer, updateShaderPaintUniforms } from './shaderPaintRendering';
+export type { MediaPaintQuality } from '@ograf-editor/scene-model';
+export { paintBackingSizeForLayer } from './mediaResolution';
 export {
   disposeMediaPaintContent,
   mediaFitRect,
+  readMediaPaintQuality,
+  subscribeMediaPaintQuality,
   renderMediaPaintAtTime,
   waitForMediaPaintContentReady,
 } from './mediaPaintRendering';

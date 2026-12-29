@@ -35,7 +35,8 @@ import {
   type FiredRuntimeVisualRule,
   type RuntimeVisualRuleEffect,
 } from './runtimeVisualRules';
-import { shaderBackingSizeForLayer, waitForShadersComplete } from './shaderRendering';
+import { waitForShadersComplete } from './shaderRendering';
+import { paintBackingSizeForLayer } from './mediaResolution';
 import { shaderStrokePaddingForLayer } from './shaderPaintRendering';
 import { renderTextAnimationAtFrame, setTextAnimationPrevious } from './textAnimationRendering';
 import {
@@ -1853,7 +1854,7 @@ export function mountTransitionLogicComposition(options: {
             renderElementContent(element, text, snapshot.frame, {
               frameRate: descriptor.frameRate,
               rendererPlugins: descriptor.rendererPlugins,
-              shaderBackingSize: shaderBackingSizeForLayer(layer),
+              shaderBackingSize: paintBackingSizeForLayer(layer, text),
               shaderStrokePadding: shaderStrokePaddingForLayer(layer),
             });
           renderAnimatedElementAtTime(element, text, elapsedMs, { playing });

@@ -27,7 +27,7 @@ import {
   applyAnimatedPaint,
   disposeElementContent,
   lottieBackingSizeForLayer,
-  shaderBackingSizeForLayer,
+  paintBackingSizeForLayer,
   shaderStrokePaddingForLayer,
   updateShaderPaintUniforms,
   updateShaderParameters,
@@ -240,7 +240,7 @@ export function LayerNode({
   const clockRegistrationRef = useRef<(() => void) | null>(null);
   const clockDisplayRef = useRef<TextElement | null>(null);
   const lottieBackingSize = useMemo(() => lottieBackingSizeForLayer(layer), [layer]);
-  const shaderBackingSize = useMemo(() => shaderBackingSizeForLayer(layer), [layer]);
+  const shaderBackingSize = useMemo(() => paintBackingSizeForLayer(layer), [layer]);
   const shaderStrokePadding = useMemo(() => shaderStrokePaddingForLayer(layer), [layer]);
   const watchContentReadiness = useCallback((host: HTMLElement) => {
     const generation = ++readinessGeneration.current;
