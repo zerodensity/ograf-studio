@@ -202,6 +202,16 @@
   border-radius: var(--radius-control);
 }
 
+.data-field-schema-editor > .data-panel-section-header {
+  flex-wrap: wrap;
+}
+
+.data-field-details .data-object-extra-fields {
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+}
+
 .data-field-schema-node {
   display: flex;
   flex-wrap: wrap;

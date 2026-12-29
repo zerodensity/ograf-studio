@@ -1533,6 +1533,17 @@ for a deterministic or remote trigger.
 
 ### Data fields
 
+Use a top-level **Object** with a descriptive label to group related controls in Lino.
+Use an **Array** of Objects for repeated rows such as players or market quotes. Declare
+the item properties and defaults, then set the minimum and maximum row counts on the array.
+
+Studio exports fixed object properties by default. Operators can edit the declared values
+and manage array rows without being prompted to add arbitrary fields. For a dictionary
+that needs new keys, select **Data → Fields**, expand that object or the array's item
+schema and enable **Allow extra fields**. The choice applies only to that object.
+Older records with data but no declared properties and whole ticker feeds stay open.
+Keep calculation fields internal by turning off their OGraf exposure.
+
 Use **Data → Fields** to edit field definitions and values. **Data → Operator controls** provides a
 searchable tree of the current template's controls, grouped by scene objects with nested object
 properties and array items. Each control shows its OGraf exposure status and a checkbox deciding

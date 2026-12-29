@@ -255,6 +255,9 @@ export function createNextBinding(
         }
       : {}),
   });
+  // A ticker feed carries heterogeneous item records, including the nested element payload.
+  if (layer.element.type === 'ticker' && property.value === 'items' && field.items)
+    field.items.additionalProperties = true;
   return { field, binding: { fieldId: field.id, targetProperty: property.value } };
 }
 

@@ -4,6 +4,7 @@ import {
   createDefaultGradient,
   createMediaPaint,
   createRectangleLayer,
+  createTickerLayer,
   createLayerKeyframe,
   createDefaultTransform,
 } from '@ograf-editor/scene-model';
@@ -20,6 +21,21 @@ function activeComposition() {
 
 describe('Add Binding field creation', () => {
   beforeEach(() => useProjectStore.getState().newProject());
+  it('keeps whole ticker feeds open for different native element payloads', () => {
+    const layer = createTickerLayer();
+    if (layer.element.type !== 'ticker') throw new Error('Expected a ticker');
+    layer.bindings = bindableProperties(layer.element)
+      .filter((target) => target.value !== 'items')
+      .map((target) => ({ fieldId: 'existing', targetProperty: target.value }));
+    const created = createNextBinding(layer, []);
+    expect(created?.binding.targetProperty).toBe('items');
+    expect(created?.field).toMatchObject({
+      type: 'array',
+      defaultValue: layer.element.items,
+      items: { type: 'object', additionalProperties: true },
+    });
+  });
+
   it('seeds geometry from the displayed frame and opacity as a neutral bounded factor', () => {
     const layer = createRectangleLayer();
     layer.keyframes = [

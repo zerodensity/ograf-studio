@@ -20,6 +20,7 @@ import {
 } from '@ograf-editor/scene-model';
 import {
   assembleManifest,
+  compileDataSchema,
   compileDescriptor,
   generateMainJs,
   buildExportArtifactsWithRuntime,
@@ -630,6 +631,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
       constraints: { minItems: 0, maxItems: 4 },
       items: createFieldDefinition('object', {
         key: 'item',
+        additionalProperties: true,
         properties: [createFieldDefinition('text', { key: 'name', required: true })],
         defaultValue: { name: '' },
       }),
@@ -669,7 +671,11 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
       key: 'leaderboard',
       type: 'array',
       constraints: { maxItems: 4 },
-      items: { type: 'object', properties: [{ key: 'name', type: 'text' }] },
+      items: {
+        type: 'object',
+        additionalProperties: true,
+        properties: [{ key: 'name', type: 'text' }],
+      },
     });
     expect(result.layers).toHaveLength(2);
     expect(result.layers[1]!.bindings[0]!.sourcePath).toEqual(['name']);
@@ -680,6 +686,48 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
       capacity: 4,
       overflow: 'truncate',
     });
+  });
+
+  it('retains fixed groups and independently dynamic nested objects on manifest-only import', async () => {
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    const manifest = assembleManifest(project, composition, compileDescriptor(composition));
+    const team = {
+      type: 'object',
+      title: 'Home team',
+      additionalProperties: false,
+      properties: {
+        name: { type: 'string', title: 'Name', default: 'Home' },
+        players: {
+          type: 'array',
+          minItems: 0,
+          maxItems: 11,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              stats: { type: 'object', properties: {}, additionalProperties: true },
+            },
+          },
+        },
+      },
+    };
+    const zip = await packageBytes({
+      'team.ograf.json': JSON.stringify({
+        ...manifest,
+        schema: { type: 'object', properties: { team } },
+      }),
+    });
+    const imported = await importOgrafData('team.ograf.zip', zip);
+    expect(imported.mode).toBe('manifest-only');
+    const result = imported.project.compositions[0]!;
+    const group = result.dataFields[0]!;
+    expect(group.additionalProperties).toBe(false);
+    const players = group.properties.find((property) => property.key === 'players')!;
+    expect(players).not.toHaveProperty('additionalProperties');
+    expect(players.items?.additionalProperties).toBe(false);
+    expect(players.items?.properties[0]?.additionalProperties).toBe(true);
+    expect(compileDataSchema(result).properties.team).toMatchObject(team);
   });
 
   it('imports manifest metadata, constraints, lifecycle hints, and schema without executing opaque JS', async () => {

@@ -421,7 +421,11 @@ export function DataPanel() {
                                 of its Nodos pin. Choose another type to edit it.
                               </p>
                             ) : (
-                              <FieldDetails field={field} update={updateDataField} />
+                              <FieldDetails
+                                field={field}
+                                path={field.key}
+                                update={updateDataField}
+                              />
                             )}
                           </td>
                         </tr>
@@ -589,11 +593,9 @@ export function DataPanel() {
   );
 }
 
-function FieldDetails({
-  field,
-  update,
-}: {
+interface FieldDetailsProps {
   field: FieldDefinition;
+  path: string;
   update: (
     fieldId: string,
     patch: Partial<
@@ -604,12 +606,15 @@ function FieldDetails({
         | 'options'
         | 'constraints'
         | 'fileExtensions'
+        | 'additionalProperties'
         | 'properties'
         | 'items'
       >
     >,
   ) => void;
-}) {
+}
+
+function FieldDetails({ field, path, update }: FieldDetailsProps) {
   const setConstraint = (key: keyof FieldConstraints, value: number | string | undefined) =>
     update(field.id, { constraints: constraintsWith(field, key, value) });
   return (
@@ -746,7 +751,7 @@ function FieldDetails({
           </>
         )}
       </div>
-      <FieldSchemaEditor field={field} update={update} />
+      <FieldSchemaEditor field={field} path={path} update={update} />
     </div>
   );
 }
@@ -903,27 +908,7 @@ function resetFieldType(field: FieldDefinition, type: FieldType): FieldDefinitio
   });
 }
 
-function FieldSchemaEditor({
-  field,
-  update,
-}: {
-  field: FieldDefinition;
-  update: (
-    fieldId: string,
-    patch: Partial<
-      Pick<
-        FieldDefinition,
-        | 'description'
-        | 'defaultValue'
-        | 'options'
-        | 'constraints'
-        | 'fileExtensions'
-        | 'properties'
-        | 'items'
-      >
-    >,
-  ) => void;
-}) {
+function FieldSchemaEditor({ field, path, update }: FieldDetailsProps) {
   if (field.type === 'object') {
     const replace = (id: string, next: FieldDefinition) =>
       update(field.id, {
@@ -933,6 +918,18 @@ function FieldSchemaEditor({
       <div className="data-field-schema-editor">
         <div className="data-panel-section-header">
           <strong>Object properties</strong>
+          <label
+            className="data-object-extra-fields"
+            title="Allow playout to add properties beyond those defined for this object."
+          >
+            <input
+              type="checkbox"
+              aria-label={`Allow extra fields in ${path}`}
+              checked={field.additionalProperties === true}
+              onChange={(event) => update(field.id, { additionalProperties: event.target.checked })}
+            />
+            Allow extra fields
+          </label>
           <button
             type="button"
             onClick={() => {
@@ -1002,6 +999,7 @@ function FieldSchemaEditor({
             </div>
             <FieldDetails
               field={property}
+              path={`${path}.${property.key}`}
               update={(_, patch) => replace(property.id, { ...property, ...patch })}
             />
           </div>
@@ -1032,6 +1030,7 @@ function FieldSchemaEditor({
         </label>
         <FieldDetails
           field={item}
+          path={`${path}[]`}
           update={(_, patch) => update(field.id, { items: { ...item, ...patch } })}
         />
       </div>

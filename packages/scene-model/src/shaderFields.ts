@@ -218,6 +218,7 @@ function syncShaderPaintSlotFields(
       delete field.defaultTokenId;
     }
     field.type = fieldTypeFor(definition);
+    if (field.type !== 'object') delete field.additionalProperties;
     field.defaultValue = shaderParameterFieldValue(definition, value);
     field.constraints = parameterConstraints(definition);
     field.options = [];

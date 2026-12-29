@@ -3363,6 +3363,8 @@ export function createOGrafToolRecords(
             'array',
           ],
           gdd: 'Every publicly exposed compiled field emits gddType plus operator description, select labels, file extensions, JSON Schema constraints, recursive object properties, and array item schemas when authored.',
+          objectFields:
+            'Object fields, nested objects and object array items export with additionalProperties:false by default. Set additionalProperties:true on the individual object definition to allow extra keys. Use constraints.minItems and constraints.maxItems on the array to control its length.',
           testRundowns:
             'set_test_rundowns stores named authoring-only rows keyed by stable field ID. They are saved in editable sources and excluded from OGraf manifests and exported runtime packages.',
           review:

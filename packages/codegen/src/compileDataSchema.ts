@@ -1,6 +1,7 @@
 import {
   compositionWithShaderParameterFields,
   fieldExposedToOgraf,
+  fieldsWithTickerFeedSchemas,
   clockTimerActionId,
   type Composition,
   type CustomActionDefinition,
@@ -21,6 +22,12 @@ export function publicFieldValueForExport(field: FieldDefinition, value: FieldVa
     return result.map((item) => publicFieldValueForExport(field.items!, item));
   if (field.type === 'object' && result && typeof result === 'object' && !Array.isArray(result)) {
     const values = result as Record<string, FieldValue>;
+    // Keep undeclared data in the internal graphic, but never emit a public
+    // default that violates the fixed object schema shown to the operator.
+    if (!field.additionalProperties) {
+      const declared = new Set(field.properties.map((child) => child.key));
+      for (const key of Object.keys(values)) if (!declared.has(key)) delete values[key];
+    }
     for (const child of field.properties) {
       if (!fieldExposedToOgraf(child)) delete values[child.key];
       else if (Object.hasOwn(values, child.key))
@@ -49,11 +56,16 @@ export function compileDataExposure(
   return entries.length ? Object.fromEntries(entries) : undefined;
 }
 
+function fieldsForExport(composition: Composition): FieldDefinition[] {
+  const { dataFields, layers } = compositionWithShaderParameterFields(composition);
+  return fieldsWithTickerFeedSchemas(dataFields, layers);
+}
+
 export function publicDataForExport(
   composition: Composition,
   data: Record<string, unknown>,
 ): Record<string, unknown> {
-  const fields = compositionWithShaderParameterFields(composition).dataFields;
+  const fields = fieldsForExport(composition);
   const result = structuredClone(data);
   for (const field of fields) {
     if (!fieldExposedToOgraf(field)) delete result[field.key];
@@ -93,6 +105,7 @@ export interface JSONSchemaProperty {
   gddType?: string;
   gddOptions?: { labels?: Record<string, string>; extensions?: string[] };
   properties?: Record<string, Omit<JSONSchemaProperty, 'title'> & { title?: string }>;
+  additionalProperties?: boolean;
   items?: Omit<JSONSchemaProperty, 'title'> & { title?: string };
   required?: string[];
   minItems?: number;
@@ -230,6 +243,7 @@ function propertyFor(field: FieldDefinition): JSONSchemaProperty {
     else property.items = { type: 'string', enum: values };
   }
   if (field.type === 'gradient') {
+    property.additionalProperties = false;
     property.properties = {
       type: { type: 'string', enum: ['linear', 'radial', 'conic'] },
       angle: { type: 'number' },
@@ -238,6 +252,7 @@ function propertyFor(field: FieldDefinition): JSONSchemaProperty {
         minItems: 2,
         items: {
           type: 'object',
+          additionalProperties: false,
           properties: {
             offset: { type: 'number', minimum: 0, maximum: 1 },
             color: { type: 'string' },
@@ -250,6 +265,7 @@ function propertyFor(field: FieldDefinition): JSONSchemaProperty {
     property.required = ['type', 'angle', 'stops'];
   }
   if (field.type === 'object') {
+    property.additionalProperties = field.additionalProperties === true;
     property.properties = Object.fromEntries(
       field.properties.filter(fieldExposedToOgraf).map((child) => [child.key, propertyFor(child)]),
     );
@@ -265,10 +281,9 @@ function propertyFor(field: FieldDefinition): JSONSchemaProperty {
 
 /** Composition's Field Definitions -> the JSON Schema an OGraf manifest's `schema` describes. */
 export function compileDataSchema(composition: Composition): DataJSONSchema {
-  composition = compositionWithShaderParameterFields(composition);
   const properties: Record<string, JSONSchemaProperty> = {};
   const required: string[] = [];
-  for (const field of composition.dataFields) {
+  for (const field of fieldsForExport(composition)) {
     if (!fieldExposedToOgraf(field)) continue;
     properties[field.key] = propertyFor(field);
     if (field.required) required.push(field.key);

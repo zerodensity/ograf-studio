@@ -533,12 +533,20 @@ function controlSchema(
           ? mergeSchema(properties[key]!, property, `${label}.${key}`)
           : property;
       merged.properties = properties;
+      // Keep the union editable if any of the contributing templates explicitly
+      // accepts dynamic keys. Each state's own schema still describes its fields.
+      merged.additionalProperties =
+        left.additionalProperties === true || right.additionalProperties === true;
     } else if (left.type === 'array') {
       merged.items = mergeSchema(
         left.items as Record<string, unknown>,
         right.items as Record<string, unknown>,
         `${label}[]`,
       );
+      if (typeof left.minItems === 'number' && typeof right.minItems === 'number')
+        merged.minItems = Math.min(left.minItems, right.minItems);
+      if (typeof left.maxItems === 'number' && typeof right.maxItems === 'number')
+        merged.maxItems = Math.max(left.maxItems, right.maxItems);
     }
     if (Array.isArray(left.enum) && Array.isArray(right.enum))
       merged.enum = [...new Set([...left.enum, ...right.enum])];

@@ -1,4 +1,5 @@
 import { layerGroupErrors, pruneLayerGroups } from './layerGroups';
+import { fieldsWithTickerFeedSchemas } from './fieldSchema';
 import {
   createFieldDefinition,
   createDefaultTransform,
@@ -176,7 +177,7 @@ function normalizeFieldDefinition(field: LegacyFieldDefinition): FieldDefinition
       : field.items === null
         ? null
         : normalizeFieldDefinition(field.items);
-  return {
+  const normalized: FieldDefinition = {
     ...field,
     description: field.description ?? '',
     options: field.options ?? [],
@@ -185,6 +186,29 @@ function normalizeFieldDefinition(field: LegacyFieldDefinition): FieldDefinition
     properties,
     items,
   };
+  preserveOpenRecords(normalized, normalized.defaultValue);
+  return normalized;
+}
+
+/** Older projects could store complete JSON records without declaring any
+ * properties (notably ticker elements). Keep those records editable. Never
+ * override an explicit choice, or open a group with declared controls. */
+function preserveOpenRecords(field: FieldDefinition, value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  if (field.type === 'array' && field.items && Array.isArray(value)) {
+    for (const item of value) preserveOpenRecords(field.items, item);
+  } else if (field.type === 'object' && !Array.isArray(value)) {
+    if (
+      field.additionalProperties === undefined &&
+      !field.properties.length &&
+      Object.keys(value).length
+    )
+      field.additionalProperties = true;
+    for (const child of field.properties) {
+      if (Object.hasOwn(value, child.key))
+        preserveOpenRecords(child, (value as Record<string, unknown>)[child.key]);
+    }
+  }
 }
 
 function normalizeMediaPaintElement(element: Element): Element {
@@ -530,8 +554,11 @@ function normalizeComposition(composition: LegacyComposition): Composition {
     layers,
     assets: composition.assets ?? [],
     customActions: composition.customActions ?? [],
-    dataFields: (composition.dataFields ?? []).map((field) =>
-      normalizeFieldDefinition(field as LegacyFieldDefinition),
+    dataFields: fieldsWithTickerFeedSchemas(
+      (composition.dataFields ?? []).map((field) =>
+        normalizeFieldDefinition(field as LegacyFieldDefinition),
+      ),
+      layers,
     ),
     runtimeCollections: (composition.runtimeCollections ?? []).map((collection) => ({
       ...collection,

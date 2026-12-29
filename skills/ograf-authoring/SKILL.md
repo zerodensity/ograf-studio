@@ -237,6 +237,20 @@ default edit also detaches. Bind color fields to `fill.stops[N].color`, `strokeC
 and motion, while whole-fill edits replace the gradient. Share a token across glint stops and use
 separate tokens for highlight/shade. Verify recoloring and backward seeking without restarting motion.
 
+## Operator property grouping and structured data
+
+- Group related Lino controls in exposed top-level **Object** fields with descriptive labels
+  such as **Home team** or **Match details**.
+- Use **Arrays of Objects** for repeatable rows such as players or trades. Declare item
+  `properties`, labels and defaults. Set appropriate `constraints.minItems` and
+  `constraints.maxItems` on the array. Test adding, removing and reordering rows.
+- Hide internal calculations and intermediate Function results with `exposeToOgraf: false`.
+- When regrouping flat fields, preserve values. Retarget bindings and their `sourcePath`,
+  Function input field IDs and read paths, Rules and data mappings.
+- Use `additionalProperties: false` wherever supported on fixed objects, including nested
+  objects and object-type array items. Enable **Allow extra fields** (`additionalProperties: true`)
+  only on objects with dynamic keys. Verify the exported form in Lino.
+
 ## Authoring rules
 
 Design for air: align edges, protect readable text over video, use easing-out on entry and

@@ -299,6 +299,12 @@ export function materializeTicker(
       key: nextKey(options.fieldKeys?.feed ?? 'ticker_feed', 'ticker_feed'),
       label: `${name} Feed`,
       description: 'Complete native ticker items. Preserve stable item IDs when editing a feed.',
+      items: createFieldDefinition('object', {
+        key: 'item',
+        label: 'Item',
+        required: true,
+        additionalProperties: true,
+      }),
       defaultValue: crawl.element.items as unknown as import('./types').FieldValue,
       constraints: { minItems: 0, maxItems: 128 },
     });
