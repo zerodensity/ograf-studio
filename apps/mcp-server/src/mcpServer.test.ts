@@ -2538,6 +2538,76 @@ void mainImage(out vec4 color, in vec2 coord) { color = vec4(amount); }`,
     );
   });
 
+  it('preserves the extra-field policy of individual objects and array items over MCP', async () => {
+    const sessionId = 'object-field-policy';
+    const session = createPromptedFixture(sessionId);
+    const set = (field: Record<string, unknown>) =>
+      client.callTool({
+        name: 'ograf_apply_operations',
+        arguments: {
+          sessionId,
+          expectedRevision: session.snapshot().revision,
+          operations: [{ type: 'set_data_field', ...field }],
+        },
+      });
+    const group = () => session.snapshot().project.compositions[0]!.dataFields[0]!;
+    const created = await set({
+      key: 'group',
+      fieldType: 'object',
+      additionalProperties: true,
+      defaultValue: { rows: [{ name: 'Lisbon', details: {} }] },
+      properties: [
+        {
+          key: 'rows',
+          fieldType: 'array',
+          defaultValue: [],
+          constraints: { maxItems: 12 },
+          items: {
+            key: 'item',
+            fieldType: 'object',
+            additionalProperties: false,
+            properties: [
+              { key: 'name', fieldType: 'text' },
+              { key: 'details', fieldType: 'object', additionalProperties: true },
+            ],
+          },
+        },
+      ],
+    });
+    expect(created.isError, JSON.stringify(created.content)).not.toBe(true);
+    const original = group();
+    expect(original).toMatchObject({
+      additionalProperties: true,
+      properties: [
+        {
+          constraints: { maxItems: 12 },
+          items: {
+            additionalProperties: false,
+            properties: [{ key: 'name' }, { key: 'details', additionalProperties: true }],
+          },
+        },
+      ],
+    });
+    const renamed = await set({ fieldKey: 'group', label: 'Cities' });
+    expect(renamed.isError, JSON.stringify(renamed.content)).not.toBe(true);
+    expect(group()).toEqual({ ...original, label: 'Cities' });
+    const closed = await set({ key: 'group', fieldType: 'object', additionalProperties: false });
+    expect(closed.isError, JSON.stringify(closed.content)).not.toBe(true);
+    expect(group()).toEqual({ ...original, label: 'Cities', additionalProperties: false });
+    const retyped = await set({ fieldKey: 'group', fieldType: 'text', defaultValue: 'Lisbon' });
+    expect(retyped.isError, JSON.stringify(retyped.content)).not.toBe(true);
+    expect(group()).not.toHaveProperty('additionalProperties');
+    expect((await set({ fieldKey: 'group', additionalProperties: true })).isError).toBe(true);
+    const invalidItem = await set({
+      key: 'labels',
+      fieldType: 'array',
+      items: { fieldType: 'text', key: 'item', additionalProperties: true },
+    });
+    expect(invalidItem.isError).toBe(true);
+    expect(JSON.stringify(invalidItem.content)).toContain('additionalProperties');
+    expect(session.snapshot().revision).toBe(4);
+  });
+
   it('authors recursive GDD data and a deterministic runtime collection by selectors', async () => {
     const sessionId = 'runtime-collection-mcp-test';
     await createProjectViaMcp(sessionId);

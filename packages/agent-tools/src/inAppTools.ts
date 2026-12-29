@@ -60,16 +60,15 @@ const IN_APP_DESCRIPTIONS: Record<string, string> = {
   ograf_capture:
     'Static PNG skips Functions. For replay use replayMs (0–10000) instead of frame. Composition matte/dataOverrides. Compare workspace reference. Strip: 12 frames max, tiles up to 1024px.',
   ograf_apply_operations: 'Atomic apply/dry-run/preview/propose(Accept/Reject).',
-  ograf_validate_project:
-    'Advisory QA. check=design for findings and optional strip, check=text for fit and clipping at frame.',
-  ograf_undo: 'Undo or redo.',
-  ograf_get_template_set: 'Set/revision; opt-in projects/usage; IDs/offset/limit.',
+  ograf_validate_project: 'QA: design findings/strip or text fit/clipping at frame.',
+  ograf_undo: 'Undo/redo.',
+  ograf_get_template_set: 'Set/revision, optional projects/usage.',
   ograf_update_template_set:
-    'Set revision; read templateSets capabilities; confirm removal/replacement; UI files.',
-  ograf_read_result_page: 'Page retained JSON.',
-  ograf_get_playout: 'Playout revision, readiness, slots, errors and tickers.',
+    'Set revision, templateSets capabilities. Confirm removal/replacement.',
+  ograf_read_result_page: 'Page JSON.',
+  ograf_get_playout: 'Revision, readiness, slots, errors, tickers.',
   ograf_control_playout:
-    'Revision+unique requestId; poll/retry same ID. target:preview=Studio(on-air Update only); live(default)=independent. Out/Clear cascades without restore; read templateSets capabilities.',
+    'Revision+unique requestId. Retry same ID. target:preview=Studio (on-air Update only), live=independent (default). Out/Clear cascade without restore.',
 };
 
 export function providerToolDefinition(record: AgentToolRecord): ProviderToolDefinition {

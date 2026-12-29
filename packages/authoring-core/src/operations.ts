@@ -1470,6 +1470,19 @@ function recordSemanticBlock(
   summary.semanticBlocks.push({ operationIndex, ...block });
 }
 
+function assertObjectFieldPolicy(field: FieldDefinition): void {
+  if (
+    field.additionalProperties !== undefined &&
+    (field.type !== 'object' || typeof field.additionalProperties !== 'boolean')
+  ) {
+    throw new Error(
+      `Field "${field.key}": additionalProperties must be a boolean on an object field.`,
+    );
+  }
+  field.properties.forEach(assertObjectFieldPolicy);
+  if (field.items) assertObjectFieldPolicy(field.items);
+}
+
 function setNodosFieldExposure(
   composition: Composition,
   field: FieldDefinition,
@@ -3868,6 +3881,9 @@ export function applyAuthoringOperations(
           ...(operation.exposeToOgraf !== undefined
             ? { exposeToOgraf: operation.exposeToOgraf }
             : {}),
+          ...(operation.additionalProperties !== undefined
+            ? { additionalProperties: operation.additionalProperties }
+            : {}),
           ...(operation.nodosType !== undefined ? { nodosType: operation.nodosType } : {}),
           ...(operation.options ? { options: operation.options } : {}),
           ...(operation.constraints ? { constraints: operation.constraints } : {}),
@@ -3882,6 +3898,7 @@ export function applyAuthoringOperations(
               }
             : {}),
         });
+        assertObjectFieldPolicy(field);
         if (operation.id !== undefined) {
           if (composition.dataFields.some((candidate) => candidate.id === operation.id)) {
             throw new Error(`Data field id already exists: ${operation.id}`);
@@ -3906,6 +3923,7 @@ export function applyAuthoringOperations(
           [
             operation.fieldType,
             operation.nodosType,
+            operation.additionalProperties,
             operation.constraints,
             operation.properties,
             operation.items,
@@ -3934,8 +3952,13 @@ export function applyAuthoringOperations(
         }
         if (operation.label !== undefined) field.label = operation.label;
         if (operation.description !== undefined) field.description = operation.description;
-        if (operation.fieldType !== undefined) {
+        // A set_data_field upsert may repeat the structured type just to change its
+        // extra-field policy. Preserve child definitions, defaults and array limits.
+        const keepStructure =
+          operation.fieldType === field.type && (field.type === 'object' || field.type === 'array');
+        if (operation.fieldType !== undefined && !keepStructure) {
           delete field.nodosType;
+          if (operation.fieldType !== 'object') delete field.additionalProperties;
           const defaults = createFieldDefinition(operation.fieldType);
           field.type = operation.fieldType;
           field.options = operation.options ?? defaultOptionsForFieldType(operation.fieldType);
@@ -3971,11 +3994,17 @@ export function applyAuthoringOperations(
         if (operation.nodosType === null) delete field.nodosType;
         else if (operation.nodosType !== undefined) field.nodosType = operation.nodosType;
         if (operation.exposeToOgraf !== undefined) field.exposeToOgraf = operation.exposeToOgraf;
+        if (operation.additionalProperties !== undefined)
+          field.additionalProperties = operation.additionalProperties;
+        assertObjectFieldPolicy(field);
         if (operation.exposeToNodos !== undefined)
           setNodosFieldExposure(composition, field, operation.exposeToNodos);
         if (operation.defaultTokenId !== undefined)
           bindFieldDefaultToken(composition, field, operation.defaultTokenId);
-        else if (operation.defaultValue !== undefined || operation.fieldType !== undefined)
+        else if (
+          operation.defaultValue !== undefined ||
+          (operation.fieldType !== undefined && !keepStructure)
+        )
           delete field.defaultTokenId;
         if (runtimeCollection) {
           if (field.type !== 'array' || field.items?.type !== 'object') {

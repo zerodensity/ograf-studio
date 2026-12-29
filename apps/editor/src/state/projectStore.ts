@@ -772,6 +772,7 @@ interface ProjectActions {
         | 'defaultTokenId'
         | 'required'
         | 'exposeToOgraf'
+        | 'additionalProperties'
         | 'options'
         | 'constraints'
         | 'fileExtensions'
@@ -5638,6 +5639,9 @@ export const useProjectStore = create<ProjectStore>()(
             else nextPatch.key = trimmed;
           }
           Object.assign(field, nextPatch);
+          // A different field type or a Nodos-defined structure cannot inherit a free-form schema.
+          if (field.type !== 'object' || nextPatch.nodosType !== undefined)
+            delete field.additionalProperties;
           // Choosing a native field type clears a previous engine-specific identity.
           if (
             ('type' in nextPatch || 'nodosType' in nextPatch) &&

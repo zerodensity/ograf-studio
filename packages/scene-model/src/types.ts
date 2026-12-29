@@ -1743,6 +1743,8 @@ export interface FieldDefinition {
   fileExtensions: string[];
   /** Ordered nested properties when type is object. */
   properties: FieldDefinition[];
+  /** Object fields only. Permit operator-defined keys in addition to the declared properties. */
+  additionalProperties?: boolean;
   /** One recursive item schema when type is array. */
   items: FieldDefinition | null;
 }
@@ -1764,6 +1766,8 @@ export interface FieldSchemaInput {
   constraints?: FieldConstraints;
   fileExtensions?: string[];
   properties?: FieldSchemaInput[];
+  /** Object fields only, including an array's object item. Defaults to false. */
+  additionalProperties?: boolean;
   items?: FieldSchemaInput | null;
 }
 

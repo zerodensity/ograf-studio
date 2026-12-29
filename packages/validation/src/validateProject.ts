@@ -315,6 +315,11 @@ function duplicates(values: string[]): string[] {
 }
 
 function validateFieldDefinition(field: FieldDefinition, owner: string, errors: string[]): void {
+  if (
+    field.additionalProperties !== undefined &&
+    (field.type !== 'object' || typeof field.additionalProperties !== 'boolean')
+  )
+    errors.push(`${owner}: additionalProperties must be a boolean on an object field.`);
   if (field.nodosType !== undefined && !isNodosTypeName(field.nodosType))
     errors.push(
       `${owner}: nodosType must be a nonempty Nodos type name of at most 256 characters.`,

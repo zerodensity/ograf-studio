@@ -176,7 +176,7 @@ function normalizeFieldDefinition(field: LegacyFieldDefinition): FieldDefinition
       : field.items === null
         ? null
         : normalizeFieldDefinition(field.items);
-  return {
+  const normalized: FieldDefinition = {
     ...field,
     description: field.description ?? '',
     options: field.options ?? [],
@@ -185,6 +185,29 @@ function normalizeFieldDefinition(field: LegacyFieldDefinition): FieldDefinition
     properties,
     items,
   };
+  preserveOpenRecords(normalized, normalized.defaultValue);
+  return normalized;
+}
+
+/** Older projects could store complete JSON records without declaring any
+ * properties (notably ticker elements). Keep those records editable. Never
+ * override an explicit choice, or open a group with declared controls. */
+function preserveOpenRecords(field: FieldDefinition, value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  if (field.type === 'array' && field.items && Array.isArray(value)) {
+    for (const item of value) preserveOpenRecords(field.items, item);
+  } else if (field.type === 'object' && !Array.isArray(value)) {
+    if (
+      field.additionalProperties === undefined &&
+      !field.properties.length &&
+      Object.keys(value).length
+    )
+      field.additionalProperties = true;
+    for (const child of field.properties) {
+      if (Object.hasOwn(value, child.key))
+        preserveOpenRecords(child, (value as Record<string, unknown>)[child.key]);
+    }
+  }
 }
 
 function normalizeMediaPaintElement(element: Element): Element {
@@ -530,9 +553,27 @@ function normalizeComposition(composition: LegacyComposition): Composition {
     layers,
     assets: composition.assets ?? [],
     customActions: composition.customActions ?? [],
-    dataFields: (composition.dataFields ?? []).map((field) =>
-      normalizeFieldDefinition(field as LegacyFieldDefinition),
-    ),
+    dataFields: (composition.dataFields ?? []).map((field) => {
+      const normalized = normalizeFieldDefinition(field as LegacyFieldDefinition);
+      // An empty ticker feed can still receive heterogeneous entries during playout.
+      const item = normalized.items;
+      if (
+        normalized.type === 'array' &&
+        item?.type === 'object' &&
+        !item.properties.length &&
+        item.additionalProperties === undefined &&
+        layers.some(
+          (layer) =>
+            layer.element.type === 'ticker' &&
+            layer.bindings.some(
+              (b) =>
+                b.fieldId === field.id && b.targetProperty === 'items' && !b.sourcePath?.length,
+            ),
+        )
+      )
+        item.additionalProperties = true;
+      return normalized;
+    }),
     runtimeCollections: (composition.runtimeCollections ?? []).map((collection) => ({
       ...collection,
       capacity: Math.max(1, Math.min(100, Math.round(collection.capacity ?? 12))),

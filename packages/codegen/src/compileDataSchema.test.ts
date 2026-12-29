@@ -1,8 +1,10 @@
+import Ajv2020 from 'ajv/dist/2020';
 import { describe, expect, it } from 'vitest';
 import {
   createComposition,
   createCustomActionDefinition,
   createFieldDefinition,
+  createFieldDefinitionFromInput,
 } from '@ograf-editor/scene-model';
 import { compileCustomActions, compileDataSchema } from './compileDataSchema';
 
@@ -54,6 +56,11 @@ describe('compileDataSchema', () => {
       o: 'array',
     });
     expect(properties.f!.properties?.stops?.minItems).toBe(2);
+    expect(properties.f!.additionalProperties).toBe(false);
+    expect(properties.f!.properties?.stops?.items?.additionalProperties).toBe(false);
+    expect(properties.n!.additionalProperties).toBe(false);
+    expect(properties.o!.items?.additionalProperties).toBe(false);
+    expect(properties.o).not.toHaveProperty('additionalProperties');
     expect(Object.values(properties).every((property) => Boolean(property.gddType))).toBe(true);
   });
 
@@ -95,6 +102,7 @@ describe('compileDataSchema', () => {
       maxItems: 12,
       items: {
         type: 'object',
+        additionalProperties: false,
         properties: {
           name: { type: 'string', maxLength: 40 },
           score: { type: 'integer' },
@@ -104,9 +112,87 @@ describe('compileDataSchema', () => {
     });
     expect(properties.team).toMatchObject({
       type: 'object',
+      additionalProperties: false,
       properties: { city: { type: 'string' } },
       required: ['city'],
     });
+  });
+
+  it('closes groups and rows independently while preserving editable properties and array limits', () => {
+    const row = { name: 'Ada', score: 3, stats: { goals: 1 }, extra: { season: 2026 }, cost: 100 };
+    const field = createFieldDefinitionFromInput({
+      key: 'home',
+      label: 'Home team',
+      fieldType: 'object',
+      defaultValue: { players: [row] },
+      properties: [
+        {
+          key: 'players',
+          label: 'Players',
+          fieldType: 'array',
+          required: true,
+          constraints: { minItems: 1, maxItems: 2 },
+          defaultValue: [row],
+          items: {
+            key: 'player',
+            fieldType: 'object',
+            defaultValue: row,
+            properties: [
+              { key: 'name', fieldType: 'text', required: true },
+              { key: 'score', fieldType: 'integer' },
+              {
+                key: 'stats',
+                fieldType: 'object',
+                properties: [{ key: 'goals', fieldType: 'integer' }],
+              },
+              { key: 'extra', fieldType: 'object', additionalProperties: true },
+              { key: 'cost', fieldType: 'integer', exposeToOgraf: false },
+            ],
+          },
+        },
+      ],
+    });
+    const composition = createComposition({ dataFields: [field] });
+    const schema = compileDataSchema(composition);
+    const group = schema.properties.home!;
+    const items = group.properties!.players!.items!;
+    expect(group.title).toBe('Home team');
+    expect(group.required).toEqual(['players']);
+    expect(items.required).toEqual(['name']);
+    expect(items.properties?.extra?.additionalProperties).toBe(true);
+    expect(items.properties?.stats?.additionalProperties).toBe(false);
+    expect(JSON.stringify(group)).not.toContain('cost');
+    const validate = new Ajv2020({ strict: false }).compile(schema);
+    const player = {
+      name: 'Ada',
+      score: 4,
+      stats: { goals: 2 },
+      extra: { season: 2026, league: 'A' },
+    };
+    expect(validate({ home: group.default })).toBe(true);
+    expect(validate({ home: { players: [player, { ...player, name: 'Bea' }] } })).toBe(true);
+    expect(validate({ home: { players: [player], unlisted: true } })).toBe(false);
+    expect(validate({ home: { players: [{ ...player, unlisted: true }] } })).toBe(false);
+    expect(validate({ home: { players: [{ ...player, stats: { unlisted: true } }] } })).toBe(false);
+    expect(validate({ home: { players: [] } })).toBe(false);
+    expect(validate({ home: { players: [player, player, player] } })).toBe(false);
+    expect(field.defaultValue).toEqual({ players: [row] });
+  });
+
+  it('filters undeclared public defaults only for fixed objects and always hides internal values', () => {
+    const fixed = createFieldDefinition('object', {
+      key: 'fixed',
+      defaultValue: { name: 'A', privateValue: 1, other: 2 },
+      properties: [
+        createFieldDefinition('text', { key: 'name' }),
+        createFieldDefinition('integer', { key: 'privateValue', exposeToOgraf: false }),
+      ],
+    });
+    const dynamic = { ...fixed, key: 'dynamic', additionalProperties: true };
+    const { properties } = compileDataSchema(createComposition({ dataFields: [fixed, dynamic] }));
+    expect(properties.fixed?.default).toEqual({ name: 'A' });
+    expect(properties.dynamic?.default).toEqual({ name: 'A', other: 2 });
+    expect(fixed.defaultValue).toEqual({ name: 'A', privateValue: 1, other: 2 });
   });
 
   it('emits official GDD hints, options, descriptions, and constraints', () => {

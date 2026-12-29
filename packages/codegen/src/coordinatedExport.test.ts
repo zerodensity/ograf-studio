@@ -377,6 +377,78 @@ describe('static manifest discovery', () => {
 });
 
 describe('coordinated news export', () => {
+  it('preserves fixed row controls across lane merges and the selected state schema', () => {
+    const input = newsInput();
+    const states = input.definition.states.filter((s) => s.slotId === 'lower-third').slice(0, 2);
+    expect(states).toHaveLength(2);
+    for (const [index, state] of states.entries()) {
+      const project = input.templates.find((t) => t.id === state.templateId)!.project;
+      const composition = project.compositions.find((c) => c.id === project.mainCompositionId)!;
+      const item = createFieldDefinition('object', {
+        key: 'row',
+        label: 'Row ' + index,
+        properties: [createFieldDefinition('text', { key: 'name' })],
+      });
+      composition.dataFields.push(
+        createFieldDefinition('array', {
+          key: 'players',
+          items: item,
+          constraints: { minItems: 0, maxItems: 8 },
+        }),
+        createFieldDefinition('object', {
+          key: 'options',
+          additionalProperties: index === 1,
+          properties: [createFieldDefinition('boolean', { key: 'active' })],
+        }),
+      );
+    }
+    const result = buildCoordinatedExportArtifactsWithRuntime(input, discoveryRuntimeStub);
+    expect(result.valid, result.errors.join('\n')).toBe(true);
+    expect(
+      validateOfficialManifest(result.manifest),
+      JSON.stringify(validateOfficialManifest.errors),
+    ).toBe(true);
+    expect(result.manifest.schema).toMatchObject({
+      properties: {
+        slots: {
+          properties: {
+            'lower-third': {
+              properties: {
+                data: {
+                  properties: {
+                    players: {
+                      type: 'array',
+                      minItems: 0,
+                      maxItems: 8,
+                      items: {
+                        additionalProperties: false,
+                        properties: { name: { type: 'string' } },
+                      },
+                    },
+                    options: { additionalProperties: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    });
+    const discovery = result.manifest.v_ografDiscovery;
+    if (discovery?.kind !== 'package') throw new Error('Expected package discovery');
+    for (const [i, state] of states.entries()) {
+      const schema = discovery.catalog.states.find((s) => s.id === state.id)!.schema;
+      expect(schema.properties).toMatchObject({
+        players: { items: { additionalProperties: false } },
+        options: { additionalProperties: i === 1 },
+      });
+      const validate = ajv.compile(schema);
+      expect(validate({ players: [{ name: 'A' }] })).toBe(true);
+      expect(validate({ players: [{ name: 'A', unknown: 'B' }] })).toBe(false);
+      expect(validate({ options: { other: true } })).toBe(i === 1);
+    }
+  });
+
   it('declares root controls and live textures in ordinary coordinated HTML exports', () => {
     const input = newsInput();
     input.templates[0]!.project.nodosTextureSlotLabels = { TextureInput1: 'Child label' };

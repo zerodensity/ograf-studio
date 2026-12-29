@@ -16,6 +16,46 @@ import { getShaderAnimatableProperties } from './shaderAnimation';
 import type { LayerTransform, Project } from './types';
 
 describe('migrateProject', () => {
+  it('keeps old unstructured records open without overriding fixed or structured items', () => {
+    const project = createProject();
+    const composition = project.compositions[0]!;
+    const ticker = createLayerOfKind('ticker');
+    const feed = createFieldDefinition('array', { key: 'feed', defaultValue: [] });
+    ticker.bindings = [{ fieldId: feed.id, targetProperty: 'items' }];
+    const records = createFieldDefinition('array', {
+      key: 'records',
+      defaultValue: [{}, { id: 1, other: 'extra' }],
+    });
+    const explicit = createFieldDefinition('object', {
+      key: 'explicit',
+      additionalProperties: false,
+      defaultValue: { old: 1 },
+    });
+    const group = createFieldDefinition('object', {
+      key: 'group',
+      properties: [createFieldDefinition('text', { key: 'name' })],
+      defaultValue: { name: 'A' },
+    });
+    composition.layers = [ticker];
+    composition.dataFields = [
+      feed,
+      records,
+      explicit,
+      group,
+      createFieldDefinition('array', { key: 'newList' }),
+    ];
+    const migrated = migrateProject(project).compositions[0]!.dataFields;
+    expect(migrated.map((f) => f.items?.additionalProperties ?? f.additionalProperties)).toEqual([
+      true,
+      true,
+      false,
+      undefined,
+      undefined,
+    ]);
+    expect(records.items?.additionalProperties).toBeUndefined();
+    expect(migrated[1]!.defaultValue).toEqual(records.defaultValue);
+  });
+
   it('preserves fractional independent base and summary poses without changing authored property keys', () => {
     const project = createProject();
     const layer = createLayerOfKind('rectangle');

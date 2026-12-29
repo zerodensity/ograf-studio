@@ -233,6 +233,24 @@ default edit also detaches. Bind color fields to `fill.stops[N].color`, `strokeC
 and motion, while whole-fill edits replace the gradient. Share a token across glint stops and use
 separate tokens for highlight/shade. Verify recoloring and backward seeking without restarting motion.
 
+## Operator property grouping and structured data
+
+- Use exposed top-level **Object** fields with descriptive labels such as **Home team** or
+  **Match details** to group related controls in Lino. Keep unrelated controls separate.
+- Use **Arrays of Objects** for repeatable structured data such as players, trades or exchange
+  rates. Define the item `properties` explicitly. Give each property a label and a useful default,
+  supply valid sample rows, and set appropriate `constraints.minItems` and `constraints.maxItems`
+  on the array. Check that operators can add, remove and reorder rows within those limits.
+- Keep internal calculation fields, raw feed data and intermediate Function results hidden with
+  `exposeToOgraf: false`. Expose only the values an operator should edit.
+- When regrouping flat fields, preserve existing values. Point bindings at the new object field
+  and set `sourcePath` to the nested property. Update Function input field IDs and the property
+  paths read by the Function, plus dependent Rules and data mappings. Test the edited values.
+- For fixed schemas, use `additionalProperties: false` wherever supported, including nested
+  objects and object-type array items. Put the flag on the object, never the array. Enable
+  **Allow extra fields** (`additionalProperties: true`) only on objects that need dynamic keys.
+  Inspect the exported schema and verify that Lino shows the intended editable properties.
+
 ## Authoring rules
 
 Design for air: align edges, protect readable text over video, use easing-out on entry and

@@ -458,6 +458,9 @@ function fieldsFromManifest(manifest: OGrafManifest, warnings: string[]): FieldD
             )
           : [],
       properties,
+      ...(type === 'object' && typeof value.additionalProperties === 'boolean'
+        ? { additionalProperties: value.additionalProperties }
+        : {}),
       ...(items ? { items } : {}),
       ...(generatedShaderParameter ? { generatedShaderParameter } : {}),
     });
