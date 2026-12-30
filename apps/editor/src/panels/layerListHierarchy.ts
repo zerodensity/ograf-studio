@@ -1,4 +1,82 @@
-import type { LayerGroupRow } from '@ograf-editor/scene-model';
+import type { Layer, LayerGroupRow } from '@ograf-editor/scene-model';
+import { layerGroupParent } from '../state/layerGroupParenting';
+
+export type LayerListRow = LayerGroupRow & {
+  hasChildren: boolean;
+  /** Only label links that aren't already expressed by the tree. Undefined means mixed. */
+  externalParentId: string | null | undefined;
+};
+
+interface ListNode {
+  row: LayerGroupRow;
+  parentId: string | null | undefined;
+  parent: ListNode | undefined;
+  children: ListNode[];
+}
+
+/** Build the panel from the full folder list, including folded members.
+ * The source rows and composition stay in drawing order for the other views. */
+export function layerListRows(
+  source: readonly LayerGroupRow[],
+  layers: ReadonlyMap<string, Layer>,
+  collapsed: ReadonlySet<string>,
+): LayerListRow[] {
+  const byLayer = new Map<string, ListNode>();
+  const folders: ListNode[] = [];
+  const nodes = source.map((row) => {
+    folders.length = row.depth;
+    const node: ListNode = {
+      row,
+      parentId: row.kind === 'layer' ? row.layer.parentId : layerGroupParent(row.layerIds, layers),
+      parent: folders.at(-1),
+      children: [],
+    };
+    if (row.kind === 'layer') byLayer.set(row.layer.id, node);
+    else folders.push(node);
+    return node;
+  });
+
+  // A shared parent can own a whole folder. Keep its subfolders and members
+  // inside it, even when they have that same external parent.
+  for (const node of nodes) {
+    if (!node.parentId) continue;
+    const parent = byLayer.get(node.parentId);
+    if (!parent) continue;
+    const folder = node.parent?.row;
+    if (folder?.kind === 'group' && layers.get(node.parentId)?.groupId !== folder.group.id)
+      continue;
+    // A malformed link must never hide a branch or make traversal cyclic.
+    let ancestor: ListNode | undefined = parent;
+    while (ancestor && ancestor !== node) ancestor = ancestor.parent;
+    if (!ancestor) node.parent = parent;
+  }
+
+  const roots: ListNode[] = [];
+  for (const node of nodes) (node.parent?.children ?? roots).push(node);
+  const rows: LayerListRow[] = [];
+  const stack: { node: ListNode; depth: number; parentId: string | null }[] = roots
+    .reverse()
+    .map((node) => ({ node, depth: 0, parentId: null }));
+  while (stack.length) {
+    const { node, depth, parentId } = stack.pop()!;
+    const { row, children } = node;
+    rows.push({
+      ...row,
+      depth,
+      hasChildren: children.length > 0,
+      externalParentId: node.parentId === parentId ? null : node.parentId,
+    });
+    if (row.kind === 'group' ? row.group.collapsed : collapsed.has(row.layer.id)) continue;
+    for (let i = children.length - 1; i >= 0; i--) {
+      stack.push({
+        node: children[i]!,
+        depth: depth + 1,
+        parentId: row.kind === 'layer' ? row.layer.id : parentId,
+      });
+    }
+  }
+  return rows;
+}
 
 interface LayerBranch {
   color: string;
@@ -14,7 +92,10 @@ export function layerBranchGuides(rows: readonly LayerGroupRow[]) {
     const parent = path.at(-1);
     if (parent) parent.lastChild = index;
     const guides = path.slice();
-    if (row.kind === 'group') path.push({ color: row.group.color, lastChild: index });
+    path.push({
+      color: row.kind === 'group' ? row.group.color : 'var(--text-dim)',
+      lastChild: index,
+    });
     return guides;
   });
 }
@@ -26,27 +107,6 @@ export interface LayerRelationship {
 }
 
 export type LayerDropIntent = 'before' | 'parent' | 'after';
-
-export function layerIndentDepth(
-  byId: ReadonlyMap<string, LayerRelationship>,
-  layerId: string,
-): number {
-  const visited = new Set<string>([layerId]);
-  let depth = 0;
-  const layer = byId.get(layerId);
-  // Folder guides already account for group depth. Indent only the part of
-  // the parent chain in this folder, even when it is a nested group.
-  const folder = layer?.groupId ?? null;
-  let parentId = layer?.parentId ?? null;
-  while (parentId && !visited.has(parentId)) {
-    const parent = byId.get(parentId);
-    if (!parent || (parent.groupId ?? null) !== folder) break;
-    visited.add(parentId);
-    depth += 1;
-    parentId = parent.parentId;
-  }
-  return depth;
-}
 
 export function layerDropIntent(
   pointerY: number,

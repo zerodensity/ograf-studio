@@ -20,12 +20,12 @@ import {
   subscribeShaderContexts,
 } from '@ograf-editor/ograf-runtime';
 import { useActiveComposition, useProjectStore } from '../state/projectStore';
-import { canSetLayerGroupParent, layerGroupParent } from '../state/layerGroupParenting';
+import { canSetLayerGroupParent } from '../state/layerGroupParenting';
 import { useSelectionStore } from '../state/selectionStore';
 import { runDiscreteHistoryStep } from '../state/historyStore';
 import { Panel } from './Panel';
 import { CollapsibleSection } from '../components/CollapsibleSection';
-import { layerBranchGuides, layerIndentDepth } from './layerListHierarchy';
+import { layerBranchGuides, layerListRows, type LayerListRow } from './layerListHierarchy';
 import { useLayerListDrag } from './useLayerListDrag';
 import {
   AGENT_LAYER_REFERENCE_MIME,
@@ -47,6 +47,21 @@ function LayerVisibilityIcon({ visible }: { visible: boolean }) {
       />
       <circle className="layer-visibility-pupil" cx="9" cy="9" r="2.35" />
       {!visible && <path className="layer-visibility-slash" d="M3 3 15 15" />}
+    </svg>
+  );
+}
+
+function DisclosureIcon({ collapsed }: { collapsed: boolean }) {
+  return (
+    <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
+      <path
+        d={collapsed ? 'M4 2.5 7.5 6 4 9.5' : 'M2.5 4 6 7.5 9.5 4'}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
@@ -89,6 +104,7 @@ export function LayerListPanel() {
     return unsubscribe;
   }, []);
   const composition = useActiveComposition();
+  const projectId = useProjectStore((s) => s.project.id);
   const toggleLayerVisibility = useProjectStore((s) => s.toggleLayerVisibility);
   const toggleLayerGuide = useProjectStore((s) => s.toggleLayerGuide);
   const toggleLayerLock = useProjectStore((s) => s.toggleLayerLock);
@@ -105,16 +121,21 @@ export function LayerListPanel() {
   const toggleManyLayerSelection = useSelectionStore((s) => s.toggleManyLayerSelection);
   const deselectLayer = useSelectionStore((s) => s.deselectLayer);
   const { window: owner } = useEditorWindow();
-  const rows = useMemo(() => layerGroupRows(composition), [composition]);
-  const branches = useMemo(() => layerBranchGuides(rows), [rows]);
+  const [collapsedParents, setCollapsedParents] = useState<ReadonlySet<string>>(() => new Set());
+  const allRows = useMemo(() => layerGroupRows(composition, true), [composition]);
   const layers = useMemo(
     () => new Map(composition.layers.map((layer) => [layer.id, layer])),
     [composition.layers],
   );
+  const rows = useMemo(
+    () => layerListRows(allRows, layers, collapsedParents),
+    [allRows, layers, collapsedParents],
+  );
+  const branches = useMemo(() => layerBranchGuides(rows), [rows]);
   const selected = new Set(selectedLayerIds);
   const canGroup =
     selected.size > 1 &&
-    !rows.some(
+    !allRows.some(
       (row) =>
         row.kind === 'group' &&
         row.layerIds.length === selected.size &&
@@ -137,17 +158,30 @@ export function LayerListPanel() {
   }, [owner]);
   useEffect(() => {
     selectionAnchor.current = null;
+    setCollapsedParents(new Set());
     setMenu(null);
     setEditingId(null);
     setError('');
-  }, [composition.id]);
+  }, [projectId, composition.id]);
+
+  function setParentCollapsed(id: string, collapsed: boolean) {
+    setCollapsedParents((previous) => {
+      if (previous.has(id) === collapsed) return previous;
+      const next = new Set(previous);
+      if (collapsed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
 
   function edit(label: string, mutate: () => void) {
     try {
       runDiscreteHistoryStep(mutate, label);
       setError('');
+      return true;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
+      return false;
     }
   }
   function move(items: LayerTreeItem[], intent: LayerMove, target?: LayerTreeItem) {
@@ -157,14 +191,14 @@ export function LayerListPanel() {
     composition,
     move,
     (source, parentId) => {
-      if ('groupId' in source) {
-        edit('Parent group to layer', () => setLayerGroupParent(source.groupId, parentId));
-      } else {
-        edit('Change layer parent', () => setLayerParent(source.layerId, parentId));
-      }
+      const changed =
+        'groupId' in source
+          ? edit('Parent group to layer', () => setLayerGroupParent(source.groupId, parentId))
+          : edit('Change layer parent', () => setLayerParent(source.layerId, parentId));
+      if (changed) setParentCollapsed(parentId, false);
     },
   );
-  function choose(row: LayerRow, event: MouseEvent) {
+  function choose(row: LayerListRow, event: MouseEvent) {
     if (event.shiftKey && selectionAnchor.current) {
       const first = rows.findIndex((item) => rowId(item) === selectionAnchor.current);
       const last = rows.indexOf(row);
@@ -231,7 +265,7 @@ export function LayerListPanel() {
   }
   function actionsFor(context: LayerMenu): ContextMenuItem[] {
     const { layerIds, groupId } = context;
-    const row = rows.find((item) => item.kind === 'group' && item.group.id === groupId);
+    const row = allRows.find((item) => item.kind === 'group' && item.group.id === groupId);
     const group = row?.kind === 'group' ? row.group : undefined;
     const items: LayerTreeItem[] = group
       ? [{ groupId: group.id }]
@@ -313,9 +347,9 @@ export function LayerListPanel() {
     );
   }
 
-  function groupControls(row: Extract<LayerRow, { kind: 'group' }>, index: number) {
+  function groupControls(row: Extract<LayerListRow, { kind: 'group' }>, index: number) {
     const { group, layerIds: ids } = row;
-    const parentId = layerGroupParent(ids, layers);
+    const parentId = row.externalParentId;
     const parentName =
       parentId === undefined ? 'Mixed parents' : parentId && layers.get(parentId)?.name;
     const visible = ids.some((id) => layers.get(id)?.isVisible);
@@ -347,16 +381,7 @@ export function LayerListPanel() {
           aria-label={(group.collapsed ? 'Expand ' : 'Collapse ') + group.name}
           onClick={toggle}
         >
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-            <path
-              d={group.collapsed ? 'M4 2.5 7.5 6 4 9.5' : 'M2.5 4 6 7.5 9.5 4'}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
+          <DisclosureIcon collapsed={group.collapsed} />
           <svg
             viewBox="0 0 16 16"
             width="15"
@@ -520,6 +545,7 @@ export function LayerListPanel() {
                 }
                 const { layer } = row;
                 const parent = layer.parentId ? layers.get(layer.parentId) : null;
+                const collapsed = collapsedParents.has(id);
                 return (
                   <li
                     key={'layer:' + id}
@@ -545,17 +571,35 @@ export function LayerListPanel() {
                     {branchGuides(index)}
                     <span
                       className="layer-list-drag-handle"
-                      style={
-                        { '--parent-depth': layerIndentDepth(layers, layer.id) } as CSSProperties
-                      }
                       title={
                         parent
                           ? 'Transform parent: ' + parent.name
                           : 'Drag to parent/reorder, or drop in AI Assistant to reference this layer'
                       }
                     >
+                      {row.hasChildren && (
+                        <button
+                          type="button"
+                          className="layer-list-icon-btn layer-list-parent-toggle"
+                          aria-expanded={!collapsed}
+                          aria-label={(collapsed ? 'Expand ' : 'Collapse ') + layer.name}
+                          title={collapsed ? 'Show child rows' : 'Hide child rows'}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setParentCollapsed(id, !collapsed);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setParentCollapsed(id, event.key === 'ArrowLeft');
+                          }}
+                        >
+                          <DisclosureIcon collapsed={collapsed} />
+                        </button>
+                      )}
                       {parent && <ParentLinkIcon />}
-                      {'⠿'}
+                      {(!parent || !row.hasChildren) && '⠿'}
                     </span>
                     <span
                       className="layer-list-name"
@@ -565,7 +609,7 @@ export function LayerListPanel() {
                     </span>
                     {drop?.intent === 'parent' && drop.id === id && drag?.groupId ? (
                       <span className="layer-list-parent-target">Set parent</span>
-                    ) : parent && parent.groupId !== layer.groupId ? (
+                    ) : parent && row.externalParentId ? (
                       <span className="layer-list-parent" title={'Parent: ' + parent.name}>
                         {parent.name}
                       </span>

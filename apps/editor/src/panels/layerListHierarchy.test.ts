@@ -4,6 +4,7 @@ import {
   createLayerGroup,
   updateLayerGroup,
   createLayerOfKind,
+  type Composition,
   layerGroupRows,
   moveLayerItems,
 } from '@ograf-editor/scene-model';
@@ -11,7 +12,7 @@ import {
   canAssignLayerParent,
   hierarchyDropIntent,
   layerDropIntent,
-  layerIndentDepth,
+  layerListRows,
   layerBranchGuides,
   layerScrollVelocity,
   type LayerRelationship,
@@ -24,12 +25,143 @@ const hierarchy: LayerRelationship[] = [
   { id: 'sibling', parentId: null },
 ];
 
+function rows(c: Composition, ...collapsed: string[]) {
+  return layerListRows(
+    layerGroupRows(c, true),
+    new Map(c.layers.map((layer) => [layer.id, layer])),
+    new Set(collapsed),
+  );
+}
+
+function outline(c: Composition, ...collapsed: string[]) {
+  return rows(c, ...collapsed).map(
+    (row) => '  '.repeat(row.depth) + (row.kind === 'group' ? row.group.name : row.layer.name),
+  );
+}
+
+function cardExample() {
+  const c = createProject().compositions[0]!;
+  const layer = (name: string, parentId: string | null = null) => ({
+    ...createLayerOfKind('rectangle'),
+    id: name,
+    name,
+    parentId,
+  });
+  c.layers = [
+    layer('Other'),
+    layer('Main Bar'),
+    layer('Headline', 'Main Bar'),
+    layer('Glint', 'Main Bar'),
+    layer('Photo Frame', 'Main Bar'),
+    layer('Photo Image', 'Photo Frame'),
+    layer('Kicker Tab', 'Main Bar'),
+    layer('Kicker Text', 'Kicker Tab'),
+  ];
+  const photo = createLayerGroup(c, ['Photo Frame', 'Photo Image'], 'Photo');
+  const card = createLayerGroup(
+    c,
+    ['Photo Frame', 'Photo Image', 'Kicker Tab', 'Kicker Text'],
+    'Card',
+  );
+  return { c, card, photo };
+}
+
 describe('Layers hierarchy presentation', () => {
-  it('derives indentation from the complete parent chain', () => {
-    const byId = new Map(hierarchy.map((layer) => [layer.id, layer]));
-    expect(layerIndentDepth(byId, 'root')).toBe(0);
-    expect(layerIndentDepth(byId, 'child')).toBe(1);
-    expect(layerIndentDepth(byId, 'grandchild')).toBe(2);
+  it('displays a shared parent first and keeps nested folders intact in either stack order', () => {
+    const { c } = cardExample();
+    const original = structuredClone(c);
+    expect(outline(c)).toEqual([
+      'Main Bar',
+      '  Card',
+      '    Kicker Tab',
+      '      Kicker Text',
+      '    Photo',
+      '      Photo Frame',
+      '        Photo Image',
+      '  Glint',
+      '  Headline',
+      'Other',
+    ]);
+    expect(
+      rows(c)
+        .filter((row) => row.hasChildren && row.kind === 'layer')
+        .map((row) => row.kind === 'layer' && row.layer.id),
+    ).toEqual(['Main Bar', 'Kicker Tab', 'Photo Frame']);
+    expect(rows(c).every((row) => row.externalParentId === null)).toBe(true);
+    expect(c).toEqual(original);
+    c.layers.reverse();
+    expect(outline(c)).toEqual([
+      'Other',
+      'Main Bar',
+      '  Headline',
+      '  Glint',
+      '  Card',
+      '    Photo',
+      '      Photo Frame',
+      '        Photo Image',
+      '    Kicker Tab',
+      '      Kicker Text',
+    ]);
+  });
+
+  it('folds layer subtrees without changing the project or losing nested disclosures', () => {
+    const { c, photo, card } = cardExample();
+    updateLayerGroup(c, photo, { collapsed: true });
+    const original = structuredClone(c);
+    expect(outline(c, 'Main Bar', 'Kicker Tab')).toEqual(['Main Bar', 'Other']);
+    expect(outline(c, 'Kicker Tab')).toEqual([
+      'Main Bar',
+      '  Card',
+      '    Kicker Tab',
+      '    Photo',
+      '  Glint',
+      '  Headline',
+      'Other',
+    ]);
+    expect(outline(c)).toContain('      Kicker Text');
+    expect(c).toEqual(original);
+    updateLayerGroup(c, card, { collapsed: true });
+    expect(outline(c)).toEqual(['Main Bar', '  Card', '  Glint', '  Headline', 'Other']);
+    expect(rows(c).find((r) => r.kind === 'group')).toMatchObject({
+      layerIds: ['Kicker Text', 'Kicker Tab', 'Photo Image', 'Photo Frame'],
+    });
+  });
+
+  it('keeps mixed groups together and labels parent links across folders', () => {
+    const { c } = cardExample();
+    c.layers.find((l) => l.id === 'Photo Frame')!.parentId = 'Other';
+    const visible = rows(c, 'Main Bar');
+    expect(visible[0]).toMatchObject({ kind: 'group', depth: 0, externalParentId: undefined });
+    expect(visible.find((r) => r.kind === 'layer' && r.layer.id === 'Kicker Tab')).toMatchObject({
+      depth: 1,
+      externalParentId: 'Main Bar',
+    });
+    expect(visible.find((r) => r.kind === 'group' && r.group.name === 'Photo')).toMatchObject({
+      depth: 1,
+      externalParentId: 'Other',
+    });
+    expect(outline(c, 'Main Bar')).toEqual([
+      'Card',
+      '  Kicker Tab',
+      '    Kicker Text',
+      '  Photo',
+      '    Photo Frame',
+      '      Photo Image',
+      'Main Bar',
+      'Other',
+    ]);
+  });
+
+  it('shows every layer once even with missing or cyclic parent links', () => {
+    const c = createProject().compositions[0]!;
+    c.layers = hierarchy.map((link) => ({ ...createLayerOfKind('text'), ...link, name: link.id }));
+    c.layers[0]!.parentId = 'grandchild';
+    c.layers[3]!.parentId = 'removed';
+    expect(
+      outline(c)
+        .map((name) => name.trim())
+        .sort(),
+    ).toEqual(c.layers.map((l) => l.id).sort());
   });
 
   it('ends each folder guide on the last direct child, including expanded folders', () => {
@@ -62,31 +194,25 @@ describe('Layers hierarchy presentation', () => {
     const order = c.layers.map((l) => l.id);
     createLayerGroup(c, ['root', 'child', 'grandchild'], 'Inner');
     createLayerGroup(c, order, 'Outer');
-    const layers = new Map(c.layers.map((l) => [l.id, l]));
-    const depths = layerGroupRows(c).flatMap((row) =>
-      row.kind === 'layer'
-        ? [[row.layer.id, row.depth, layerIndentDepth(layers, row.layer.id)]]
-        : [],
+    const depths = rows(c).flatMap((row) =>
+      row.kind === 'layer' ? [[row.layer.id, row.depth]] : [],
     );
     expect(depths).toEqual([
-      ['sibling', 1, 0],
-      ['grandchild', 2, 2],
-      ['child', 2, 1],
-      ['root', 2, 0],
+      ['sibling', 1],
+      ['root', 2],
+      ['child', 3],
+      ['grandchild', 4],
     ]);
     expect(c.layers.map((l) => l.id)).toEqual(order);
   });
 
-  it('stops indentation at the folder boundary and retains the local parent chain', () => {
-    const layers = new Map(
-      hierarchy.map((layer) => [
-        layer.id,
-        { ...layer, groupId: layer.id === 'root' ? 'other' : 'team' },
-      ]),
-    );
-    expect(layerIndentDepth(layers, 'child')).toBe(0);
-    expect(layerIndentDepth(layers, 'grandchild')).toBe(1);
-    expect(layerIndentDepth(layers, 'sibling')).toBe(0);
+  it('ends parent guides at the last visible direct child', () => {
+    const { c } = cardExample();
+    const visible = rows(c, 'Kicker Tab');
+    const guides = layerBranchGuides(visible);
+    expect(guides.map((path) => path.length)).toEqual(visible.map((row) => row.depth));
+    expect(guides[1]![0]!.lastChild).toBe(outline(c, 'Kicker Tab').indexOf('  Headline'));
+    expect(guides[2]![1]!.lastChild).toBe(outline(c, 'Kicker Tab').indexOf('    Photo'));
   });
 
   it('classifies row edges as reorder zones and its centre as parenting', () => {
