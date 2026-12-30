@@ -1,3 +1,8 @@
+import {
+  nodosPlaybackContract,
+  type IndependentPreviewMember,
+  type NodosPlaybackOptions,
+} from './nodosPlayback';
 import type { ExportArtifacts } from './buildExportArtifacts';
 import {
   NODOS_INPUT_RUNTIME,
@@ -22,14 +27,18 @@ function htmlSafeText(text: string): string {
   );
 }
 
-function authoringPromptsSection(manifest: ExportArtifacts['manifest']): string {
-  const history = manifest.v_ografStudioAuthoringPrompts;
-  const templates = history?.version === 1 ? history.templates : [];
+function authoringPromptsSection(manifests: ExportArtifacts['manifest'][]): string {
+  const templates = manifests.flatMap((manifest) => {
+    const history = manifest.v_ografStudioAuthoringPrompts;
+    return history?.version === 1 ? history.templates : [];
+  });
   const entries = templates
     .filter(({ prompts }) => prompts.length > 0)
     .map(({ name, prompts }) => {
       const heading =
-        templates.length > 1 || name !== manifest.name ? `<h3>${htmlSafeText(name)}</h3>` : '';
+        manifests.length > 1 || templates.length > 1 || name !== manifests[0]?.name
+          ? `<h3>${htmlSafeText(name)}</h3>`
+          : '';
       const items = prompts
         .map(
           ({ text }, index) =>
@@ -43,8 +52,42 @@ function authoringPromptsSection(manifest: ExportArtifacts['manifest']): string 
 }
 
 /** Build a self-contained local preview from the exact certified package files. */
-export function buildOfflinePreviewHtml(artifacts: ExportArtifacts): string {
-  const title = htmlSafeText(artifacts.manifest.name || 'OGraf preview');
+export function buildOfflinePreviewHtml(
+  artifacts: ExportArtifacts,
+  nodosPlayback?: NodosPlaybackOptions,
+): string {
+  return renderPage(artifacts.manifest.name, artifacts, nodosPlayback);
+}
+
+/** Keep the member modules separate so each template has its own resolution, data and steps. */
+export function buildIndependentPreviewHtml(
+  name: string,
+  members: readonly IndependentPreviewMember[],
+  nodosPlayback?: NodosPlaybackOptions,
+): string {
+  const first = members[0];
+  if (!first) throw new Error('Insert a template before exporting a set.');
+  if (members.length === 1) return buildOfflinePreviewHtml(first.artifacts, nodosPlayback);
+  return renderPage(name, first.artifacts, nodosPlayback, members);
+}
+
+function pageGraphic({ manifest, mainJs, resources }: ExportArtifacts) {
+  // The runtime license is displayed once in the page below.
+  return {
+    manifest,
+    mainJs,
+    resources: resources.filter((resource) => resource.path !== STUDIO_RUNTIME_LICENSE_PATH),
+  };
+}
+
+function renderPage(
+  name: string,
+  artifacts: ExportArtifacts,
+  options?: NodosPlaybackOptions,
+  members?: readonly IndependentPreviewMember[],
+) {
+  const title = htmlSafeText(name || 'OGraf preview');
+  const nodos = nodosPlaybackContract(artifacts, options, members);
   const runtimeLicense = artifacts.resources.find(
     (resource) => resource.path === STUDIO_RUNTIME_LICENSE_PATH,
   );
@@ -52,13 +95,13 @@ export function buildOfflinePreviewHtml(artifacts: ExportArtifacts): string {
     runtimeLicense && !runtimeLicense.base64 ? runtimeLicense.data : STUDIO_RUNTIME_LICENSE_TEXT,
   );
   const payload = htmlSafeJson({
-    manifest: artifacts.manifest,
-    mainJs: artifacts.mainJs,
-    ...(artifacts.nodosInputContract ? { nodos: artifacts.nodosInputContract } : {}),
-    // The runtime license is displayed in the page below. Graphic assets stay embedded.
-    resources: artifacts.resources.filter(
-      (resource) => resource.path !== STUDIO_RUNTIME_LICENSE_PATH,
-    ),
+    ...(members
+      ? {
+          name,
+          templates: members.map((m) => ({ id: m.id, name: m.name, ...pageGraphic(m.artifacts) })),
+        }
+      : pageGraphic(artifacts)),
+    ...(nodos ? { nodos } : {}),
     ...(artifacts.offlinePreviewStateSchemas
       ? { stateSchemas: artifacts.offlinePreviewStateSchemas }
       : {}),
@@ -78,9 +121,9 @@ export function buildOfflinePreviewHtml(artifacts: ExportArtifacts): string {
 <details id="frame-cue-log" class="preview-background-controls"><summary>Frame Cue Log (<span id="frame-cue-count">0</span>)</summary><div class="preview-controls-row"><p id="frame-cue-empty" class="playout-controls-note">No frame cues have fired. Cues fire during real-time playback.</p><button id="frame-cue-clear" type="button" aria-label="Clear frame cue log" disabled>Clear</button></div><ol id="frame-cue-entries" aria-label="Recent frame cues"></ol></details>
 <details id="background-settings" class="preview-background-controls"><summary>Background</summary><label class="preview-background-controls-row"><span>Source</span><select id="background-kind" aria-label="Presentation background"><option value="solid">Solid color</option><option value="checker">Checkerboard</option><option value="image">Still image</option><option value="video">Local video</option><option value="webcam">Webcam · local preview</option></select></label><label id="background-color-row" class="preview-background-controls-row"><span>Color</span><input id="background-color" type="color" value="#090d13" aria-label="Background color"></label><label id="background-file-row" class="preview-background-controls-row" hidden><span>Local file</span><input id="background-file" type="file" accept="image/*" aria-label="Background file"></label><div id="background-camera-row" class="preview-background-controls-actions" hidden><button id="background-camera" type="button">Start webcam</button></div><div class="preview-background-controls-row"><span>Program guides</span><span class="preview-guide-choices"><label><input id="action-safe" type="checkbox">Action safe</label><label><input id="title-safe" type="checkbox">Title safe</label></span></div><p class="playout-controls-note">Background and guides affect this preview only; the graphic is unchanged.</p></details>
 <div id="data" class="preview-data-form"></div><div id="actions"></div>
-${authoringPromptsSection(artifacts.manifest)}
+${authoringPromptsSection(members?.map((m) => m.artifacts.manifest) ?? [artifacts.manifest])}
 <p class="hint">Right-click for controls · D toggles · Escape exits fullscreen.</p><details class="preview-background-controls"><summary>OGraf Studio playback license · AGPL-3.0</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${licenseText}</pre></details>
 </div></aside>
-<script id="nodos-inputs" type="application/json">${htmlSafeJson(artifacts.nodosInputContract && 'inputs' in artifacts.nodosInputContract ? artifacts.nodosInputContract.inputs : [])}</script>
+<script id="nodos-inputs" type="application/json">${htmlSafeJson(nodos && 'inputs' in nodos ? nodos.inputs : [])}</script>
 <script type="application/json" id="ograf-package">${payload}</script><script>${(NODOS_INPUT_RUNTIME + '\n' + OFFLINE_PREVIEW_RUNTIME).replace(/<\/script/gi, '<\\/script')}</script></body></html>`;
 }

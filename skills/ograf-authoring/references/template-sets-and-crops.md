@@ -525,8 +525,9 @@ use **File → Import OGraf** and review the reported losses.
    before saving. The Transitions toolbar also offers **Export package…**.
 2. Choose **OGraf ZIP**, **Standalone HTML** or **Both files**. Defaults live in
    **File → Preferences → OGraf Studio → Export**. Choose Both for separate ZIP and HTML files.
-   A whole independent set produces only an `.ograf-set.zip` containing one certified ZIP per
-   member. Select **Current template** to export that member's HTML.
+   An independent set supports a single HTML player with a Template selector in Studio.
+   The `.ograf-set.zip` contains one certified ZIP per member. Select **Current template**
+   to export only one member. MCP set export still requires Transition Logic.
 3. Choose the playout mode and check the thumbnail. **NLE Export (for DaVinci Resolve etc.)**
    selects non-real-time playback and clears the exported composition background. Full-frame
    layers remain. Remove or hide unwanted opaque artwork in a copy and check alpha. Real-time-only

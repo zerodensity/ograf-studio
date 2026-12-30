@@ -47,6 +47,40 @@
   width: auto;
 }
 
+.studio-export-nodos {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  overflow-wrap: anywhere;
+}
+
+.studio-export-nodos h3,
+.studio-export-nodos ol {
+  margin: 0;
+}
+
+.studio-export-nodos label:has(input:disabled) {
+  color: var(--text-dim);
+}
+
+.studio-export-nodos summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.studio-export-nodos details[open] {
+  max-height: 150px;
+  overflow-y: auto;
+  line-height: 1.5;
+}
+
+.studio-export-nodos ol {
+  padding-left: 24px;
+  list-style-type: decimal;
+}
+
 .studio-export-content select:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

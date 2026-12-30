@@ -13,9 +13,11 @@ import {
   STUDIO_RUNTIME_LICENSE_PATH,
   STUDIO_RUNTIME_LICENSE_TEXT,
   type ExportProfile,
+  type IndependentPreviewMember,
+  type NodosPlaybackOptions,
 } from '@ograf-editor/codegen';
 import { projectWithNodosLabels, type Project } from '@ograf-editor/scene-model';
-import { createCertifiedProjectPackage } from './exportPackage';
+import { buildCertifiedProjectArtifacts, createCertifiedProjectPackage } from './exportPackage';
 import { reviewExportFonts, type ExportFontOptions } from './exportFonts';
 import { generateExportZip } from './exportZip';
 import type { OGrafCompatibilityResult } from './ografCompatibility';
@@ -26,7 +28,9 @@ import {
   createCertifiedCoordinatedPackage,
 } from './coordinatedExport';
 import {
+  createIndependentHtmlFile,
   createStandaloneHtmlFile,
+  HTML_FILE_TYPES,
   type ExportFile,
   type ExportFileFormat,
   type ExportFileSaveResult,
@@ -60,12 +64,14 @@ interface SetExportOptions {
   ownerWindow?: Window;
   onProgress?: (stage: string) => void;
   format?: ExportFileFormat;
+  nodosPlayback?: NodosPlaybackOptions;
   signal?: AbortSignal;
   /** Keep the complete certified files ready for an explicit Save or Download click. */
   prepareOnly?: boolean;
 }
 
-type SetPreparationOptions = ExportFontOptions & Pick<SetExportOptions, 'format' | 'onProgress'>;
+type SetPreparationOptions = ExportFontOptions &
+  Pick<SetExportOptions, 'format' | 'onProgress' | 'nodosPlayback'>;
 
 interface PreparedSetExport {
   files: ExportFile[];
@@ -124,11 +130,6 @@ async function runSetExport<T>(signal: AbortSignal | undefined, run: () => Promi
   }
 }
 
-function validateSetExportFormat(set: ProjectSetDocument, format?: ExportFileFormat): void {
-  if (!set.transitionLogic && format && format !== 'zip')
-    throw new Error('Choose Current template to export standalone HTML from an independent set.');
-}
-
 /** Prepare certified files for a snapshot captured using snapshotProjectSetForExport. */
 export async function prepareProjectSetExportFiles(
   snapshot: ProjectSetDocument,
@@ -137,7 +138,6 @@ export async function prepareProjectSetExportFiles(
 ): Promise<ExportFile[]> {
   return runSetExport(options.signal, async () => {
     if (!snapshot.templates.length) throw new Error('Insert a template before exporting this set.');
-    validateSetExportFormat(snapshot, options.format);
     const prepared = snapshot.transitionLogic
       ? await prepareCoordinatedSetExport(snapshot, profile, options)
       : await prepareIndependentSetExport(snapshot, profile, options);
@@ -154,7 +154,6 @@ export async function exportProjectSetAsZip(
 ): Promise<ProjectSetExportResult> {
   return runSetExport(options.signal, () => {
     const snapshot = snapshotProjectSetForExport(set);
-    validateSetExportFormat(snapshot, options.format);
     return snapshot.transitionLogic
       ? exportCoordinatedSet(snapshot, profile, options)
       : exportIndependentSet(snapshot, profile, options);
@@ -188,7 +187,7 @@ export async function retryCertifiedCoordinatedSave(
 async function prepareCoordinatedSetExport(
   set: ProjectSetDocument,
   profile: ExportProfile | undefined,
-  { format = 'zip', onProgress, signal, onFontWarnings }: SetPreparationOptions,
+  { format = 'zip', onProgress, signal, onFontWarnings, nodosPlayback }: SetPreparationOptions,
 ): Promise<PreparedSetExport> {
   const buildOptions =
     onProgress || signal || onFontWarnings ? { onProgress, signal, onFontWarnings } : undefined;
@@ -196,9 +195,10 @@ async function prepareCoordinatedSetExport(
   let files: ExportFile[];
   let packaged: Awaited<ReturnType<typeof createCertifiedCoordinatedPackage>>;
   if (format === 'html') {
-    const html = buildOptions
-      ? await createCertifiedCoordinatedHtml(set, profile, buildOptions)
-      : await createCertifiedCoordinatedHtml(set, profile);
+    const html =
+      buildOptions || nodosPlayback
+        ? await createCertifiedCoordinatedHtml(set, profile, { ...buildOptions, nodosPlayback })
+        : await createCertifiedCoordinatedHtml(set, profile);
     signal?.throwIfAborted();
     packaged = html;
     files = [{ format: 'html', fileName: html.fileName, blob: html.blob }];
@@ -213,7 +213,7 @@ async function prepareCoordinatedSetExport(
     if (format === 'both') {
       if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
       signal?.throwIfAborted();
-      files.push(createStandaloneHtmlFile(packaged.artifacts, suffix));
+      files.push(createStandaloneHtmlFile(packaged.artifacts, suffix, nodosPlayback));
     }
   }
   if (files.some((file) => file.blob.size <= 0))
@@ -253,9 +253,10 @@ async function exportCoordinatedSet(
   profile: ExportProfile | undefined,
   options: SetExportOptions,
 ): Promise<ProjectSetExportResult> {
-  const { format, onProgress, prepareOnly, signal, ...saveOptions } = options;
+  const { format, nodosPlayback, onProgress, prepareOnly, signal, ...saveOptions } = options;
   const { files, result } = await prepareCoordinatedSetExport(set, profile, {
     format,
+    nodosPlayback,
     onProgress,
     signal,
   });
@@ -327,10 +328,11 @@ const SET_ZIP_FILE_TYPES = [
 async function prepareIndependentSetExport(
   set: ProjectSetDocument,
   profile: ExportProfile | undefined,
-  { onProgress, signal, onFontWarnings }: SetPreparationOptions,
+  { format = 'zip', onProgress, signal, onFontWarnings, nodosPlayback }: SetPreparationOptions,
 ): Promise<PreparedSetExport> {
-  const zip = new JSZip();
-  zip.file(STUDIO_RUNTIME_LICENSE_PATH, STUDIO_RUNTIME_LICENSE_TEXT);
+  const zip = format === 'html' ? null : new JSZip();
+  zip?.file(STUDIO_RUNTIME_LICENSE_PATH, STUDIO_RUNTIME_LICENSE_TEXT);
+  const members: IndependentPreviewMember[] = [];
   const templates: ProjectSetExportResult['templates'] = [];
   const certifications: ProjectSetExportResult['certifications'] = [];
 
@@ -362,9 +364,11 @@ async function prepareIndependentSetExport(
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
     signal?.throwIfAborted();
-    let packaged: Awaited<ReturnType<typeof createCertifiedProjectPackage>>;
+    const build = zip ? createCertifiedProjectPackage : buildCertifiedProjectArtifacts;
+    let packaged: Awaited<ReturnType<typeof build>>;
     try {
-      packaged = await createCertifiedProjectPackage(resolved, composition, profile, {
+      // Both formats consume the same certified snapshot of each template.
+      packaged = await build(resolved, composition, profile, {
         signal,
         skipFontResolution: true,
       });
@@ -377,15 +381,20 @@ async function prepareIndependentSetExport(
 
     signal?.throwIfAborted();
     const packagePath = `templates/${String(index + 1).padStart(2, '0')}-${fileSlug(template.name)}-${fileSlug(template.id)}.ograf.zip`;
-    if (!packaged.blob.size) throw new Error(`Template "${template.name}" produced an empty ZIP.`);
-    const bytes = await packaged.blob.arrayBuffer();
-    signal?.throwIfAborted();
-    zip.file(packagePath, bytes);
+    if (zip) {
+      if (!('blob' in packaged) || !packaged.blob.size)
+        throw new Error(`Template "${template.name}" produced an empty ZIP.`);
+      const bytes = await packaged.blob.arrayBuffer();
+      signal?.throwIfAborted();
+      zip.file(packagePath, bytes);
+    }
+    if (format !== 'zip')
+      members.push({ id: template.id, name: template.name, artifacts: packaged.artifacts });
     templates.push({ id: template.id, name: template.name, packagePath });
     certifications.push({ templateId: template.id, result: packaged.compatibility });
   }
 
-  zip.file(
+  zip?.file(
     'set-export.json',
     JSON.stringify(
       {
@@ -403,18 +412,37 @@ async function prepareIndependentSetExport(
 
   onProgress?.('packaging');
   signal?.throwIfAborted();
-  const blob = await generateExportZip(zip, signal);
+  const files: ExportFile[] = [];
+  if (zip) {
+    files.push({
+      format: 'zip',
+      fileName: getProjectSetExportZipName(set, profile),
+      blob: await generateExportZip(zip, signal),
+    });
+    signal?.throwIfAborted();
+  }
+  if (format !== 'zip') {
+    const html = createIndependentHtmlFile(
+      set.name,
+      members,
+      profile?.fileNameSuffix,
+      nodosPlayback,
+    );
+    files.push(html);
+    if (!zip) {
+      for (const template of templates) template.packagePath = html.fileName;
+    }
+  }
   signal?.throwIfAborted();
-  const fileName = getProjectSetExportZipName(set, profile);
   return {
-    files: [{ format: 'zip', fileName, blob }],
+    files,
     result: {
       mode: 'independent',
-      fileName,
+      fileName: files[0]!.fileName,
       saveResult: 'prepared',
       templates,
       certifications,
-      files: [{ format: 'zip', fileName, saveResult: 'prepared' }],
+      files: files.map(({ format, fileName }) => ({ format, fileName, saveResult: 'prepared' })),
     },
   };
 }
@@ -424,14 +452,21 @@ async function exportIndependentSet(
   profile: ExportProfile | undefined,
   options: SetExportOptions,
 ): Promise<ProjectSetExportResult> {
-  const { format: _format, onProgress, prepareOnly, signal, ...saveOptions } = options;
-  const { files, result } = await prepareIndependentSetExport(set, profile, { onProgress, signal });
+  const { format, nodosPlayback, onProgress, prepareOnly, signal, ...saveOptions } = options;
+  const { files, result } = await prepareIndependentSetExport(set, profile, {
+    format,
+    nodosPlayback,
+    onProgress,
+    signal,
+  });
   signal?.throwIfAborted();
   const file = files[0]!;
   let saveResult: ExportFileSaveStatus;
-  if (prepareOnly) {
+  if (prepareOnly || files.length > 1) {
     stageCertifiedArtifacts(
-      [{ ...file, fileTypes: SET_ZIP_FILE_TYPES }],
+      files.map((entry) =>
+        entry.format === 'zip' ? { ...entry, fileTypes: SET_ZIP_FILE_TYPES } : entry,
+      ),
       result.templates.length,
       saveOptions.ownerWindow,
       true,
@@ -442,13 +477,15 @@ async function exportIndependentSet(
     saveResult = await saveBlobToFile(
       file.blob,
       file.fileName,
-      [{ description: 'OGraf template set export', accept: { 'application/zip': ['.zip'] } }],
+      file.format === 'html'
+        ? HTML_FILE_TYPES
+        : [{ description: 'OGraf template set export', accept: { 'application/zip': ['.zip'] } }],
       ...(Object.keys(saveOptions).length ? [saveOptions] : []),
     );
   }
   return {
     ...result,
     saveResult,
-    files: [{ format: 'zip', fileName: file.fileName, saveResult }],
+    files: result.files.map((entry) => ({ ...entry, saveResult })),
   };
 }

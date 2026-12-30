@@ -30,20 +30,20 @@ export interface NodosInputDeclaration {
 
 // An invalid label would make ElectroNode reject the entire page. Keep the pin usable
 // and omit the optional metadata just as we do for an unlabeled input.
-function nodosDisplayName(name: string, label?: string): string | undefined {
+export function nodosDisplayName(name: string, label?: string): string | undefined {
   const displayName = typeof label === 'string' ? label.trim() : '';
   if (!displayName || displayName === name || displayName.includes('\0')) return undefined;
   return new TextEncoder().encode(displayName).length <= 32768 ? displayName : undefined;
 }
 
-export type NodosInputContract =
-  | {
-      inputs: NodosInputDeclaration[];
-      wrapped: Record<string, WrappedArrays>;
-      exposure: Record<string, PublicValueShape>;
-      liveMediaElementTag: string;
-    }
-  | { error: string };
+export interface NodosPageInputs {
+  inputs: NodosInputDeclaration[];
+  wrapped: Record<string, WrappedArrays>;
+  exposure: Record<string, PublicValueShape>;
+  liveMediaElementTag: string;
+}
+
+export type NodosInputContract = NodosPageInputs | { error: string };
 
 function nodosTypeName(field: FieldDefinition): string {
   if (field.nodosType) return field.nodosType;

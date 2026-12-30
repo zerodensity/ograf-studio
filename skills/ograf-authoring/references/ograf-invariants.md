@@ -132,6 +132,21 @@ For repeat-frame certification, copy shared GPU shader output from each retained
 into a separate readback canvas. Repeated direct reads can change Chromium's rendering backend and
 produce false pixel differences. Compare the exact pixel signatures after backward and repeated seeks.
 
+### Nodos playback in HTML
+
+Studio's **File → Export OGraf** offers **Nodos for HTML** in Real-time and Dual exports.
+The default export plays automatically in Nodos without adding transport, selector or
+action pins. A plain set starts on its first member, and a coordinated set uses its authored
+startup selection. Enable optional controls only when the operator wants them.
+For single templates use Boolean `Show` and zero-based `Step` for multi-step graphics.
+Plain sets add a zero-based `Template` selector with OUT before IN. With Transition Logic
+each lane selector takes state 1 through N, with 0 for Off. Use **Selector values** to
+check the order. Lane selectors replace the global Show control. Boolean action pins fire
+on a rising edge. Initial control values override **Start on air**, even on unwired pins.
+Use the exported `nodos-inputs` declaration to identify generated names and verify the
+64-pin limit. These options belong to the Studio dialog. Do not promise extra transport
+pins for an MCP export or a saved Nodos preset.
+
 ### Nodos presets
 
 Studio's **Preferences → OGraf Studio → Nodos** keeps ticked templates set as ElectroNode presets

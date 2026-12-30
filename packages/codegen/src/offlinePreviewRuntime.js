@@ -245,7 +245,9 @@ function installFrameCueLog(graphic) {
 (async function () {
   'use strict';
   const payload = JSON.parse(document.getElementById('ograf-package').textContent);
-  const { manifest, resources, stateSchemas } = payload;
+  const { templates, stateSchemas } = payload;
+  const members = templates ?? [payload];
+  let { manifest } = members[0];
   const nodosHost = Boolean(window.nodos);
   if (nodosHost) document.body.dataset.nodos = '';
   const coordinatedSet = Boolean(
@@ -268,7 +270,9 @@ function installFrameCueLog(graphic) {
   const imageReads = new Map();
   let graphic;
   let nodosBinding;
-  let moduleUrl;
+  const modules = new Map();
+  let templateIndex;
+  let templateSelect;
   let disposed = false;
   let currentStep;
   let scheduler;
@@ -454,7 +458,7 @@ function installFrameCueLog(graphic) {
     refreshStepStatus();
   }
   function handleStepShortcut(event) {
-    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (transport.inert || event.ctrlKey || event.metaKey || event.altKey) return;
     if (event.target.closest('input,select,textarea,[contenteditable="true"]')) return;
     if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
       event.preventDefault();
@@ -497,19 +501,23 @@ function installFrameCueLog(graphic) {
       type === 'stopAction' ||
       (type === 'customAction' &&
         ['transition.take', 'transition.out', 'transition.clear'].includes(params.id));
-    if (changesPlayout) playoutMutations++;
+    function changePending(delta) {
+      playoutMutations += delta;
+      if (templateSelect) templateSelect.disabled = transport.inert || playoutMutations > 0;
+    }
+    if (changesPlayout) changePending(1);
     try {
       const result = scheduler ? scheduler.call(type, params) : graphic[type](params);
       return changesPlayout
         ? Promise.resolve(result).finally(() => {
-            playoutMutations--;
+            changePending(-1);
             // A late edit staged while Take/Out was preparing may now target an
             // on-air state. Reconcile without requiring another playout action.
             if (!playoutMutations) for (const refresh of laneRefreshers) refresh();
           })
         : result;
     } catch (error) {
-      if (changesPlayout) playoutMutations--;
+      if (changesPlayout) changePending(-1);
       throw error;
     }
   }
@@ -1135,7 +1143,8 @@ function installFrameCueLog(graphic) {
     } catch {
       /* Closing the page is best effort. */
     }
-    if (moduleUrl) delete globalThis.__ografPackageResourceUrls?.[moduleUrl];
+    for (const { moduleUrl } of modules.values())
+      delete globalThis.__ografPackageResourceUrls?.[moduleUrl];
     for (const url of objectUrls) URL.revokeObjectURL(url);
   }
   window.addEventListener(
@@ -1145,59 +1154,95 @@ function installFrameCueLog(graphic) {
     },
     { once: true },
   );
-  try {
-    if (!manifest.supportsRealTime && !manifest.supportsNonRealTime)
-      throw new Error('This package does not support an available preview mode.');
-    const requirement = manifest.renderRequirements?.[0] || {};
-    const width = constraint(requirement.resolution?.width, 1920);
-    const height = constraint(requirement.resolution?.height, 1080);
-    const frameRate = constraint(requirement.frameRate, 25);
+  // A custom element registration cannot be undone. Import each certified module only once,
+  // with its own resource table, and create a fresh graphic when returning to that member.
+  async function templateModule(entry) {
+    if (modules.has(entry)) return modules.get(entry);
     const urls = Object.create(null);
-    for (const resource of resources)
+    for (const resource of entry.resources)
       urls[resource.path] = blob(
         resource.base64 ? decodeBase64(resource.data) : resource.data,
         mime(resource),
       );
-    const initialData = defaults(manifest.schema) ?? {};
-    const renderType = manifest.supportsRealTime ? 'realtime' : 'non-realtime';
-    if (nodosHost && renderType !== 'realtime')
-      throw new Error('Nodos input playback requires a Real-time or Dual export profile.');
-    nodosBinding = createNodosInputBinding(payload.nodos, initialData, (error) => {
-      console.error('Nodos graphic:', error);
-      say(error.message || String(error), true);
-    });
-    moduleUrl = blob(payload.mainJs, 'text/javascript');
+    const moduleUrl = blob(entry.mainJs, 'text/javascript');
     (globalThis.__ografPackageResourceUrls ??= Object.create(null))[moduleUrl] = urls;
-    const module = await import(moduleUrl);
-    if (typeof module.default !== 'function' || !(module.default.prototype instanceof HTMLElement))
-      throw new Error('The graphic module is not an OGraf web component.');
-    const tag = `ograf-offline-${Math.random().toString(36).slice(2)}`;
-    customElements.define(tag, class extends module.default {});
-    graphic = document.createElement(tag);
-    releaseFrameCueLog = installFrameCueLog(graphic);
+    try {
+      const module = await import(moduleUrl);
+      if (disposed) throw new Error('Preview is closed.');
+      if (
+        typeof module.default !== 'function' ||
+        !(module.default.prototype instanceof HTMLElement)
+      )
+        throw new Error('The graphic module is not an OGraf web component.');
+      const tag = `ograf-offline-${Math.random().toString(36).slice(2)}`;
+      customElements.define(tag, class extends module.default {});
+      const member = { moduleUrl, tag, data: defaults(entry.manifest.schema) ?? {} };
+      modules.set(entry, member);
+      return member;
+    } finally {
+      if (!modules.has(entry)) delete globalThis.__ografPackageResourceUrls?.[moduleUrl];
+    }
+  }
+
+  async function loadMember(member, renderType, width, height, frameRate) {
+    const graphic = document.createElement(member.tag);
+    const release = installFrameCueLog(graphic);
+    // Keep the previous member usable if loading the replacement fails.
+    if (templates) graphic.style.visibility = 'hidden';
     stage.appendChild(graphic);
-    view.setDimensions(width, height);
-    const load = async () =>
+    try {
       check(
         await graphic.load({
-          data: initialData,
+          data: clone(member.data),
           renderType,
           renderCharacteristics: { resolution: { width, height }, frameRate },
         }),
       );
-    if (nodosBinding) {
-      view.showControls(false);
-      const started = await nodosBinding.start(graphic, load, async () =>
-        check(await graphic.playAction({ delta: 1 })),
-      );
-      if (!started) return;
-    } else await load();
-    if (renderType === 'non-realtime') {
+      if (disposed) throw new Error('Preview is closed.');
       if (
-        typeof graphic.setActionsSchedule !== 'function' ||
-        typeof graphic.goToTime !== 'function'
+        renderType === 'non-realtime' &&
+        (typeof graphic.setActionsSchedule !== 'function' || typeof graphic.goToTime !== 'function')
       )
         throw new Error('Non-real-time preview is unavailable for this graphic.');
+      return { graphic, release };
+    } catch (error) {
+      release();
+      graphic.remove();
+      await graphic.dispose({});
+      throw error;
+    }
+  }
+
+  async function selectTemplate(index) {
+    if (disposed) throw new Error('Preview is closed.');
+    if (index === templateIndex) return;
+    const entry = members[index];
+    if (!entry) throw new Error('Unknown template.');
+    const next = entry.manifest;
+    if (!next.supportsRealTime && !next.supportsNonRealTime)
+      throw new Error('This package does not support an available preview mode.');
+    const renderType = next.supportsRealTime ? 'realtime' : 'non-realtime';
+    if (nodosHost && renderType !== 'realtime')
+      throw new Error('Nodos input playback requires a Real-time or Dual export profile.');
+    const requirement = next.renderRequirements?.[0] || {};
+    const width = constraint(requirement.resolution?.width, 1920);
+    const height = constraint(requirement.resolution?.height, 1080);
+    const frameRate = constraint(requirement.frameRate, 25);
+    const member = await templateModule(entry);
+    const loaded = await loadMember(member, renderType, width, height, frameRate);
+    const previous = graphic;
+    const previousScheduler = scheduler;
+    releaseFrameCueLog?.();
+    previous?.remove();
+    scheduler = undefined;
+    manifest = next;
+    templateIndex = index;
+    currentStep = undefined;
+    graphic = loaded.graphic;
+    releaseFrameCueLog = loaded.release;
+    view.setDimensions(width, height);
+    if (templates) graphic.style.visibility = '';
+    if (renderType === 'non-realtime') {
       scheduler = createOfflinePreviewScheduler(
         graphic,
         frameRate,
@@ -1206,12 +1251,101 @@ function installFrameCueLog(graphic) {
         () => fpsMonitor?.recordRender(),
       );
     }
-    setupTransport();
+    if (previous) {
+      await previousScheduler?.stop();
+      await previous.dispose({});
+    }
+  }
+
+  function showControlsForTemplate() {
+    const member = modules.get(members[templateIndex]);
+    dataPanel.replaceChildren();
+    actionsPanel.replaceChildren();
     refreshFpsVisibility();
-    if (coordinatedSet) showLanes(manifest.schema.properties.slots, initialData);
-    else showData(manifest.schema, initialData);
+    if (coordinatedSet) showLanes(manifest.schema.properties.slots, member.data);
+    else showData(manifest.schema, member.data);
     showActions();
-    say(renderType === 'realtime' ? 'Ready.' : 'Ready · rendered preview.');
+    say(scheduler ? 'Ready · rendered preview.' : 'Ready.');
+  }
+
+  function setupTemplateSelector() {
+    const select = document.createElement('select');
+    select.className = 'lane-select';
+    select.setAttribute('aria-label', 'Template');
+    for (const [index, entry] of templates.entries()) {
+      const option = document.createElement('option');
+      option.value = String(index);
+      option.textContent = entry.name;
+      select.appendChild(option);
+    }
+    document.querySelector('.preview-template-navigation > span').replaceChildren(select);
+    templateSelect = select;
+    select.addEventListener('change', async () => {
+      const index = Number(select.value);
+      if (templateIndex === index) return;
+      const onAir = currentStep !== undefined;
+      transport.inert = dataPanel.inert = actionsPanel.inert = select.disabled = true;
+      abortOfflineImageReads();
+      try {
+        if (onAir) {
+          check(await call('stopAction', {}));
+          currentStep = undefined;
+        }
+        await selectTemplate(index);
+        showControlsForTemplate();
+        if (onAir) {
+          const result = check(await call('playAction', { delta: 1 }));
+          currentStep = result?.currentStep;
+        }
+      } catch (error) {
+        say(error.message || String(error), true);
+      } finally {
+        select.value = String(templateIndex);
+        transport.inert = dataPanel.inert = actionsPanel.inert = select.disabled = false;
+        refreshStepStatus();
+      }
+    });
+  }
+
+  try {
+    nodosBinding = createNodosInputBinding(
+      payload.nodos,
+      defaults(manifest.schema) ?? {},
+      (error) => {
+        console.error('Nodos graphic:', error);
+        say(error.message || String(error), true);
+      },
+    );
+    if (nodosBinding) {
+      view.showControls(false);
+      // Pin delivery owns the stop → select → update → play sequence in the host.
+      const target = {
+        selectTemplate,
+        playAction: (params) => graphic.playAction(params),
+        stopAction: (params) => graphic.stopAction(params),
+        updateAction: (params) => graphic.updateAction(params),
+        customAction: (params) => graphic.customAction(params),
+        getPlayoutSnapshot: () => graphic.getPlayoutSnapshot?.(),
+      };
+      const mode = payload.nodos?.playback?.mode;
+      if (mode === 'single' || mode === 'independent') {
+        // Start and End can contain static artwork. Hide the stage until Take In,
+        // while preserving a layout box for text and media during load.
+        target.setOnAir = (visible) => {
+          stage.style.visibility = visible ? '' : 'hidden';
+        };
+        target.setOnAir(false);
+      }
+      const started = await nodosBinding.start(
+        target,
+        () => selectTemplate(0),
+        async () => check(await graphic.playAction({ delta: 1 })),
+      );
+      if (!started) return;
+    } else await selectTemplate(0);
+    setupTransport();
+    if (templates && !nodosHost) setupTemplateSelector();
+    showControlsForTemplate();
   } catch (error) {
     if (nodosHost) console.error('Nodos graphic:', error);
     say(error.message || String(error), true);
