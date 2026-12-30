@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-import { resolveNodosPlaybackOptions } from '@ograf-editor/codegen';
+import { DEFAULT_NODOS_PLAYBACK, resolveNodosPlaybackOptions } from '@ograf-editor/codegen';
 import { createProject } from '@ograf-editor/scene-model';
 import { addProjectSetTemplate, createProjectSet } from '../state/projectSet';
 import { createDefaultTransitionLogic } from '../state/transitionLogicEditing';
@@ -15,6 +15,26 @@ function fixture() {
     createProject({ name: 'Replay' }),
   );
 }
+
+it.each(['single', 'independent', 'coordinated'] as const)(
+  'defaults to automatic Nodos playback for %s exports',
+  (mode) => {
+    const set = mode === 'single' ? null : fixture();
+    if (set && mode === 'coordinated') set.transitionLogic = createDefaultTransitionLogic(set);
+    const html = renderToStaticMarkup(
+      createElement(NodosHtmlOptions, {
+        set,
+        composition: undefined,
+        options: resolveNodosPlaybackOptions(DEFAULT_NODOS_PLAYBACK, mode),
+        onChange: () => {},
+      }),
+    );
+    expect(html.match(/checked=""/g)).toHaveLength(1);
+    expect(html).toMatch(/disabled=""[^>]*checked=""[^>]*\/>Start on air/);
+    expect(html).toContain('Playback starts automatically in Nodos');
+    expect(html).not.toContain('Selector values');
+  },
+);
 
 it('disables the template selector for one graphic and maps its steps from zero', () => {
   const composition = createProject().compositions[0]!;

@@ -854,9 +854,14 @@ regular browser keeps those controls available.
 
 #### Nodos for HTML
 
-Choose the controls in the export window, load the HTML in ElectroNode, then use
-**Add All Detected Pins**. Expand **Selector values** in Studio to see the mapping before
-exporting. The selectors use integer pins.
+By default the HTML starts playing in ElectroNode without any playback pins. A single
+template starts at its first step, a plain set starts with the first template, and a
+coordinated set uses its authored startup selection. The browser preview keeps its manual
+controls.
+
+To drive playback from Nodos, enable the controls you need in the export window.
+Expand **Selector values** to check the integer mapping. Load the new HTML in ElectroNode
+and use **Add All Detected Pins**.
 
 | Export                       | How to operate it                                                                                                                                                                              |
 | ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -875,14 +880,15 @@ For example, a Programme lane with Equal, Left and Right in that order takes Lef
 - **Expose custom actions as triggers** adds Boolean pins for actions that require no payload.
   Change a trigger from false to true to fire it. Return it to false before firing it again.
   Actions target the active template or the on-air state of the named lane.
-- **Start on air** controls startup when no initial Show or lane selection is supplied.
-  By default the page waits for a Take. If you disable both Show and lane controls, the page
-  starts automatically. To reproduce the previous automatic playback, disable all three
-  groups of generated pins.
+- **Start on air** stays checked while playback is automatic. When you enable `Show` or
+  lane pins, you can uncheck it to wait for a Take. Initial pin values override this option.
+  ElectroNode can supply `false` or `0` even on an unwired pin, so leave optional controls
+  unchecked for automatic playback.
 
 These options affect HTML only. Existing HTML files and Nodos presets retain their behavior.
 Studio preserves declared data and texture pin names, adding a numeric suffix to a generated
-control if needed. An independent set shares matching data pins by name and type. If two members
+control if needed. A plain set uses the first member's pins by default. With optional controls,
+it shares matching data pins by name and type. If two members
 use the same name with incompatible types, rename one field or change its Nodos type.
 ElectroNode accepts up to 64 pins per page, including playback controls and live textures.
 

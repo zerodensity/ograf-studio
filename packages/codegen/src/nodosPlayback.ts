@@ -25,10 +25,10 @@ export interface NodosPlaybackOptions {
 }
 
 export const DEFAULT_NODOS_PLAYBACK: Readonly<NodosPlaybackOptions> = {
-  playback: true,
-  selectors: true,
-  actions: true,
-  startOnAir: false,
+  playback: false,
+  selectors: false,
+  actions: false,
+  startOnAir: true,
 };
 
 export interface IndependentPreviewMember {
@@ -146,6 +146,11 @@ export function nodosPlaybackContract(
         'Nodos requires real-time playback for every template. Export the set with the Real-time or Dual profile.',
     };
   const options = resolveNodosPlaybackOptions(requested ?? DEFAULT_NODOS_PLAYBACK, mode);
+  // ElectroNode can report false or zero for an unwired pin. Without an explicit
+  // opt-in, use the original autoplay binding and declare no transport pins.
+  // An independent player opens on its first member, like the browser selector.
+  if (!options.playback && !options.selectors && !options.actions)
+    return artifacts.nodosInputContract;
   const inputs: NodosInputDeclaration[] = [];
   const byName = new Map<string, string>();
   const sources: NodosPageInputs[] = [];

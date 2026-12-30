@@ -44,10 +44,13 @@ export function NodosHtmlOptions({ set, composition, options, onChange }: Props)
         {laneControls
           ? 'Each lane uses its own pin. Choose 0 for Off or a state number to take it on air.'
           : !options.playback
-            ? 'Without a Show pin the graphic starts on air.'
+            ? 'Playback starts automatically in Nodos. No playback pins are required.'
             : definition
               ? 'Show takes the initial lane selection on or off air.'
               : 'Show plays IN or OUT.'}
+        {options.startOnAir &&
+          (options.playback || laneControls) &&
+          ' An initial pin value overrides Start on air, even if the pin is unwired.'}
         {options.selectors && !definition && ' Template 0 is the first template.'}
         {hasStepPin && ' Step 0 is the first step.'}
         {options.actions && ' Turn a trigger on to fire its action.'}

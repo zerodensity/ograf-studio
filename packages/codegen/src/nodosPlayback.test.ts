@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   createProject,
   createCustomActionDefinition,
@@ -10,7 +10,12 @@ import {
 import { buildExportArtifactsWithRuntime } from './buildExportArtifacts';
 import { buildCoordinatedExportArtifactsWithRuntime } from './buildCoordinatedExportArtifacts';
 import { buildIndependentPreviewHtml, buildOfflinePreviewHtml } from './offlinePreview';
-import { nodosLanePins, resolveNodosPlaybackOptions } from './nodosPlayback';
+import {
+  DEFAULT_NODOS_PLAYBACK,
+  nodosLanePins,
+  resolveNodosPlaybackOptions,
+} from './nodosPlayback';
+import { NODOS_INPUT_RUNTIME } from './offlinePreviewAssets';
 
 const options = { playback: true, selectors: true, actions: true, startOnAir: false };
 function project(extraStep = false) {
@@ -75,6 +80,67 @@ function definition(): TransitionLogicDefinition {
 }
 
 describe('Nodos HTML pin declarations', () => {
+  it.each(['single', 'independent', 'coordinated'] as const)(
+    'starts a default %s export once, even with stale unwired transport values',
+    async (mode) => {
+      const first = member('Host', true);
+      const defaults = resolveNodosPlaybackOptions(DEFAULT_NODOS_PLAYBACK, mode);
+      const artifacts =
+        mode === 'coordinated'
+          ? buildCoordinatedExportArtifactsWithRuntime(
+              {
+                id: 'cast',
+                name: 'Cast',
+                definition: definition(),
+                templates: [{ id: 'feed', name: 'Feed', project: project() }],
+                componentAssets: [],
+              },
+              'class CoordinatedGraphicElement {}',
+            )
+          : first.artifacts;
+      const html =
+        mode === 'independent'
+          ? buildIndependentPreviewHtml('Desk', [first, member('Guest')], defaults)
+          : buildOfflinePreviewHtml(artifacts, defaults);
+      const { payload } = page(html);
+      expect(payload.nodos).toEqual(artifacts.nodosInputContract);
+      expect(payload.nodos.playback).toBeUndefined();
+      if (mode === 'independent') expect(payload.templates).toHaveLength(2);
+
+      const unwired = {
+        Show: false,
+        Step: 0,
+        Template: 0,
+        programme: 0,
+        ticker: 0,
+        'Action.flash': false,
+      };
+      let send!: (pins: typeof unwired) => void;
+      const report = vi.fn();
+      const binding = new Function(
+        'window',
+        NODOS_INPUT_RUNTIME + ';return createNodosInputBinding;',
+      )({
+        nodos: {
+          onData(cb: typeof send) {
+            send = cb;
+            cb(unwired);
+          },
+        },
+      })(payload.nodos, {}, report);
+      const play = vi.fn();
+      const target = { updateAction: vi.fn(), stopAction: vi.fn(), customAction: vi.fn() };
+      expect(await binding.start(target, async () => {}, play)).toBe(true);
+      await send(unwired);
+      expect(play).toHaveBeenCalledOnce();
+      expect(target.updateAction).not.toHaveBeenCalled();
+      expect(target.stopAction).not.toHaveBeenCalled();
+      expect(target.customAction).not.toHaveBeenCalled();
+      expect(report).not.toHaveBeenCalled();
+      binding.dispose();
+    },
+  );
+
   it('keeps legacy exports unchanged and only adds a Step selector for multiple steps', () => {
     const { artifacts } = member('One');
     const initial = structuredClone(artifacts);
@@ -103,6 +169,13 @@ describe('Nodos HTML pin declarations', () => {
     );
     c.nodosInputFieldIds = c.dataFields.map((f) => f.id);
     const a = buildExportArtifactsWithRuntime(p, c, 'class GraphicElement {}');
+    const auto = page(buildOfflinePreviewHtml(a, DEFAULT_NODOS_PLAYBACK));
+    expect(auto.inputs.map((input: { name: string }) => input.name)).toEqual([
+      'Show',
+      'Show_2',
+      'Step',
+    ]);
+    expect(auto.playback).toBeUndefined();
     a.manifest.customActions!.push({
       id: 'loop.next',
       name: 'Next',
@@ -243,6 +316,9 @@ describe('Nodos HTML pin declarations', () => {
       throw Error('Fixture error');
     a.artifacts.nodosInputContract.inputs = [{ name: 'Score', type: 'int' }];
     b.artifacts.nodosInputContract.inputs = [{ name: 'Score', type: 'string' }];
+    expect(page(buildIndependentPreviewHtml('Cast', [a, b])).inputs).toEqual([
+      { name: 'Score', type: 'int' },
+    ]);
     expect(() => buildIndependentPreviewHtml('Cast', [a, b], options)).toThrow(/conflicting types/);
     a.artifacts.nodosInputContract.inputs = Array.from({ length: 63 }, (_, i) => ({
       name: 'Score' + i,
