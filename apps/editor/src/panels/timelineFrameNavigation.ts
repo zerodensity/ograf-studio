@@ -143,7 +143,7 @@ export function handleTimelinePlaybackKey(
 export function timelineTargetOwnsArrows(target: Element): boolean {
   return Boolean(
     target.closest(
-      'input, textarea, select, [data-duration-unit-cycle], [role="textbox"], [role="spinbutton"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"])',
+      'input, textarea, select, [data-duration-unit-cycle], [data-timeline-disclosure], [role="textbox"], [role="spinbutton"], [role="slider"], [role="separator"], [contenteditable]:not([contenteditable="false"])',
     ),
   );
 }

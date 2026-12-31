@@ -370,9 +370,9 @@ show its members, and the lock to protect them. The group menu also offers **Gro
   in the stack can change which objects appear in front.
 - Rules and layout modifiers keep their direct group targets when you nest groups. Retarget
   any Rule or modifier that still needs the group before removing its last direct layer.
-- Layers, Timeline and Scene Outliner share the same group names. Existing
-  Timeline folders keep their own organization. A group spanning folders appears in each
-  relevant folder, with each layer's track shown once.
+- Layers, Timeline and Scene Outliner share the same group names. Use the
+  [Timeline organization selector](#timeline-organization) to switch between the parent
+  hierarchy and your saved timeline folders.
 
 ### Scene Outliner
 
@@ -2392,6 +2392,21 @@ Use **Properties → Animate In / Out** to add editable entrance and exit motion
 
 AI proposals appear on the main canvas. Review frames and compare the original, then use
 **Accept changes** or **Reject** in **AI Assistant**. Acceptance creates one undoable history entry.
+
+### Timeline organization
+
+The selector above the track names starts in **Hierarchy**. It shows the same parent
+relationships as Layers. For example, if **Card** is parented to **Main Bar**, the Card
+group and its nested tracks appear beneath Main Bar.
+
+- Use the arrow beside a parent to fold or expand its children in the Timeline. The parent’s
+  own track stays visible. Use **+** or **−** to show or hide its property tracks separately.
+  Expanding the parent restores the branches and property tracks you left open.
+- Choose **Folders** to see your saved timeline folders. A group spanning folders appears in
+  each relevant folder, with each layer’s track shown once. Switching views leaves the
+  folder assignments, keyframes and drawing order intact.
+- To create a folder, select multiple layers and right-click a selected timeline row. Choose
+  **Create Timeline Folder**. The Timeline switches to Folders so you can name it.
 
 ### Your first keyframe animation
 
