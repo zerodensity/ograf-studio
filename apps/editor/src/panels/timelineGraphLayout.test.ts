@@ -12,7 +12,7 @@ describe('Timeline graph layout', () => {
     expect(panel).toContain("showAnimationGraph ? ' has-animation-graph' : ''");
     expect(panel).not.toContain('TimelineGraphDivider');
     expect(timelineCss).toMatch(
-      /\.timeline-panel\.has-animation-graph \.timeline-content\s*\{[^}]*grid-template-rows:\s*42px minmax\(0, 1fr\);[^}]*height:\s*100%/s,
+      /\.timeline-panel\.has-animation-graph \.timeline-content\s*\{[^}]*grid-template-rows:\s*var\(--timeline-ruler-height\) minmax\(0, 1fr\);[^}]*height:\s*100%/s,
     );
     expect(timelineCss).toMatch(/\.timeline-key-editor\s*\{[^}]*grid-row:\s*1 \/ 3/s);
     expect(timelineCss).toMatch(
@@ -30,5 +30,14 @@ describe('Timeline graph layout', () => {
     expect(graphCss).toMatch(
       /\.animation-graph-editor\s*\{[^}]*grid-template-rows:\s*auto\s+minmax\(0, 1fr\)/s,
     );
+  });
+  it('matches the label header to the ruler with and without frame cues', () => {
+    const css = source('./TimelinePanel.css');
+    expect(css).toMatch(/\.timeline-body\s*\{[^}]*--timeline-ruler-height:\s*42px/);
+    expect(css).toMatch(/\.timeline-body\.has-frame-cues\s*\{[^}]*--timeline-ruler-height:\s*62px/);
+    expect(css).toMatch(
+      /\.timeline-gutter-spacer\s*\{[^}]*height:\s*var\(--timeline-ruler-height\)/,
+    );
+    expect(css).toMatch(/\.timeline-ruler\s*\{[^}]*height:\s*var\(--timeline-ruler-height\)/);
   });
 });

@@ -57,7 +57,7 @@ import { EasingPicker } from './EasingPicker';
 import { handleMotionClipboardShortcut, type CopiedMotionKey } from './motionClipboard';
 import { resetTimelineChannelAnimation } from './timelineChannelActions';
 import { LoopTimingEditor } from './LoopTimingEditor';
-import { buildTimelineEntries } from './timelineFolders';
+import { buildTimelineEntries, type TimelineOrganization } from './timelineFolders';
 import { buildTimelineLoopBadges } from './timelineLoopBadges';
 import { isTimelineKeyDrag } from './timelinePointerIntent';
 import { useTimelineKeyMarquee } from './useTimelineKeyMarquee';
@@ -447,6 +447,11 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     () => new Set(),
   );
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<string>>(() => new Set());
+  const [organization, setOrganization] = useState<TimelineOrganization>('hierarchy');
+  const [collapsedParentIds, setCollapsedParentIds] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    setCollapsedParentIds(new Set());
+  }, [projectId, composition.id]);
   const [lifecycleDragPreview, setLifecycleDragPreview] = useState<{
     keyframeId: string;
     frame: number;
@@ -512,9 +517,21 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     [composition.layers],
   );
   const timelineEntries = useMemo(
-    () => buildTimelineEntries(composition, collapsedFolderIds),
-    [composition, collapsedFolderIds],
+    () =>
+      buildTimelineEntries(composition, {
+        organization,
+        collapsedParentIds,
+        collapsedFolderIds,
+        layersById,
+      }),
+    [composition, organization, collapsedParentIds, collapsedFolderIds, layersById],
   );
+  const indent = (depth: number) =>
+    Math.min(
+      depth *
+        (organization === 'folders' ? 10 : gutterWidth < 160 ? 6 : gutterWidth < 210 ? 9 : 14),
+      Math.max(0, gutterWidth - 104),
+    );
 
   const propertyTrackKey = (layerId: string, property: AnimatableLayerProperty) =>
     `${layerId}:${property}`;
@@ -675,7 +692,17 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     },
   );
   const cancelMarquee = marquee.cancel;
-  useEffect(() => cancelMarquee, [cancelMarquee, viewSelection.contextId, showAnimationGraph]);
+  useEffect(
+    () => cancelMarquee,
+    [
+      cancelMarquee,
+      viewSelection.contextId,
+      showAnimationGraph,
+      organization,
+      collapsedParentIds,
+      collapsedFolderIds,
+    ],
+  );
 
   const synchronizeGraphViewport = () => {
     const body = timelineBodyRef.current;
@@ -692,15 +719,23 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     );
   };
   useLayoutEffect(() => {
-    synchronizeGraphViewport();
     const tracks = tracksRef.current;
     const body = timelineBodyRef.current;
-    if (!tracks || !body || !window.ResizeObserver) return;
-    const observer = new window.ResizeObserver(synchronizeGraphViewport);
+    const gutter = gutterRef.current;
+    if (!tracks || !body || !gutter) return;
+    // The tracks can have a horizontal scrollbar. Give the gutter the same
+    // scrollable height so the last labels line up with the last key rows.
+    const synchronizeSize = () => {
+      gutter.style.height = showAnimationGraph ? '' : tracks.clientHeight + 'px';
+      synchronizeGraphViewport();
+    };
+    synchronizeSize();
+    if (!window.ResizeObserver) return;
+    const observer = new window.ResizeObserver(synchronizeSize);
     observer.observe(tracks);
     observer.observe(body);
     return () => observer.disconnect();
-  }, [window]);
+  }, [window, showAnimationGraph]);
 
   useLayoutEffect(() => {
     const tracks = tracksRef.current;
@@ -824,6 +859,16 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
     });
   };
 
+  const setParentCollapsed = (id: string, collapsed: boolean) => {
+    setCollapsedParentIds((previous) => {
+      if (previous.has(id) === collapsed) return previous;
+      const next = new Set(previous);
+      if (collapsed) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  };
+
   const beginFolderRename = (folderId: string, name: string) => {
     setEditingFolderId(folderId);
     setEditingFolderName(name);
@@ -842,7 +887,10 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
       .getState()
       .project.compositions.find((candidate) => candidate.id === composition.id)
       ?.layout.timelineFolders.find((candidate) => candidate.id === folderId);
-    if (folder) beginFolderRename(folder.id, folder.name);
+    if (folder) {
+      setOrganization('folders');
+      beginFolderRename(folder.id, folder.name);
+    }
   };
 
   const ungroupSelectedTimelineGroups = (layerIds: string[]) => {
@@ -1631,11 +1679,39 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
         )}
 
         <div
-          className={`timeline-body${isGutterResizing ? ' resizing-gutter' : ''}`}
+          className={`timeline-body${isGutterResizing ? ' resizing-gutter' : ''}${frameCueMarkers.size ? ' has-frame-cues' : ''}`}
           ref={timelineBodyRef}
         >
-          <div className="timeline-gutter" ref={gutterRef} style={{ width: gutterWidth }}>
-            <div className="timeline-gutter-spacer" />
+          <div
+            className="timeline-gutter"
+            data-organization={organization}
+            ref={gutterRef}
+            style={{ width: gutterWidth }}
+            onScroll={(event) => {
+              const tracks = tracksRef.current;
+              if (
+                !showAnimationGraph &&
+                tracks &&
+                tracks.scrollTop !== event.currentTarget.scrollTop
+              ) {
+                tracks.scrollTop = event.currentTarget.scrollTop;
+              }
+            }}
+          >
+            <div className="timeline-gutter-spacer">
+              <select
+                className="timeline-organization"
+                aria-label="Timeline organization"
+                title="Show the layer hierarchy or your custom timeline folders"
+                value={organization}
+                onChange={(event) =>
+                  setOrganization(event.currentTarget.value === 'folders' ? 'folders' : 'hierarchy')
+                }
+              >
+                <option value="hierarchy">Hierarchy</option>
+                <option value="folders">Folders</option>
+              </select>
+            </div>
             {composition.layers.length === 0 ? (
               <div className="timeline-gutter-empty">No layers</div>
             ) : (
@@ -1650,12 +1726,16 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                       key={`group:${folderId ?? ''}:${group.id}`}
                       className={`timeline-folder-row timeline-layer-group${selected ? ' selected' : ''}${hidden ? ' is-hidden' : ''}`}
                       style={
-                        { '--folder-color': group.color, paddingLeft: depth * 10 } as CSSProperties
+                        {
+                          '--folder-color': group.color,
+                          paddingLeft: indent(depth),
+                        } as CSSProperties
                       }
                     >
                       <button
                         type="button"
                         className="timeline-folder-toggle"
+                        data-timeline-disclosure
                         aria-label={`${group.collapsed ? 'Expand' : 'Collapse'} layer group ${group.name}`}
                         aria-expanded={!group.collapsed}
                         onClick={() =>
@@ -1704,6 +1784,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                       <button
                         type="button"
                         className="timeline-folder-toggle"
+                        data-timeline-disclosure
                         aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${folder.name}`}
                         aria-expanded={!collapsed}
                         onClick={() => toggleFolderCollapsed(folder.id)}
@@ -1761,6 +1842,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                 }
                 const { layer } = entry;
                 const expanded = expandedLayerIds.has(layer.id);
+                const parentCollapsed = collapsedParentIds.has(layer.id);
                 const allProperties = getLayerAnimatableProperties(layer);
                 const visibleProperties = visiblePropertiesForLayer(layer);
                 const hiddenProperties = allProperties.filter(
@@ -1768,7 +1850,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                 );
                 const style = {
                   '--layer-color': TIMELINE_LAYER_TRACK_COLOR,
-                  paddingLeft: entry.depth * 10,
+                  paddingLeft: indent(entry.depth),
                 } as LayerColorStyle;
                 return [
                   <div
@@ -1777,9 +1859,33 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                     style={style}
                     onContextMenu={(event) => handleLayerContextMenu(event, layer.id)}
                   >
+                    {organization === 'hierarchy' &&
+                      (entry.hasChildren ? (
+                        <button
+                          type="button"
+                          className="timeline-parent-toggle"
+                          data-timeline-disclosure
+                          aria-label={`${parentCollapsed ? 'Expand' : 'Collapse'} ${layer.name} children`}
+                          aria-expanded={!parentCollapsed}
+                          title={parentCollapsed ? 'Show child tracks' : 'Hide child tracks'}
+                          onClick={() => setParentCollapsed(layer.id, !parentCollapsed)}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setParentCollapsed(layer.id, event.key === 'ArrowLeft');
+                          }}
+                        >
+                          {parentCollapsed ? '▸' : '▾'}
+                        </button>
+                      ) : (
+                        <span className="timeline-parent-space" aria-hidden="true" />
+                      ))}
                     <button
                       type="button"
                       className="timeline-property-toggle"
+                      data-timeline-disclosure
+                      title={expanded ? 'Hide property tracks' : 'Show property tracks'}
                       aria-label={`${expanded ? 'Collapse' : 'Expand'} ${layer.name} properties`}
                       aria-expanded={expanded}
                       onClick={() => toggleLayerExpanded(layer.id)}
@@ -1789,7 +1895,11 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                     <button
                       type="button"
                       className="timeline-layer-select"
-                      title={`Select ${layer.name}`}
+                      title={
+                        entry.externalParentId
+                          ? `${layer.name} · Parent: ${layersById.get(entry.externalParentId)?.name ?? entry.externalParentId}`
+                          : `Select ${layer.name}`
+                      }
                       aria-pressed={selectedLayerIds.includes(layer.id)}
                       onClick={(event) => {
                         const selectionIds = selectionIdsForLayer(composition, layer.id);
@@ -1854,7 +1964,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
                           style={
                             {
                               '--layer-color': timelineTrackColorForProperty(property),
-                              paddingLeft: 28 + entry.depth * 10,
+                              paddingLeft: 28 + indent(entry.depth),
                             } as LayerColorStyle
                           }
                           onClick={() => {
@@ -1896,7 +2006,12 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
             ref={tracksRef}
             onScroll={() => {
               synchronizeGraphViewport();
-              if (!showAnimationGraph && gutterRef.current && tracksRef.current) {
+              if (
+                !showAnimationGraph &&
+                gutterRef.current &&
+                tracksRef.current &&
+                gutterRef.current.scrollTop !== tracksRef.current.scrollTop
+              ) {
                 gutterRef.current.scrollTop = tracksRef.current.scrollTop;
               }
             }}
@@ -3264,7 +3379,7 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
             items={[
               {
                 id: 'create-timeline-group',
-                label: 'Create Group',
+                label: 'Create Timeline Folder',
                 disabled: layerMenu.layerIds.length < 2,
                 title:
                   'Organize the selected timeline rows without changing canvas transforms or OGraf output',
@@ -3272,10 +3387,12 @@ export function TimelinePanel({ style }: { style?: CSSProperties }) {
               },
               {
                 id: 'ungroup-selected-timeline-groups',
-                label: 'Ungroup',
-                disabled: !composition.layout.timelineFolders.some((group) =>
-                  group.layerIds.some((layerId) => layerMenu.layerIds.includes(layerId)),
-                ),
+                label: 'Remove Timeline Folders',
+                disabled:
+                  organization !== 'folders' ||
+                  !composition.layout.timelineFolders.some((group) =>
+                    group.layerIds.some((layerId) => layerMenu.layerIds.includes(layerId)),
+                  ),
                 onSelect: () => ungroupSelectedTimelineGroups(layerMenu.layerIds),
               },
             ]}

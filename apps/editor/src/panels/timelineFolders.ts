@@ -1,18 +1,45 @@
 import {
   layerGroupRows,
   type Composition,
+  type Layer,
   type LayerGroupRow,
   type TimelineFolder,
 } from '@ograf-editor/scene-model';
+import { layerListRows, type LayerListRow } from './layerListHierarchy';
 
+export type TimelineOrganization = 'hierarchy' | 'folders';
 export type TimelineEntry =
-  { kind: 'folder'; folder: TimelineFolder } | (LayerGroupRow & { folderId?: string });
+  | { kind: 'folder'; folder: TimelineFolder }
+  | (LayerGroupRow & { folderId?: string } & Partial<
+        Pick<LayerListRow, 'hasChildren' | 'externalParentId'>
+      >);
+
+interface TimelineRowOptions {
+  organization?: TimelineOrganization;
+  collapsedParentIds?: ReadonlySet<string>;
+  collapsedFolderIds?: ReadonlySet<string>;
+  layersById?: ReadonlyMap<string, Layer>;
+}
+
+/** Both the label gutter and the keyframe grid consume this exact row order. */
+export function buildTimelineEntries(
+  composition: Composition,
+  options: TimelineRowOptions = {},
+): TimelineEntry[] {
+  if (options.organization === 'folders')
+    return folderEntries(composition, options.collapsedFolderIds ?? new Set());
+  return layerListRows(
+    layerGroupRows(composition, true),
+    options.layersById ?? new Map(composition.layers.map((layer) => [layer.id, layer])),
+    options.collapsedParentIds ?? new Set(),
+  );
+}
 
 /**
  * Timeline folders are an independent view of the layer stack. A group spanning folders
  * has a header in each, sharing one selection and disclosure. Each layer has just one track.
  */
-export function buildTimelineEntries(
+function folderEntries(
   composition: Composition,
   collapsedFolderIds: ReadonlySet<string>,
 ): TimelineEntry[] {

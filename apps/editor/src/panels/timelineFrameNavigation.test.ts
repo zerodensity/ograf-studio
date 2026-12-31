@@ -32,12 +32,15 @@ const arrows = {
 };
 
 describe('Timeline frame navigation', () => {
-  it('leaves keyboard activation of the duration cycle button to the button', () => {
-    const target = {
-      closest: (selector: string) => (selector.includes('[data-duration-unit-cycle]') ? {} : null),
-    } as unknown as Element;
-    expect(timelineTargetOwnsArrows(target)).toBe(true);
-  });
+  it.each(['[data-duration-unit-cycle]', '[data-timeline-disclosure]', 'select'])(
+    'leaves keyboard activation to the %s control',
+    (control) => {
+      const target = {
+        closest: (selector: string) => (selector.includes(control) ? {} : null),
+      } as unknown as Element;
+      expect(timelineTargetOwnsArrows(target)).toBe(true);
+    },
+  );
   beforeEach(() => {
     useSelectionStore.getState().select(null);
     useTimelineStore.setState({
