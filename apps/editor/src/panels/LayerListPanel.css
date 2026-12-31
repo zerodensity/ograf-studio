@@ -104,12 +104,11 @@
   box-sizing: border-box;
   flex: none;
   width: var(--tree-marker);
-  margin-left: calc(var(--parent-depth, 0) * var(--tree-step));
   color: var(--text-dim);
   cursor: grab;
 }
 
-.layer-list-drag-handle svg {
+.layer-list-drag-handle > svg {
   color: var(--text-dim);
   margin-right: 2px;
   flex: none;
@@ -261,6 +260,12 @@
   width: var(--tree-marker);
   padding: 0;
   color: var(--text-primary);
+}
+
+.layer-list-icon-btn.layer-list-parent-toggle {
+  width: 16px;
+  padding: 0;
+  color: var(--text);
 }
 
 .layer-list-disclosure svg:last-child {

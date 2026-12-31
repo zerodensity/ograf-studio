@@ -352,12 +352,17 @@ show its members, and the lock to protect them. The group menu also offers **Gro
   Choose **Move out of group** to move up one level. During a drag, **Move to top level**
   places the selection at the bottom of the top level. Hold the pointer near the top or
   bottom of a long list to scroll. The menu also offers **Move Up** and **Move Down**.
-- Inside a group, indentation shows parent links between layers in the same folder. A layer
-  with a parent in another folder shows that parent's name. The stack keeps its drawing order.
+- **Layers** lists parents before their children. When a group shares a parent, the group
+  appears under that layer and keeps its nested folders. Groups with mixed parents stay
+  together and show the parent names beside the affected layers.
+- Use the arrow beside a parent layer to collapse or expand its branch. This changes only
+  the list. The canvas, Timeline and exported graphic keep their drawing order and visibility.
+  Expanding a parent restores the open and closed branches inside it.
 - Drop a single layer or a group header on the **center of a layer row** to assign a parent.
   For a group, only layers without a parent are linked, including those in nested folders.
   Existing parents and child chains stay intact. Adding a layer to the folder later leaves
-  its parent unchanged. Use **Transform children** on the parent for animated inheritance.
+  its parent unchanged. Dropping onto a collapsed parent opens it. The parent's **Clip children**
+  and **Transform children** settings still apply to the newly linked layers.
 - If the group shares one external parent, use **Remove group parent** from its menu to
   detach the group while keeping internal links. For **Mixed parents**, use the individual
   layer's **Parent** setting. Undo reverses a group drop in one step.
@@ -365,7 +370,7 @@ show its members, and the lock to protect them. The group menu also offers **Gro
   in the stack can change which objects appear in front.
 - Rules and layout modifiers keep their direct group targets when you nest groups. Retarget
   any Rule or modifier that still needs the group before removing its last direct layer.
-- Layers, Timeline and Scene Outliner show the same group names and hierarchy. Existing
+- Layers, Timeline and Scene Outliner share the same group names. Existing
   Timeline folders keep their own organization. A group spanning folders appears in each
   relevant folder, with each layer's track shown once.
 
